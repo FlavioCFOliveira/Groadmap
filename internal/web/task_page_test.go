@@ -890,7 +890,7 @@ func TestTaskPage_Layout(t *testing.T) {
 		t.Errorf("the row holds %d columns, want 2", got)
 	}
 	tabler := readEmbeddedAsset(t, "static/vendor/tabler/tabler.min.css")
-	if !regexp.MustCompile(`@media \(min-width:992px\)\{[^@]*\.order-lg-last\{order:6!important\}`).MatchString(tabler) {
+	if !regexp.MustCompile(`@media \(min-width: ?992px\)\{[^@]*\.order-lg-last\{order:6!important\}`).MatchString(tabler) {
 		t.Errorf("the vendored stylesheet does not order .order-lg-last last from 992px")
 	}
 	if strings.Contains(body, "full-height-page") {

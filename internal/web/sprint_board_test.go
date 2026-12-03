@@ -1313,8 +1313,8 @@ func TestSprintBoard_CardShowsSevenDataPointsInOrder(t *testing.T) {
 		string(models.TypeUserStory) + `</span></span>`
 	// 6 and 7. The counters, at the TRAILING edge of that same line, each an icon
 	//          followed by its number, and the COMMENT count first.
-	comments := counterMarkup("task-card-comments", "ti ti-message", 3)
-	subtasks := counterMarkup("task-card-subtasks", "ti ti-subtask", 2)
+	comments := counterMarkup("task-card-comments", "message", 3)
+	subtasks := counterMarkup("task-card-subtasks", "subtask", 2)
 
 	if priorityBadge(9) == severityBadge(2) {
 		t.Fatalf("the fixture's priority and severity fall in the same band (%s); a card that "+
@@ -1388,12 +1388,12 @@ func TestSprintBoard_CardShowsSevenDataPointsInOrder(t *testing.T) {
 	for what, absent := range map[string]string{
 		"a status badge":       taskStatusBadge(models.StatusSprint),
 		"the status value":     ">SPRINT<",
-		"a specialists icon":   "ti ti-users",
+		"a specialists icon":   "icon-tabler-users",
 		"a depends-on count":   "Depends on:",
 		"a blocks count":       "Blocks:",
-		"a dependency icon":    "ti ti-link",
-		"a blocked-tasks icon": "ti ti-lock",
-		"a sprint indicator":   "ti ti-flag",
+		"a dependency icon":    "icon-tabler-link",
+		"a blocked-tasks icon": "icon-tabler-lock",
+		"a sprint indicator":   "icon-tabler-flag",
 	} {
 		if strings.Contains(card, absent) {
 			t.Errorf("the card shows %s (%q); the column states the status and the task page "+
@@ -1453,8 +1453,8 @@ func TestSprintBoard_BothCountersAlwaysRender(t *testing.T) {
 			"Criterion 134)\ncard: %s", bare)
 	}
 	for what, want := range map[string]string{
-		"comment counter": counterMarkup("task-card-comments", "ti ti-message", 0),
-		"subtask counter": counterMarkup("task-card-subtasks", "ti ti-subtask", 0),
+		"comment counter": counterMarkup("task-card-comments", "message", 0),
+		"subtask counter": counterMarkup("task-card-subtasks", "subtask", 0),
 	} {
 		if !strings.Contains(bare, want) {
 			t.Errorf("the card of a task with nothing to count does not render its %s as %q; a 0 "+
@@ -1498,8 +1498,8 @@ func TestSprintBoard_BothCountersAlwaysRender(t *testing.T) {
 	} {
 		group := spanWithRole(t, cardSlice(t, columns[tc.column], tc.taskID), "task-card-counters")
 		for what, want := range map[string]string{
-			"comment counter": counterMarkup("task-card-comments", "ti ti-message", tc.comments),
-			"subtask counter": counterMarkup("task-card-subtasks", "ti ti-subtask", tc.subtasks),
+			"comment counter": counterMarkup("task-card-comments", "message", tc.comments),
+			"subtask counter": counterMarkup("task-card-subtasks", "subtask", tc.subtasks),
 		} {
 			if !strings.Contains(group, want) {
 				t.Errorf("the card of a task with %s does not render its %s as %q; both counters "+
@@ -1610,8 +1610,8 @@ func TestSprintBoard_CardMergesBadgesAndCountersOntoOneLine(t *testing.T) {
 	}
 	// The counter group carries both counters and nothing else, so the trailing
 	// edge of the line is the two numbers.
-	if !strings.Contains(counters, counterMarkup("task-card-comments", "ti ti-message", 3)) ||
-		!strings.Contains(counters, counterMarkup("task-card-subtasks", "ti ti-subtask", 2)) {
+	if !strings.Contains(counters, counterMarkup("task-card-comments", "message", 3)) ||
+		!strings.Contains(counters, counterMarkup("task-card-subtasks", "subtask", 2)) {
 		t.Errorf("the trailing group does not carry both of the card's counters\ncounters: %s", counters)
 	}
 
@@ -1650,8 +1650,8 @@ func TestSprintBoard_CardMergesBadgesAndCountersOntoOneLine(t *testing.T) {
 // "the counter reads 0" cannot degrade into a check for the digit 0 appearing
 // somewhere in the card, which the priority and severity badges alone would
 // satisfy on most fixtures.
-func counterMarkup(role, icon string, n int) string {
-	return `<span data-role="` + role + `"><i class="` + icon + ` me-1"></i>` + itoa(n) + `</span>`
+func counterMarkup(role, iconName string, n int) string {
+	return `<span data-role="` + role + `">` + iconHTML(iconName, "me-1") + itoa(n) + `</span>`
 }
 
 // ==================== READ-ONLY ====================

@@ -132,7 +132,7 @@
                     <td><span class="badge {{taskStatusBadge .Status}}">{{.Status}}</span></td>
                     <td><span class="badge {{severityBadge .Severity}}">S{{.Severity}}</span></td>
                     <td><span class="badge {{priorityBadge .Priority}}">P{{.Priority}}</span></td>
-                    <td class="text-secondary text-nowrap"><i class="ti ti-calendar me-1" aria-hidden="true"></i>{{timestamp .CreatedAt}}</td>
+                    <td class="text-secondary text-nowrap">{{icon "calendar" "me-1"}}{{timestamp .CreatedAt}}</td>
                   </tr>
                   {{end}}
                 </tbody>
@@ -158,9 +158,9 @@
                   <ul class="pagination m-0">
                     <li class="page-item{{if not .PrevURL}} disabled{{end}}">
                       {{if .PrevURL}}
-                      <a class="page-link" href="{{.PrevURL}}" aria-label="Previous"><i class="ti ti-chevron-left"></i></a>
+                      <a class="page-link" href="{{.PrevURL}}" aria-label="Previous">{{icon "chevron-left"}}</a>
                       {{else}}
-                      <span class="page-link" aria-label="Previous" aria-disabled="true"><i class="ti ti-chevron-left"></i></span>
+                      <span class="page-link" aria-label="Previous" aria-disabled="true">{{icon "chevron-left"}}</span>
                       {{end}}
                     </li>
                     {{range .PageItems}}
@@ -174,9 +174,9 @@
                     {{end}}
                     <li class="page-item{{if not .NextURL}} disabled{{end}}">
                       {{if .NextURL}}
-                      <a class="page-link" href="{{.NextURL}}" aria-label="Next"><i class="ti ti-chevron-right"></i></a>
+                      <a class="page-link" href="{{.NextURL}}" aria-label="Next">{{icon "chevron-right"}}</a>
                       {{else}}
-                      <span class="page-link" aria-label="Next" aria-disabled="true"><i class="ti ti-chevron-right"></i></span>
+                      <span class="page-link" aria-label="Next" aria-disabled="true">{{icon "chevron-right"}}</span>
                       {{end}}
                     </li>
                   </ul>

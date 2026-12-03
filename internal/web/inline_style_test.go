@@ -51,26 +51,39 @@ func TestPages_NoInlineStyleAttribute(t *testing.T) {
 
 // TestPages_EmptyStates_NoInlineStyleAttribute renders the empty-state branches
 // whose icons formerly used an inline style, so the regression guard covers the
-// markup those branches emit.
+// markup those branches emit. Each empty-state icon is the inline SVG the icon
+// helper renders as the direct child of Tabler's <div class="empty-icon">, which
+// sizes it (SPEC/WEB.md § UI Framework, rules 10 and 23); no project class and
+// no style attribute sizes it.
 func TestPages_EmptyStates_NoInlineStyleAttribute(t *testing.T) {
-	// A fresh HOME with no roadmaps exercises the index empty state, whose icon
-	// glyph carries the empty-icon-glyph class (was an inline style).
+	// A fresh HOME with no roadmaps exercises the index empty state.
 	t.Setenv("HOME", shortHome(t))
 	mux := buildMux()
 	body := servePage(t, mux, "/")
-	if !strings.Contains(body, "empty-icon-glyph") {
-		t.Errorf("index empty state did not render; cannot verify its icon markup")
+	if want := `<div class="empty-icon">` + requireIcon(t, "map-off") + `</div>`; !strings.Contains(body, want) {
+		t.Errorf("index empty state did not render its icon as %q", want)
 	}
 	assertNoInlineStyle(t, "/ (empty index)", body)
 
-	// The graph page of a roadmap with no graph store renders the empty-graph
-	// branch, whose icon glyph also carries empty-icon-glyph.
+	// The graph page of a roadmap with no graph store renders both graph empty
+	// states (the script shows one of them).
 	name := seedRoadmap(t, "graph-empty")
 	graphBody := servePage(t, mux, "/roadmaps/"+name+"/graph")
-	if !strings.Contains(graphBody, "empty-icon-glyph") {
-		t.Errorf("graph empty state did not render; cannot verify its icon markup")
+	for _, glyph := range []string{"hierarchy-off", "plug-connected-x"} {
+		if want := `<div class="empty-icon">` + requireIcon(t, glyph) + `</div>`; !strings.Contains(graphBody, want) {
+			t.Errorf("graph empty state did not render its icon as %q", want)
+		}
 	}
 	assertNoInlineStyle(t, "/roadmaps/"+name+"/graph (empty graph)", graphBody)
+
+	for _, page := range []string{body, graphBody} {
+		if strings.Contains(page, "empty-icon-glyph") {
+			t.Errorf("an empty state still carries the retired empty-icon-glyph class")
+		}
+	}
+	if strings.Contains(readEmbeddedAsset(t, "static/style.css"), "empty-icon") {
+		t.Errorf("static/style.css carries an empty-icon rule; the vendored .empty-icon rules size the icon")
+	}
 }
 
 // TestSidebarSectionLabel_UsesTablerSectionTitle proves the sidebar section

@@ -4097,6 +4097,14 @@ class TestErrorStringParity:
             ["web", "monitoring-dashboard", "--no-open"], 2,
             subs={"X": "monitoring-dashboard"}, note="web positional argument",
         )
+        # An --allow-host element that is not a host name (COMMANDS.md § Web
+        # Interface): the line names the first invalid element, quoted, and the
+        # refusal precedes binding the listener.
+        self.check(
+            'Error: invalid input: invalid value for --allow-host: "X" is not a host name',
+            ["web", "--allow-host", "intranet.example,bad_name,host:8080", "--no-open"], 2,
+            subs={"X": "bad_name"}, note="web --allow-host invalid element",
+        )
 
     # ------------------------------------------------------------------
     # #119: the data directory itself is unreadable.

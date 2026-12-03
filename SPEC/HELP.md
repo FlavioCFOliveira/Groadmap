@@ -986,6 +986,10 @@ Options:
                      on the network.
   --port <number>    Bind port 0-65535. Default 8787; falls back to an
                      ephemeral port if 8787 is in use and --port is not set.
+  --allow-host <names>
+                     Restrict the accepted host names to the machine's own
+                     names, the bind's base names, and these comma-separated
+                     names. Without it any host name is accepted.
   --no-open          Do not launch a browser; just print the served URL.
   -h, --help         Show this help message
 
@@ -1001,6 +1005,7 @@ Exit codes:
         The listener stopped accepting connections after the server had started.
   2     An unrecognised flag was supplied, or a positional argument was
         supplied; this command accepts none.
+        An --allow-host element is not a host name.
   6     --port falls outside 0-65535, or is not an integer.
 
 Examples:

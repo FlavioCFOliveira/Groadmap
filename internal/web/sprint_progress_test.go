@@ -415,7 +415,7 @@ func TestSprintProgress_CardStatesTheTotal(t *testing.T) {
 	if regexp.MustCompile(`class="(?:[^"]* )?h1(?: [^"]*)?"`).MatchString(card) {
 		t.Errorf("an element of the Sprint progress card carries the class h1: %q", card)
 	}
-	for _, trend := range []string{"ti-trending", "<i ", "text-green", "text-red", "card-header", "align-items-baseline"} {
+	for _, trend := range []string{"icon-tabler-trending", "<svg", "<i ", "text-green", "text-red", "card-header", "align-items-baseline"} {
 		if strings.Contains(card, trend) {
 			t.Errorf("the Sprint progress card carries %q", trend)
 		}

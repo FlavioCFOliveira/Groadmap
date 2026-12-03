@@ -53,18 +53,33 @@ const (
 // hostPolicy is what the request guard knows about the listener it protects:
 // the value given to --host and the port the listener is actually bound to,
 // which differs from the requested port under the ephemeral fallback and under
-// --port 0. It is fixed once the listener is bound and never changes while the
-// server runs.
+// --port 0.
+//
+// Without --allow-host only the port is checked, and any host part is accepted.
+// With --allow-host the host part is checked too, against the bind's base row,
+// the --allow-host names, and the machine names. The bind host, the port, and
+// the --allow-host names are fixed once the listener is bound; the machine
+// names are refreshed while the server runs (SPEC/WEB.md § Security and
+// Constraints, rule 13).
 type hostPolicy struct {
+	// machine is the machine names, or nil for none.
+	machine *machineNames
+	// allowed is the --allow-host names, lower-cased under ASCII folding.
+	allowed map[string]struct{}
 	// bindHost is the value given to --host, as given.
 	bindHost string
 	// port is the bound port, the one the startup URL reports.
 	port int
 	// class is bindHost's classification.
 	class bindClass
+	// checkHostPart reports that --allow-host was given, which turns the
+	// host-part check on.
+	checkHostPart bool
 }
 
-// newHostPolicy classifies bindHost and records the bound port.
+// newHostPolicy classifies bindHost and records the bound port. The policy is
+// the one an invocation without --allow-host runs: it checks the port and no
+// host part, until withNames turns the host-part check on.
 func newHostPolicy(bindHost string, port int) hostPolicy {
 	class := bindSpecific
 	switch {
@@ -80,38 +95,95 @@ func newHostPolicy(bindHost string, port int) hostPolicy {
 	return hostPolicy{bindHost: bindHost, port: port, class: class}
 }
 
+// withNames returns p as an invocation with --allow-host runs it: the host part
+// is checked, and the accepted host parts are the bind's base row, the
+// --allow-host names allowHosts lists, each already validated, and the machine
+// names machine holds (SPEC/WEB.md § Security and Constraints, rule 13).
+func (p hostPolicy) withNames(machine *machineNames, allowHosts []string) hostPolicy {
+	p.checkHostPart = true
+	p.machine = machine
+	p.allowed = make(map[string]struct{}, len(allowHosts))
+	for _, name := range allowHosts {
+		p.allowed[lowerASCIIString(name)] = struct{}{}
+	}
+	return p
+}
+
 // allowsHost reports whether a request naming host — its Host field, or the
 // authority of an absolute-form request target — may be served (SPEC/WEB.md
 // § Security and Constraints, rule 13).
+func (p hostPolicy) allowsHost(host string) bool {
+	allowed, _ := p.judgeHost(host)
+	return allowed
+}
+
+// judgeHost decides a request host under rule 13 and also reports whether a
+// refusal names a host part that is a name the allowed set does not hold, the
+// one refusal that starts a refresh of the machine names.
 //
 // The port must be the bound port; a host without one is admitted only when the
-// bound port is 80. The host part must then be one the bind class admits:
+// bound port is 80. Without --allow-host that is the whole check. With it, the
+// host part must also be one the bind class admits:
 // loopback admits 127.0.0.1, localhost, [::1] and the bind host itself;
-// unspecified admits localhost and any IP literal; any other bind admits the
-// bind host itself and nothing else. An empty host — an HTTP/1.0 request with no
-// Host field — names no host and is refused.
-func (p hostPolicy) allowsHost(host string) bool {
+// unspecified admits localhost and any IP literal; any other bind admits
+// localhost and the bind host itself. Every class also admits the machine names and the
+// --allow-host names, each compared only with a host part that is a name. An
+// empty host — an HTTP/1.0 request with no Host field — names no host and is
+// refused, and so is a value that is not a host with an optional port; neither
+// reports an unknown name.
+func (p hostPolicy) judgeHost(host string) (allowed, unknownName bool) {
 	part, port, ok := splitRequestHost(host)
 	if !ok {
-		return false
+		return false, false
 	}
-	if port != p.port {
-		return false
+	if !p.checkHostPart {
+		return port == p.port, false
 	}
+	known := p.admitsHostPart(part)
+	if port != p.port || !known {
+		return false, !known && isNamePart(part)
+	}
+	return true, false
+}
 
+// admitsHostPart reports whether part is a host part the policy admits,
+// whatever the port.
+func (p hostPolicy) admitsHostPart(part string) bool {
 	switch p.class {
 	case bindLoopback:
-		return sameHostPart(part, "127.0.0.1") || sameHostPart(part, "localhost") ||
-			sameHostPart(part, "[::1]") || sameHostPart(part, bindHostPart(p.bindHost))
+		if sameHostPart(part, "127.0.0.1") || sameHostPart(part, "localhost") ||
+			sameHostPart(part, "[::1]") || sameHostPart(part, bindHostPart(p.bindHost)) {
+			return true
+		}
 	case bindUnspecified:
 		if sameHostPart(part, "localhost") {
 			return true
 		}
-		_, isLiteral := hostPartIP(part)
-		return isLiteral
+		if _, isLiteral := hostPartIP(part); isLiteral {
+			return true
+		}
 	default:
-		return sameHostPart(part, bindHostPart(p.bindHost))
+		if sameHostPart(part, "localhost") || sameHostPart(part, bindHostPart(p.bindHost)) {
+			return true
+		}
 	}
+	if !isNamePart(part) {
+		return false
+	}
+	if _, ok := p.allowed[lowerASCIIString(part)]; ok {
+		return true
+	}
+	return p.machine.holds(part)
+}
+
+// isNamePart reports whether a host part is a name: neither an IP literal nor
+// anything written in square brackets.
+func isNamePart(part string) bool {
+	if strings.HasPrefix(part, "[") {
+		return false
+	}
+	_, isLiteral := hostPartIP(part)
+	return !isLiteral
 }
 
 // bindHostPart renders a --host value as the host part a request names for it:
@@ -214,6 +286,22 @@ func equalFoldASCII(a, b string) bool {
 	return true
 }
 
+// lowerASCIIString returns s with every ASCII upper-case letter lowered and
+// every other byte unchanged, the key under which a name is compared ignoring
+// ASCII case alone.
+func lowerASCIIString(s string) string {
+	for i := 0; i < len(s); i++ {
+		if 'A' <= s[i] && s[i] <= 'Z' {
+			b := []byte(s)
+			for j := i; j < len(b); j++ {
+				b[j] = lowerASCII(b[j])
+			}
+			return string(b)
+		}
+	}
+	return s
+}
+
 // lowerASCII lowers one ASCII upper-case letter and leaves every other byte
 // unchanged.
 func lowerASCII(c byte) byte {
@@ -291,15 +379,21 @@ func requestHost(r *http.Request) string {
 // resolves no graph server, and sends no statement.
 //
 // The host check runs first, so a request that fails both is refused for its
-// host. A refusal is answered 403 with a fixed one-line plain-text body naming
+// host. A host refusal whose host part is a name the allowed set does not hold
+// asks the machine names for a background refresh, which the request does not
+// wait for: it is answered from the set as it stands. A refusal is answered 403 with a fixed one-line plain-text body naming
 // the check that failed, carries Cache-Control: no-store whatever its path —
 // the answer depends on request fields no cache keys on — and is recorded by
 // exactly one WARN record.
 func guardRequests(policy hostPolicy, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := requestHost(r)
+		allowed, unknownName := policy.judgeHost(host)
 		switch {
-		case !policy.allowsHost(host):
+		case !allowed:
+			if unknownName {
+				policy.machine.requestRefresh()
+			}
 			refuseRequest(w, r, host, errHostNotAllowed)
 		case !allowsSite(r, host):
 			refuseRequest(w, r, host, errOriginNotAllowed)

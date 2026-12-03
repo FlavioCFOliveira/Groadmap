@@ -50,22 +50,22 @@
 #
 # TWO COUNTS, BOTH TRUE, MEASURING DIFFERENT THINGS.
 #
-#   79  RULES suppressed in the module, the number this register accounts for
+#   80  RULES suppressed in the module, the number this register accounts for
 #       and the number the gate sweeps. It counts rules, not directives: a
 #       directive naming two rules would count once under each. The module had
 #       exactly one such directive — the `#nosec G302 G703` on the checkpoint
 #       chmod in internal/graphstore/graphstore.go — and it went with the
-#       checkpoint it belonged to, so the module now carries 79 directives
-#       suppressing 79 rules. The gate reads comment groups the way gosec does,
+#       checkpoint it belonged to, so the module now carries 80 directives
+#       suppressing 80 rules. The gate reads comment groups the way gosec does,
 #       so the tag counts only where the scanner honours it.
-#   62  rules suppressed outside _test.go, across 62 directives. gosec does not
-#       scan _test.go files unless -tests is passed, and 17 of the 79 are in
-#       test files: 79 - 17 = 62. That the scanner does not read those 17 is an
+#   63  rules suppressed outside _test.go, across 63 directives. gosec does not
+#       scan _test.go files unless -tests is passed, and 17 of the 80 are in
+#       test files: 80 - 17 = 63. That the scanner does not read those 17 is an
 #       accepted gap, measured and reasoned in SPEC/BUILD.md § Security Scan;
 #       the register accounts for them anyway, so they stay reviewed even where
 #       the scanner is silent.
 #
-#       gosec's own summary prints `Nosec: 62`. gosec counts DIRECTIVES it
+#       gosec's own summary prints `Nosec: 63`. gosec counts DIRECTIVES it
 #       honoured and this register counts RULES accepted; the two figures agree
 #       while every directive names one rule, and the register is the one that
 #       answers "how many findings has this project accepted".
@@ -95,7 +95,7 @@
 # A directive naming two rules counts once under each. None does today, so the
 # totals below are the number of directives.
 #
-# totals: 79 suppressions, 62 outside _test.go
+# totals: 80 suppressions, 63 outside _test.go
 #
 # G101 Look for hard coded credentials (CWE-798)  [1]
 #   internal/highlight/generated_caddyfile.go          1
@@ -254,7 +254,8 @@
 #     not accept a bound parameter as a table name. Test-only; no production
 #     path builds a statement this way.
 #
-# G203 Use of unescaped data in HTML templates (CWE-79)  [3]
+# G203 Use of unescaped data in HTML templates (CWE-79)  [4]
+#   internal/web/icon.go                               1
 #   internal/web/markdown.go                           1
 #   internal/web/timestamp.go                          2
 #   Reason: trustedMarkdown converts the output of the web interface's one
@@ -285,6 +286,29 @@
 #     acceptable if timeElement were ever parsed with text/template, or if either
 #     return converted a value that had not passed through one of those two
 #     escapers.
+#     The one in internal/web/icon.go is the icon template helper, icon, which
+#     returns template.HTML so a page inserts a Tabler Icons icon as an inline
+#     <svg> element (SPEC/WEB.md § UI Framework). The markup is built from two
+#     sources only, and neither is request data. The first is a vendored
+#     @tabler/icons outline file embedded with go:embed, committed unmodified
+#     from the upstream package (SPEC/BUILD.md § Vendored Web Assets) and held
+#     byte for byte to the upstream release by the SHA-256 digests that
+#     TestVendoredIcons_AreTheUpstreamFilesByteForByte checks. Every file is
+#     also validated once, when the package initialises, and a file outside the
+#     accepted shape makes every icon call fail: parseVendoredIcon and
+#     checkIconXML require well-formed XML with one <svg> root, children drawn
+#     only from the shape elements (path, circle, ellipse, line, polyline,
+#     polygon, rect, g), no attribute whose name begins with "on" or contains
+#     "href", no processing instruction or directive, the exact upstream class
+#     value, and opening-tag attribute values holding no ", <, > or &. The
+#     second is the call site's extra class tokens, each refused unless it
+#     matches [A-Za-z0-9_-]+, so none can leave the class attribute. Both
+#     refusals are pinned in internal/web/icon_test.go against hostile input (a
+#     <script> child, an onload handler, an attribute breakout through a class
+#     token, markup as a class). It would stop being acceptable if an icon file
+#     could come from anywhere but the embedded vendored folder, if either
+#     validation were relaxed, or if any request-derived value reached the
+#     helper's output.
 #
 # G204 Audit use of command execution (CWE-78)  [4]
 #   internal/testenv/graphserver/graphserver.go        1
@@ -400,8 +424,8 @@
 # TWO OBSERVATIONS THIS REGISTER MAKES DELIBERATELY, because a reviewer who
 # trusts the list should also know what the list does not mean.
 #
-# A suppression is not evidence that gosec had a finding. Of the 62 rules
-# suppressed outside test files, 41 suppress a reported finding and 21 currently
+# A suppression is not evidence that gosec had a finding. Of the 63 rules
+# suppressed outside test files, 42 suppress a reported finding and 21 currently
 # suppress nothing: gosec's G201 does not follow fmt.Sprintf through a query
 # issued on the embedded *sql.DB or through a function that only returns the
 # assembled string, and G104 does not report an error discarded by an explicit
@@ -412,7 +436,7 @@
 #
 # The split is MEASURED rather than counted by hand, and it is reproducible:
 # `gosec -nosec=true -exclude-dir=.claude/worktrees ./...` disables suppression
-# handling and reports 41 issues where the ordinary run reports 0.
+# handling and reports 42 issues where the ordinary run reports 0.
 #
 # A #nosec is a permanent blindfold over one node. Every G201 line above means
 # that if the statement at that site is ever edited to interpolate a value

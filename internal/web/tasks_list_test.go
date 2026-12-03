@@ -259,6 +259,10 @@ type servedList struct {
 	hasFooter  bool
 }
 
+// pageChevrons matches the inline chevron icon of the Previous or Next
+// pagination item, exactly as the icon helper renders it.
+var pageChevrons = `(?:` + regexp.QuoteMeta(iconHTML("chevron-left")) + `|` + regexp.QuoteMeta(iconHTML("chevron-right")) + `)`
+
 var (
 	reListRowID   = regexp.MustCompile(`<tr>\s*<td><span class="badge bg-black text-white">#(\d+)</span></td>`)
 	reRangeText   = regexp.MustCompile(`<p class="m-0 text-secondary">Showing <span>(\d+)</span> to <span>(\d+)</span> of <span>(\d+)</span> entries</p>`)
@@ -270,7 +274,7 @@ var (
 	reHiddenSize  = regexp.MustCompile(`<input type="hidden" name="size" value="([^"]*)">`)
 	reResetLink   = regexp.MustCompile(`<a class="btn" href="([^"]*)">Reset</a>`)
 	reEmptyTitle  = regexp.MustCompile(`<p class="empty-title">([^<]*)</p>`)
-	rePageItem    = regexp.MustCompile(`<li class="page-item( active| disabled)?"( aria-current="page")?>\s*(?:<a class="page-link" href="([^"]*)"(?: aria-label="(?:Previous|Next)")?>([^<]*|<i class="ti ti-chevron-(?:left|right)"></i>)</a>|<span class="page-link"(?: aria-label="(?:Previous|Next)")?(?: aria-disabled="true")?>([^<]*|<i class="ti ti-chevron-(?:left|right)"></i>)</span>)\s*</li>`)
+	rePageItem    = regexp.MustCompile(`<li class="page-item( active| disabled)?"( aria-current="page")?>\s*(?:<a class="page-link" href="([^"]*)"(?: aria-label="(?:Previous|Next)")?>([^<]*|` + pageChevrons + `)</a>|<span class="page-link"(?: aria-label="(?:Previous|Next)")?(?: aria-disabled="true")?>([^<]*|` + pageChevrons + `)</span>)\s*</li>`)
 	reSizeLink    = regexp.MustCompile(`<a class="btn btn-sm( active)?" href="([^"]*)"( aria-current="true")?>(\d+)</a>`)
 )
 
@@ -631,7 +635,7 @@ func TestTaskList_RowContent(t *testing.T) {
 			`<td><span class="badge ` + taskStatusBadge(task.status) + `">` + string(task.status) + `</span></td>` +
 			`<td><span class="badge ` + severityBadge(task.severity) + `">S` + itoa(task.severity) + `</span></td>` +
 			`<td><span class="badge ` + priorityBadge(task.priority) + `">P` + itoa(task.priority) + `</span></td>` +
-			`<td class="text-secondary text-nowrap"><i class="ti ti-calendar me-1" aria-hidden="true"></i>` +
+			`<td class="text-secondary text-nowrap">` + iconHTML("calendar", "me-1") +
 			`<time datetime="` + task.created + `">` + displayOf(task.created) + `</time></td>` +
 			`</tr>`
 		if got := collapseMarkup(row); got != want {
@@ -640,7 +644,7 @@ func TestTaskList_RowContent(t *testing.T) {
 		if got := strings.Count(row, "<a "); got != 1 {
 			t.Errorf("task #%d's row carries %d links, want exactly 1", task.id, got)
 		}
-		for _, forbidden := range []string{"ti-message", "ti-subtask", "ti-link", "Comments", "Subtasks", "Depends", "Blocks",
+		for _, forbidden := range []string{"icon-tabler-message", "icon-tabler-subtask", "icon-tabler-link", "Comments", "Subtasks", "Depends", "Blocks",
 			"Sprint #", "&mdash;", ">View<", "aria-label", "task-list__sprint"} {
 			if strings.Contains(row, forbidden) {
 				t.Errorf("task #%d's row carries %q; the row shows no count", task.id, forbidden)

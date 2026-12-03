@@ -30,15 +30,6 @@
    to look right is a class Tabler does not ship, which is a divergence from the
    framework rather than an override of it. */
 
-/* ---- Empty-state icon sizing (SPEC/WEB.md § UI Framework, rule 10) ----
-   Tabler's `.empty-icon` sizes an SVG child, but the empty states use a Tabler
-   Icons web-font glyph (`<i class="ti ...">`), whose size is driven by
-   font-size. This replaces the former inline `style="font-size:2.5rem"` so the
-   empty-state glyph keeps its ~2.5rem size with no inline style. */
-.empty-icon-glyph {
-  font-size: 2.5rem;
-}
-
 /* ---- The board card: a link to the task's own page ----
    The sprint page's member-tasks board renders it, and the card IS the link, an
    <a> carrying Tabler's card and card-link classes (SPEC/WEB.md § Sprint Detail
@@ -627,27 +618,6 @@
 .table-responsive:focus-visible {
   outline: 2px solid #dce1e7;
 }
-
-/* ---- Badge text contrast in the dark theme (SPEC/WEB.md § Status, Priority,
-   and Severity Badge Colours, rule 5) ----
-   A bg-*-lt badge writes its text in the variant's own colour over a 10% tint
-   of that colour. On the dark card surface several vendored colours fall below
-   the 4.5:1 WCAG 2.2 Success Criterion 1.4.3 asks of text. For each of them
-   the text colour is redeclared here as the same hue at a lightness of 72% in
-   OKLCH, its chroma lowered only as far as the sRGB gamut requires, which reads
-   at 5:1 or more over the card surface and over the page background. The fill,
-   the mapping of values to variants, and every template are unchanged. The
-   vendored declarations are !important utilities, and these later ones of equal
-   specificity must be too, or they would not apply. */
-.bg-blue-lt { color: oklch(72% 0.148 254.2deg) !important; }
-.bg-azure-lt { color: oklch(72% 0.1358 246.81deg) !important; }
-.bg-indigo-lt { color: oklch(72% 0.144 268.35deg) !important; }
-.bg-purple-lt { color: oklch(72% 0.2186 319.15deg) !important; }
-.bg-pink-lt { color: oklch(72% 0.184 5.25deg) !important; }
-.bg-red-lt { color: oklch(72% 0.174 25.59deg) !important; }
-.bg-orange-lt { color: oklch(72% 0.184 44.57deg) !important; }
-.bg-teal-lt { color: oklch(72% 0.1338 164.7deg) !important; }
-.bg-cyan-lt { color: oklch(72% 0.1105 212.17deg) !important; }
 
 /* Plain multi-line free-text wraps and preserves the source line breaks
    without forcing horizontal scrolling, so it stays readable on small

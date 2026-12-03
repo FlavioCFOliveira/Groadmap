@@ -610,7 +610,7 @@ func TestHighlightCSS_OneStylesheetServedAndLinked(t *testing.T) {
 			t.Errorf("%s links highlight.css %d times, want once", path, got)
 		}
 		assertOrdered(t, path, body, []string{
-			"/static/vendor/tabler-icons/tabler-icons.min.css", "/static/highlight.css", "/static/style.css",
+			"/static/vendor/tabler/tabler.min.css", "/static/highlight.css", "/static/style.css",
 		})
 	}
 }

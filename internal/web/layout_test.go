@@ -18,8 +18,7 @@ import (
 var vendoredAssets = []string{
 	"static/vendor/tabler/tabler.min.css",
 	"static/vendor/tabler/tabler.min.js",
-	"static/vendor/tabler-icons/tabler-icons.min.css",
-	"static/vendor/tabler-icons/fonts/tabler-icons.core.woff2",
+	"static/vendor/tabler-icons/outline/affiliate.svg",
 	"static/vendor/inter/inter.css",
 	"static/vendor/inter/files/inter-latin-wght-normal.woff2",
 	"static/vendor/inter/files/inter-latin-wght-italic.woff2",
@@ -32,20 +31,30 @@ var vendoredAssets = []string{
 
 // removedAssets enumerates static assets that MUST NOT be present in the
 // embedded FS any more. Cytoscape.js was replaced by the vendored D3.js
-// bundle; the old bundle must be gone so the binary carries no dead asset and
-// no page can reference it (SPEC/WEB.md § Knowledge-Graph Visualisation
-// Library).
+// bundle (SPEC/WEB.md § Knowledge-Graph Visualisation Library), and the Tabler
+// Icons webfont by inline SVG icons (SPEC/BUILD.md § Vendored Web Assets,
+// rule 9); the old files must be gone so the binary carries no dead asset and
+// no page can reference it.
 var removedAssets = []string{
 	"static/cytoscape.min.js",
+	"static/vendor/tabler-icons/tabler-icons.min.css",
+	"static/vendor/tabler-icons/fonts/tabler-icons.core.woff2",
 }
 
 // TestEmbeddedStaticFS_OmitsRemovedAssets proves the retired Cytoscape.js
-// bundle is no longer embedded in the binary, so the graph page's switch to
-// D3.js leaves nothing behind.
+// bundle and the retired Tabler Icons webfont are no longer embedded in the
+// binary and that the server answers 404 for them, so neither switch leaves
+// anything behind.
 func TestEmbeddedStaticFS_OmitsRemovedAssets(t *testing.T) {
+	mux := buildMux()
 	for _, path := range removedAssets {
 		if _, err := staticFS.ReadFile(path); err == nil {
 			t.Errorf("embedded static FS still contains removed asset %q; it must be gone", path)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/"+path, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET /%s: status = %d, want 404", path, rec.Code)
 		}
 	}
 }
@@ -234,8 +243,8 @@ func TestPages_NoRemoteOrigin(t *testing.T) {
 }
 
 // TestPages_AssetChainOrderAndLocality asserts the <head> loads the asset
-// chain in the required order — inter.css, tabler.min.css, tabler-icons CSS,
-// then the reworked style.css — all from /static/..., and that the body loads
+// chain in the required order — inter.css, tabler.min.css, then the reworked
+// style.css — all from /static/..., with no icon stylesheet,, and that the body loads
 // tabler.min.js (the graph page additionally loads d3.min.js, then
 // d3-sankey.min.js, then graph.js — d3 before its plugin before the viewer),
 // matching the asset-wiring contract (SPEC/WEB.md § Frontend Rules, UI
@@ -249,7 +258,6 @@ func TestPages_AssetChainOrderAndLocality(t *testing.T) {
 	headChain := []string{
 		"/static/vendor/inter/inter.css",
 		"/static/vendor/tabler/tabler.min.css",
-		"/static/vendor/tabler-icons/tabler-icons.min.css",
 		"/static/style.css",
 	}
 
@@ -375,9 +383,11 @@ func TestGraphPage_LabelsSidebar(t *testing.T) {
 		`id="node-labels-total"`,
 		`id="edge-types-total"`,
 		// Collapse/expand control at the top of the sidebar (rule 12,
-		// Acceptance Criterion 52), built with the page's Tabler icon font.
+		// Acceptance Criterion 52): the collapse icon displayed and the expand
+		// icon served hidden, both inline Tabler Icons SVG (rule 23).
 		`id="labels-toggle"`,
-		`ti-layout-sidebar-left-collapse`,
+		requireIcon(t, "layout-sidebar-left-collapse"),
+		requireIcon(t, "layout-sidebar-left-expand", "hidden"),
 		`aria-expanded="true"`, // default state on load is expanded
 	} {
 		if !strings.Contains(body, marker) {
@@ -435,7 +445,12 @@ func TestGraphAssets_LabelsSidebarLogic(t *testing.T) {
 		`getElementById("labels-toggle")`,
 		"setSidebarCollapsed",
 		"is-collapsed",
-		"ti-layout-sidebar-left-expand", // the icon swaps to the expand glyph when collapsed
+		// The two server-rendered icons are switched by their hidden
+		// attribute alone (rule 12; UI Framework, rule 23).
+		`"svg.icon-tabler-layout-sidebar-left-collapse"`,
+		`"svg.icon-tabler-layout-sidebar-left-expand"`,
+		`removeAttribute("hidden")`,
+		`setAttribute("hidden", "")`,
 	} {
 		if !strings.Contains(jsText, token) {
 			t.Errorf("graph.js missing labels-sidebar token %q", token)
@@ -684,14 +699,13 @@ func TestStatic_VendoredAssetsServed(t *testing.T) {
 	}{
 		{"/static/vendor/tabler/tabler.min.css", "text/css"},
 		{"/static/vendor/tabler/tabler.min.js", "javascript"},
-		{"/static/vendor/tabler-icons/tabler-icons.min.css", "text/css"},
 		{"/static/style.css", "text/css"},
 		{"/static/vendor/d3/d3.min.js", "javascript"},
 		{"/static/vendor/d3/d3-sankey.min.js", "javascript"},
 		{"/static/graph.js", "javascript"},
 		{"/static/vendor/inter/files/inter-latin-wght-normal.woff2", ""},
 		{"/static/vendor/inter/files/inter-latin-wght-italic.woff2", ""},
-		{"/static/vendor/tabler-icons/fonts/tabler-icons.core.woff2", ""},
+		{"/static/vendor/tabler-icons/outline/affiliate.svg", "image/svg"},
 		{"/static/favicon.svg", "image/svg"},
 	}
 

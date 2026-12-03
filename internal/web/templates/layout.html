@@ -18,8 +18,10 @@
   collapse has exactly one toggler, the one inside the <aside>; the top navbar
   carries no second toggler and no second brand.
 
-  Asset order in <head> is fixed: Inter font, Tabler core CSS, Tabler Icons
-  CSS, then the reworked override stylesheet. All come from /static/...; no
+  Asset order in <head> is fixed: Inter font, Tabler core CSS, then the
+  reworked override stylesheet. No icon stylesheet is linked: every icon is a
+  vendored Tabler Icons SVG the icon helper renders inline (SPEC/WEB.md § UI
+  Framework, rule 23). All come from /static/...; no
   remote origin, no CDN, no Google Fonts. The sprints, sprint, and task pages
   (.Chrome.Markdown), which can render a Markdown field, also link the
   syntax-highlighting stylesheet, the CSS chroma produces for its github-dark
@@ -37,8 +39,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/vendor/inter/inter.css">
   <link rel="stylesheet" href="/static/vendor/tabler/tabler.min.css">{{if .Chrome.Charts}}
-  <link rel="stylesheet" href="/static/vendor/tabler/tabler-vendors.min.css">{{end}}
-  <link rel="stylesheet" href="/static/vendor/tabler-icons/tabler-icons.min.css">{{if .Chrome.Markdown}}
+  <link rel="stylesheet" href="/static/vendor/tabler/tabler-vendors.min.css">{{end}}{{if .Chrome.Markdown}}
   <link rel="stylesheet" href="/static/highlight.css">{{end}}
   <link rel="stylesheet" href="/static/style.css">{{end}}
 
@@ -57,7 +58,7 @@
         <ul class="navbar-nav pt-lg-3">
           <li class="nav-item{{if eq .Chrome.Active "roadmaps"}} active{{end}}">
             <a class="nav-link" href="/"{{if eq .Chrome.Active "roadmaps"}} aria-current="page"{{end}}>
-              <span class="nav-link-icon d-md-none d-lg-inline-block"><i class="ti ti-list"></i></span>
+              <span class="nav-link-icon d-md-none d-lg-inline-block">{{icon "list"}}</span>
               <span class="nav-link-title">Roadmaps</span>
             </a>
           </li>
@@ -76,31 +77,31 @@
           <li class="nav-section-title">{{.}}</li>
           <li class="nav-item{{if eq $.Chrome.Active "dashboard"}} active{{end}}">
             <a class="nav-link" href="/roadmaps/{{.}}"{{if eq $.Chrome.Active "dashboard"}} aria-current="page"{{end}}>
-              <span class="nav-link-icon d-md-none d-lg-inline-block"><i class="ti ti-layout-dashboard"></i></span>
+              <span class="nav-link-icon d-md-none d-lg-inline-block">{{icon "layout-dashboard"}}</span>
               <span class="nav-link-title">Dashboard</span>
             </a>
           </li>
           <li class="nav-item{{if eq $.Chrome.Active "sprints"}} active{{end}}">
             <a class="nav-link" href="/roadmaps/{{.}}/sprints"{{if eq $.Chrome.Active "sprints"}} aria-current="page"{{end}}>
-              <span class="nav-link-icon d-md-none d-lg-inline-block"><i class="ti ti-run"></i></span>
+              <span class="nav-link-icon d-md-none d-lg-inline-block">{{icon "run"}}</span>
               <span class="nav-link-title">Sprints</span>
             </a>
           </li>
           <li class="nav-item{{if eq $.Chrome.Active "tasks"}} active{{end}}">
             <a class="nav-link" href="/roadmaps/{{.}}/tasks"{{if eq $.Chrome.Active "tasks"}} aria-current="page"{{end}}>
-              <span class="nav-link-icon d-md-none d-lg-inline-block"><i class="ti ti-checklist"></i></span>
+              <span class="nav-link-icon d-md-none d-lg-inline-block">{{icon "checklist"}}</span>
               <span class="nav-link-title">Tasks</span>
             </a>
           </li>
           <li class="nav-item{{if eq $.Chrome.Active "audit"}} active{{end}}">
             <a class="nav-link" href="/roadmaps/{{.}}/audit"{{if eq $.Chrome.Active "audit"}} aria-current="page"{{end}}>
-              <span class="nav-link-icon d-md-none d-lg-inline-block"><i class="ti ti-history"></i></span>
+              <span class="nav-link-icon d-md-none d-lg-inline-block">{{icon "history"}}</span>
               <span class="nav-link-title">Audit</span>
             </a>
           </li>
           <li class="nav-item{{if eq $.Chrome.Active "graph"}} active{{end}}">
             <a class="nav-link" href="/roadmaps/{{.}}/graph"{{if eq $.Chrome.Active "graph"}} aria-current="page"{{end}}>
-              <span class="nav-link-icon d-md-none d-lg-inline-block"><i class="ti ti-affiliate"></i></span>
+              <span class="nav-link-icon d-md-none d-lg-inline-block">{{icon "affiliate"}}</span>
               <span class="nav-link-title">Graph</span>
             </a>
           </li>
@@ -118,9 +119,9 @@
   targets its own #navbar-menu, which this interface does not have (SPEC/WEB.md
   § UI Framework, rules 13 and 19).
 
-  The header carries no navbar-expand-* class. Tabler 1.7.1 treats a horizontal
+  The header carries no navbar-expand-* class. Tabler 1.8.0 treats a horizontal
   navbar that expands at a breakpoint as the page's primary navigation: its
-  .page:has(> [class*=navbar-expand]:not(.navbar-vertical))>.navbar-vertical rule
+  .page:has(>[class*=navbar-expand]:not(.navbar-vertical))>.navbar-vertical rule
   hides the sidebar, and a companion rule sets --tblr-sidebar-width to 0px on the
   header and the page wrapper. This header holds no collapsible menu, so it has
   no use for an expand breakpoint (SPEC/WEB.md § UI Framework, rule 12). Without
@@ -427,7 +428,7 @@
               <div class="card-header">
                 <h3 class="card-title">{{.Heading}} <span class="badge {{taskStatusBadge .CanonicalStatus}} ms-2">{{len .Tasks}}</span></h3>
                 <div class="card-actions">
-                  <button type="button" class="btn-action" data-role="task-board-column-toggle" aria-expanded="true" aria-controls="{{.BodyID}}" aria-label="Collapse {{.Heading}} column" hidden><i class="ti ti-chevron-left" aria-hidden="true"></i></button>
+                  <button type="button" class="btn-action" data-role="task-board-column-toggle" aria-expanded="true" aria-controls="{{.BodyID}}" aria-label="Collapse {{.Heading}} column" hidden>{{icon "chevron-left"}}{{icon "chevron-right" "hidden"}}</button>
                 </div>
               </div>
               <div class="card-body task-board__cards" id="{{.BodyID}}">
@@ -511,8 +512,8 @@
                         rendered; Acceptance Criterion 134).
                       */}}
                       <span class="d-flex flex-wrap gap-2 small text-secondary" data-role="task-card-counters">
-                        <span data-role="task-card-comments"><i class="ti ti-message me-1"></i>{{.CommentCount}}</span>
-                        <span data-role="task-card-subtasks"><i class="ti ti-subtask me-1"></i>{{.SubtaskCount}}</span>
+                        <span data-role="task-card-comments">{{icon "message" "me-1"}}{{.CommentCount}}</span>
+                        <span data-role="task-card-subtasks">{{icon "subtask" "me-1"}}{{.SubtaskCount}}</span>
                       </span>
                     </span>
                   </span>
@@ -643,7 +644,7 @@
 {{define "commentTimeline"}}<ul class="timeline">
                 {{range .}}
                 <li class="timeline-event">
-                  <div class="timeline-event-icon"><i class="ti ti-message"></i></div>
+                  <div class="timeline-event-icon">{{icon "message"}}</div>
                   <div class="card timeline-event-card">
                     <div class="card-body">
                       <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
