@@ -298,7 +298,7 @@ func conformingE2EFixture() e2eFixture {
 
 const (
 	e2eFixtureCheckout = "name: Checkout code\nuses: actions/checkout@v7.0.1"
-	e2eFixtureSetupGo  = "name: Set up Go\nuses: actions/setup-go@v7.0.0\nwith:\n  go-version-file: go.mod"
+	e2eFixtureSetupGo  = "name: Set up Go\nuses: actions/setup-go@v7.1.0\nwith:\n  go-version-file: go.mod"
 )
 
 func e2eFixtureSetupPython(pin, version string) string {
@@ -446,7 +446,7 @@ func TestEndToEndJobCheckRejectsEveryDivergence(t *testing.T) {
 		},
 		{
 			name:     "Go set up from a literal version",
-			mutate:   withStep(1, "name: Set up Go\nuses: actions/setup-go@v7.0.0\nwith:\n  go-version: '1.27'"),
+			mutate:   withStep(1, "name: Set up Go\nuses: actions/setup-go@v7.1.0\nwith:\n  go-version: '1.27'"),
 			problems: []string{`with go-version-file ""`},
 		},
 		{
