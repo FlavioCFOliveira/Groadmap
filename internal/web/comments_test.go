@@ -272,10 +272,13 @@ func taskCommentsCardSlice(t *testing.T, body string) string {
 const (
 	timelineList  = `<ul class="timeline">`
 	timelineEvent = `<li class="timeline-event">`
-	timelineIcon  = `<div class="timeline-event-icon"><i class="ti ti-message"></i></div>`
 	timelineCard  = `<div class="card timeline-event-card">`
 	markdownBlock = `<div class="markdown">`
 )
+
+// timelineIcon is the timeline event's icon: the inline message icon the icon
+// helper renders (SPEC/WEB.md § UI Framework, rule 23).
+var timelineIcon = `<div class="timeline-event-icon">` + iconHTML("message") + `</div>`
 
 // typeBadge renders the markup a comment type's badge must produce: the neutral
 // variant, for every type value (Acceptance Criterion 66).
@@ -634,7 +637,7 @@ func TestTasksPage_ShowsNoCommentInformation(t *testing.T) {
 	if !strings.Contains(list, cardMarker(f.looseTaskID)) {
 		t.Fatalf("the task in no sprint has no row on the tasks page")
 	}
-	for _, forbidden := range []string{"ti-message", "Comments:", renderedMarkdownText(bodyLoose), renderedMarkdownText(bodyFinding)} {
+	for _, forbidden := range []string{"icon-tabler-message", "Comments:", renderedMarkdownText(bodyLoose), renderedMarkdownText(bodyFinding)} {
 		if strings.Contains(list, forbidden) {
 			t.Errorf("the tasks page's list carries comment information %q; the row shows none", forbidden)
 		}
@@ -1284,15 +1287,14 @@ func TestCommentTimeline_ClassesComeFromVendoredCSS(t *testing.T) {
 
 	// Every class the rendered timeline actually uses is defined in one of the
 	// embedded stylesheets — nothing was invented and nothing new was needed.
-	styles := tabler +
-		readEmbeddedAsset(t, "static/vendor/tabler-icons/tabler-icons.min.css") +
-		readEmbeddedAsset(t, "static/style.css")
+	styles := tabler + readEmbeddedAsset(t, "static/style.css")
+	iconClasses := vendoredIconClasses(t)
 
 	body := servePage(t, mux, "/roadmaps/"+f.name+"/sprints/"+itoa(f.sprintID))
 
 	// The sprint Comments card is server-rendered and scanned as markup.
 	for _, class := range classTokens(sprintCommentsCardSlice(t, body)) {
-		if !strings.Contains(styles, "."+class) {
+		if !iconClasses[class] && !strings.Contains(styles, "."+class) {
 			t.Errorf("the sprint Comments card uses the class %q, which no embedded stylesheet "+
 				"defines; the feature must add no CSS", class)
 		}
@@ -1301,7 +1303,7 @@ func TestCommentTimeline_ClassesComeFromVendoredCSS(t *testing.T) {
 	// The task page's Comments card is the same partial, server-rendered too.
 	taskBody := servePage(t, mux, "/roadmaps/"+f.name+"/tasks/"+itoa(f.loggedTaskID))
 	for _, class := range classTokens(taskCommentsCardSlice(t, taskBody)) {
-		if !strings.Contains(styles, "."+class) {
+		if !iconClasses[class] && !strings.Contains(styles, "."+class) {
 			t.Errorf("the task page's Comments card uses the class %q, which no embedded stylesheet "+
 				"defines; the feature must add no CSS", class)
 		}
@@ -1373,7 +1375,7 @@ func TestCommentPages_RenderOfflineWithoutInlineStyle(t *testing.T) {
 				t.Errorf("page %s references the banned remote origin %q", path, bad)
 			}
 		}
-		// The asset chain is exactly the embedded one: the four stylesheets of
+		// The asset chain is exactly the embedded one: the three stylesheets of
 		// every page, plus the syntax-highlighting stylesheet on every page that
 		// can render a Markdown field — not the tasks page, which renders none —
 		// and the vendored script, all from /static/. The comment log added none
@@ -1381,14 +1383,13 @@ func TestCommentPages_RenderOfflineWithoutInlineStyle(t *testing.T) {
 		assets := []string{
 			`<link rel="stylesheet" href="/static/vendor/inter/inter.css">`,
 			`<link rel="stylesheet" href="/static/vendor/tabler/tabler.min.css">`,
-			`<link rel="stylesheet" href="/static/vendor/tabler-icons/tabler-icons.min.css">`,
 			`<link rel="stylesheet" href="/static/style.css">`,
 			`<script src="/static/vendor/tabler/tabler.min.js"></script>`,
 		}
-		wantSheets := 4
+		wantSheets := 3
 		if !strings.HasSuffix(path, "/tasks") {
 			assets = append(assets, `<link rel="stylesheet" href="/static/highlight.css">`)
-			wantSheets = 5
+			wantSheets = 4
 		} else if strings.Contains(body, "/static/highlight.css") {
 			t.Errorf("page %s links highlight.css, but it renders no Markdown field", path)
 		}

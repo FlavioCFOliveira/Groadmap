@@ -385,9 +385,8 @@ Rules:
    - all client JavaScript, including the Tabler JavaScript, the D3.js
      knowledge-graph visualisation library (and the d3-sankey plugin), and the
      ApexCharts chart library, and any of their dependencies;
-   - web fonts, including the Inter font, in its upright and its italic face, and
-     the Tabler Icons webfont;
-   - icons and images, including the Tabler Icons set;
+   - web fonts, including the Inter font, in its upright and its italic face;
+   - icons and images, including the vendored Tabler Icons SVG files (rule 9);
    - the favicon;
    - any other static asset the interface requires.
 
@@ -405,10 +404,11 @@ Rules:
    the compiled Tabler CSS and JavaScript — is committed under
    `internal/web/static/` and embedded with `go:embed`. It is served locally from
    the `/static/...` route and is never fetched from a content delivery network or
-   any remote origin. The fonts and icons the Tabler shell depends on are likewise
-   vendored: the Inter font and the Tabler Icons webfont are committed font files
-   under `internal/web/static/`, embedded with `go:embed`, and served only from
-   `/static/...` (see `WEB.md § UI Framework`). Inter is committed as two
+   any remote origin. The font and the icons the Tabler shell depends on are
+   likewise vendored: the Inter font is committed as font files under
+   `internal/web/static/`, embedded with `go:embed`, and served only from
+   `/static/...`, and the icons are the Tabler Icons SVG files of rule 9 (see
+   `WEB.md § UI Framework`). Inter is committed as two
    variable-weight faces from the one `@fontsource-variable/inter` source, the
    upright `inter-latin-wght-normal.woff2` and the italic
    `inter-latin-wght-italic.woff2`, both under `internal/web/static/vendor/inter/files/`
@@ -418,10 +418,10 @@ Rules:
    its licence; the Inter entry names both faces under the SIL Open Font License
    1.1. The vendored Tabler CSS and the vendored Tabler JavaScript are always taken
    from the same Tabler release, and they are upgraded together, in one change; the
-   Tabler Icons webfont and the Inter font are separate projects and are not bound
+   Tabler Icons set and the Inter font are separate projects and are not bound
    to that release. Upgrading or replacing any of these
    vendored Tabler assets — the framework CSS or JavaScript, the Inter font, or the
-   Tabler Icons webfont — is a change to the committed asset and to this section,
+   Tabler Icons SVG files — is a change to the committed asset and to this section,
    recorded in git.
 4. **Vendored graph library: D3.js.** The interactive knowledge-graph
    visualisation uses D3.js together with the d3-sankey plugin (used for the Sankey
@@ -437,7 +437,7 @@ Rules:
    network, a remote font host such as Google Fonts, or any other remote origin
    for a script, stylesheet, font, icon, image, or API. This covers the vendored
    Tabler CSS framework, the Tabler JavaScript, the Tabler vendors stylesheet, the
-   Tabler Icons webfont, the Inter font, the D3.js library with the d3-sankey
+   Tabler Icons SVG files, the Inter font, the D3.js library with the d3-sankey
    plugin, and the ApexCharts library: all are embedded, locally-served assets with
    no remote origin. The interface renders and functions
    fully offline (see `WEB.md § Self-Contained Deliverable`).
@@ -480,6 +480,24 @@ Rules:
    under git, and each names its release in the banner at the head of its file.
    Upgrading or replacing it is a change to the committed asset and to this
    section, recorded in git.
+9. **Vendored icon set: Tabler Icons SVG files.** Every icon the web interface
+   displays is a Tabler Icons outline icon, taken from the npm package
+   `@tabler/icons`: the file `icons/outline/<name>.svg` of that package is
+   committed, unmodified, as
+   `internal/web/static/vendor/tabler-icons/outline/<name>.svg` and embedded with
+   `go:embed`. Only the icons the interface uses are committed: every icon name a
+   template or a project client script references has its file, and no file is
+   committed that nothing references. The templates render each icon inline, as
+   `<svg>` markup, through one shared template helper (see
+   `WEB.md § UI Framework`, rule 23). No icon webfont is shipped: there is no
+   `tabler-icons.min.css`, no icon font file (`.woff2` or any other format), and
+   no `ti` or `ti-<name>` class in any template, script, or stylesheet. The SVG
+   files carry no release banner, so the `static/vendor/LICENSES.md` entry for
+   the Tabler Icons set names the folder, the Tabler Icons project, the
+   `@tabler/icons` release the files are taken from, and the MIT licence. Every
+   committed file comes from that one release. Upgrading the set, or adding or
+   removing an icon, is a change to the committed files and to that entry,
+   recorded in git; no version number is pinned here.
 
 ## Supported Build Targets
 
@@ -1541,11 +1559,12 @@ separate published asset, not a fourth entry inside the archive.
 - [ ] Archive naming follows convention: `rmp-{version}-{target}.{ext}`
 - [ ] Every published archive holds exactly the three entries Artifact Structure lists, and nothing else. Listing a `.tar.gz` (`tar -tzf`) shows `rmp`, `LICENSE`, and `README.md`; listing a Windows `.zip` (`unzip -l`) shows `rmp.exe`, `LICENSE`, and `README.md`. Every entry is at the archive root, with no leading directory component
 - [ ] The `.sha256` file for each archive is published as a separate asset and is not an entry inside the archive
-- [ ] Every web asset category (HTML templates, the stylesheet including the vendored Tabler CSS framework and the vendored Tabler vendors stylesheet, all client JS including the vendored Tabler JavaScript, D3.js with the d3-sankey plugin, and ApexCharts, and their dependencies, web fonts including the Inter font and the Tabler Icons webfont, icons and images, and the favicon) is embedded via `go:embed`; the build uses the Go toolchain only, with no Node.js or `node_modules` step (see Vendored Web Assets)
+- [ ] Every web asset category (HTML templates, the stylesheet including the vendored Tabler CSS framework and the vendored Tabler vendors stylesheet, all client JS including the vendored Tabler JavaScript, D3.js with the d3-sankey plugin, and ApexCharts, and their dependencies, web fonts including the Inter font, icons and images including the vendored Tabler Icons SVG files, and the favicon) is embedded via `go:embed`; the build uses the Go toolchain only, with no Node.js or `node_modules` step (see Vendored Web Assets)
 - [ ] The vendored Tabler CSS and the vendored Tabler JavaScript come from the same Tabler release: the release named in the licence banner at the head of the committed CSS file equals the release named in the banner at the head of the committed JavaScript file (see Vendored Web Assets)
 - [ ] The vendored Tabler vendors stylesheet comes from the same Tabler release as the vendored Tabler CSS: the release named in the banner at the head of `internal/web/static/vendor/tabler/tabler-vendors.min.css` equals the release named in the banner at the head of the committed Tabler CSS file (see Vendored Web Assets, rule 7)
 - [ ] The vendored ApexCharts file is the release rule 8 names: the release named in the banner at the head of `internal/web/static/vendor/apexcharts/apexcharts.min.js` equals the exact `apexcharts` version that `core/package.json` of the vendored Tabler release (the release named in the banner of the committed Tabler CSS file) pins, and the file is byte for byte the `package/dist/apexcharts.min.js` of that release's npm tarball (see Vendored Web Assets, rule 8)
 - [ ] `internal/web/static/vendor/LICENSES.md` carries one entry for the Tabler vendors stylesheet, naming the MIT licence, and one for ApexCharts, naming the ApexCharts dual licence (see Vendored Web Assets, rules 7 and 8)
+- [ ] Every file under `internal/web/static/vendor/tabler-icons/outline/` is byte for byte the `icons/outline/<name>.svg` of the `@tabler/icons` release that the Tabler Icons entry of `internal/web/static/vendor/LICENSES.md` names, that entry names the MIT licence, every icon name a template or project client script references has its file there, and no file there is unreferenced. The tree holds no `tabler-icons.min.css`, no icon font file, and no `ti` or `ti-<name>` class in a template, a project script, or `static/style.css` (see Vendored Web Assets, rule 9)
 - [ ] The web interface is fully self-contained: with networking disabled and with only the `rmp` binary present on disk (no sidecar files and no separate assets directory), `rmp web` serves the full UI — every page and the knowledge-graph visualisation render and function with no network egress (see Vendored Web Assets and `WEB.md § Self-Contained Deliverable`)
 
 ### Architecture Verification

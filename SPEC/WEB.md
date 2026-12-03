@@ -2120,7 +2120,7 @@ how the `rmp web` process itself terminates.
   | `Status` | The **status badge**: a Tabler badge reading the task's `status` exactly as the `TaskStatus` enum spells it, coloured by the task status mapping. |
   | `Severity` | The **severity badge**: a Tabler badge reading `S` immediately followed by the task's `severity`, coloured by the severity band mapping. |
   | `Priority` | The **priority badge**: a Tabler badge reading `P` immediately followed by the task's `priority`, coloured by the priority band mapping. |
-  | `Created` | The task's `created_at`, in the display form of [Date and Time Display](#date-and-time-display), in a `<time>` element, preceded by the Tabler Icons calendar icon `<i class="ti ti-calendar me-1" aria-hidden="true"></i>`; the cell carries the Tabler class `text-secondary`, so the date is muted. |
+  | `Created` | The task's `created_at`, in the display form of [Date and Time Display](#date-and-time-display), in a `<time>` element, preceded by the Tabler Icons `calendar` icon, rendered inline with the extra class `me-1` (`{{icon "calendar" "me-1"}}`; see [UI Framework](#ui-framework), rule 23); the cell carries the Tabler class `text-secondary`, so the date is muted. |
 
   Every badge colour is the one the mappings of
   [Status, Priority, and Severity Badge Colours](#status-priority-and-severity-badge-colours)
@@ -2648,8 +2648,9 @@ how the `rmp web` process itself terminates.
     [Embedded Asset Categories](#embedded-asset-categories)). The structure is an
     unordered list `<ul class="timeline">` whose items are
     `<li class="timeline-event">`, each containing a
-    `<div class="timeline-event-icon">` holding a Tabler icon
-    (`<i class="ti ti-message"></i>`) and a `<div class="card timeline-event-card">`
+    `<div class="timeline-event-icon">` holding the Tabler Icons `message` icon,
+    rendered inline (`{{icon "message"}}`; see [UI Framework](#ui-framework), rule 23), and a
+    `<div class="card timeline-event-card">`
     whose `card-body` carries the timestamps, the type badge, and the rendered body
     in its Markdown container (see [Markdown Rendering](#markdown-rendering),
     rule 13).
@@ -3329,8 +3330,9 @@ shows sprints as compact cards through the shared sprint-card partial instead (s
         the GitLab card puts its counters. They are the task's number of comments
         and its number of subtasks (`subtask_count`), **in that order: the comment
         count first, then the subtask count**. Each is rendered as an icon followed
-        by its number — `ti ti-message` for the comment count and `ti ti-subtask`
-        for the subtask count. Both counters are
+        by its number — the Tabler Icons `message` icon for the comment count and
+        the `subtask` icon for the subtask count, each rendered inline (see
+        [UI Framework](#ui-framework), rule 23). Both counters are
         always rendered, including when the number they carry is `0` (see **Both
         counters are always rendered** below).
 
@@ -3534,11 +3536,16 @@ shows sprints as compact cards through the shared sprint-card partial instead (s
        trailing (right-hand) edge, inside Tabler's card-header actions container,
        `<div class="card-actions">`. The toggle is a
        `<button type="button" class="btn-action">`, Tabler's card-header action
-       button, carrying `data-role="task-board-column-toggle"` and holding one
-       Tabler chevron icon: `<i class="ti ti-chevron-left" aria-hidden="true"></i>`
-       while its column is expanded and `<i class="ti ti-chevron-right"
-       aria-hidden="true"></i>` while it is collapsed, so the chevron points a
-       different way in each state. Being a `<button>`, the toggle is activated by
+       button, carrying `data-role="task-board-column-toggle"` and holding two
+       Tabler Icons chevrons, both rendered inline by the server, in this order:
+       the `chevron-left` icon (`{{icon "chevron-left"}}`) and the `chevron-right`
+       icon, served with the `hidden` token
+       (`{{icon "chevron-right" "hidden"}}`; see [UI Framework](#ui-framework),
+       rule 23). Exactly one of
+       them is displayed at a time, the other carrying the `hidden` attribute: the
+       `chevron-left` icon while its column is expanded and the `chevron-right`
+       icon while it is collapsed, so the chevron points a different way in each
+       state. Being a `<button>`, the toggle is activated by
        a pointer click, a touch tap, Enter, and Space alike, through the browser's
        own activation behaviour; it carries no `tabindex` and no `role`. It
        presents a touch-friendly hit target, and it shows a visible focus indicator
@@ -3558,8 +3565,8 @@ shows sprints as compact cards through the shared sprint-card partial instead (s
        acts on: `Collapse <HEADING> column` while the column is expanded and
        `Expand <HEADING> column` while it is collapsed, where `<HEADING>` is the
        column heading exactly as written above — for example
-       `Collapse WAITING column` and `Expand WAITING column`. The chevron icon is
-       decorative and is hidden from assistive technology.
+       `Collapse WAITING column` and `Expand WAITING column`. The chevron icons are
+       decorative and are hidden from assistive technology.
      - **Collapsing.** Activating the toggle of an expanded column collapses it:
        - the column body carries the `hidden` attribute, so the column's cards, or
          its empty state, are neither displayed nor exposed to assistive
@@ -3573,7 +3580,8 @@ shows sprints as compact cards through the shared sprint-card partial instead (s
          writing mode `vertical-rl`). The count badge keeps its text and its colour,
          so a collapsed column still states how many tasks it holds;
        - the toggle's `aria-expanded` becomes `false`, its `aria-label` becomes
-         `Expand <HEADING> column`, and its icon becomes `ti ti-chevron-right`.
+         `Expand <HEADING> column`, the `chevron-left` icon takes the `hidden`
+         attribute, and the `chevron-right` icon loses it.
      - **Expanding.** Activating the toggle of a collapsed column restores the
        column to its expanded form: the body loses the `hidden` attribute, the
        column loses `task-board__column--collapsed`, the heading and its badge read
@@ -3581,7 +3589,8 @@ shows sprints as compact cards through the shared sprint-card partial instead (s
        (see **Height and scrolling** above), its cards, or its empty state, are shown
        unchanged and in the order the page rendered them, and the toggle
        returns to `aria-expanded="true"`, the name `Collapse <HEADING> column`, and
-       the icon `ti ti-chevron-left`. Keyboard focus stays on the toggle through
+       the `chevron-left` icon displayed, with the `chevron-right` icon carrying the
+       `hidden` attribute. Keyboard focus stays on the toggle through
        both transitions. A column that started collapsed expands in exactly this
        way, and then shows its empty state.
      - **Independence.** Each toggle acts on its own column alone, and the three
@@ -3603,9 +3612,11 @@ shows sprints as compact cards through the shared sprint-card partial instead (s
        inline event-handler attribute is introduced, and the
        Content-Security-Policy in [Security Headers](#security-headers) is
        unchanged. The script changes a column's state only by setting or removing
-       the body's `hidden` attribute, the column's modifier class, and the toggle's
-       `aria-expanded`, `aria-label`, and icon class; it writes no `style` attribute
-       and no inline style property. The strip's width, its layout, and the rotated
+       the body's `hidden` attribute, the column's modifier class, the toggle's
+       `aria-expanded` and `aria-label`, and the `hidden` attribute of the toggle's
+       two icons; it writes no `style` attribute and no inline style property, writes
+       no class of an icon, and builds no SVG markup from strings (see
+       [UI Framework](#ui-framework), rule 23). The strip's width, its layout, and the rotated
        heading are declared in the project override stylesheet `static/style.css`
        under the modifier class (see [UI Framework](#ui-framework), rules 8 and 10).
      - **Initialisation.** When the script initialises, it performs these steps in
@@ -3625,8 +3636,9 @@ shows sprints as compact cards through the shared sprint-card partial instead (s
        moves no keyboard focus.
      - **Without JavaScript.** The served HTML renders every column expanded and
        every toggle in its expanded state — `aria-expanded="true"`, the
-       `aria-controls` reference, the name `Collapse <HEADING> column`, and the icon
-       `ti ti-chevron-left` — and it renders each toggle with the `hidden`
+       `aria-controls` reference, the name `Collapse <HEADING> column`, and the
+       `chevron-left` icon displayed, with the `chevron-right` icon carrying the
+       `hidden` attribute — and it renders each toggle with the `hidden`
        attribute, which the script removes from every toggle when it initialises.
        The served state is the same for every sprint, whatever its tasks; only the
        script applies the initial state. A browser that runs no script therefore
@@ -3688,8 +3700,8 @@ shows sprints as compact cards through the shared sprint-card partial instead (s
      component, so the column strip's own layout, height, and scrolling rules live
      in `static/style.css`, which is the specified home for project styling no
      Tabler class covers. The column collapse toggle uses Tabler's card-header
-     actions idiom (`card-actions` holding a `btn-action` button) and a Tabler
-     Icons chevron, and the collapsed strip's rules live in `static/style.css`
+     actions idiom (`card-actions` holding a `btn-action` button) and the two
+     inline Tabler Icons chevrons, and the collapsed strip's rules live in `static/style.css`
      under the modifier class `task-board__column--collapsed` (see **Column
      collapse** above).
 
@@ -3725,8 +3737,9 @@ shows sprints as compact cards through the shared sprint-card partial instead (s
      displayed as specified in [Date and Time Display](#date-and-time-display).
    - **Markup.** The card body holds Tabler's Timeline component with the same
      structure the task page's Comments card uses: `<ul class="timeline">` with
-     `<li class="timeline-event">` items, each an icon
-     (`<i class="ti ti-message"></i>`) in `timeline-event-icon` and a
+     `<li class="timeline-event">` items, each the inline Tabler Icons `message`
+     icon (`{{icon "message"}}`; see [UI Framework](#ui-framework), rule 23) in
+     `timeline-event-icon` and a
      `card timeline-event-card` holding the entry. The type badge uses the neutral
      `bg-secondary-lt` variant for every type value, exactly as on the task page,
      and introduces no per-type colour.
@@ -4583,7 +4596,15 @@ write.
     touch-friendly graph interaction (see
     [Responsive and Mobile-First Design](#responsive-and-mobile-first-design)). The
     control uses the page's existing Tabler-based UI, consistent with the rest of
-    the graph card (see [UI Framework](#ui-framework)). The collapse and expand
+    the graph card (see [UI Framework](#ui-framework)). It holds two Tabler Icons,
+    both rendered inline by the server: the `layout-sidebar-left-collapse` icon
+    (`{{icon "layout-sidebar-left-collapse"}}`), displayed while the sidebar is
+    expanded, and the `layout-sidebar-left-expand` icon, served with the `hidden`
+    token (`{{icon "layout-sidebar-left-expand" "hidden"}}`) and displayed while
+    the sidebar is collapsed. Exactly one of them is displayed at a time, the
+    other carrying the `hidden` attribute, and the page's script switches them
+    only by setting and removing that attribute (see
+    [UI Framework](#ui-framework), rule 23). The collapse and expand
     control coexists with the other graph controls (rule 8): collapsing or expanding
     the sidebar changes only the sidebar's own visibility and the canvas width, and
     does not clear the active highlight selections, change the layout, run a search,
@@ -5200,10 +5221,11 @@ read from the host filesystem at runtime.
    and any of their
    dependencies, all in already-built (vendored) form.
 4. **Web fonts** — every font the interface uses, including the Inter font in
-   its upright and its italic face (see [UI Framework](#ui-framework), rule 4)
-   and the Tabler Icons webfont; no font is loaded from a remote font host.
+   its upright and its italic face (see [UI Framework](#ui-framework), rule 4);
+   no font is loaded from a remote font host. No icon font is embedded.
 5. **Icons and images** — any icon or image the interface displays, including the
-   Tabler Icons set.
+   vendored Tabler Icons SVG files, which the pages render inline (see
+   [UI Framework](#ui-framework), rule 23).
 6. **Favicon** — the site favicon.
 7. **Any other static asset** — any further static asset the interface requires
    is embedded under the same rule; no static asset is exempt.
@@ -5778,10 +5800,10 @@ timestamp references this section and does not restate it.
    embedded into the binary with `go:embed`. It is served locally from
    `/static/...`. It is never loaded from a content delivery network or any
    remote origin.
-4. The fonts and icons the Tabler shell depends on are likewise vendored and
-   served from `/static/...`: the **Inter** font and the **Tabler Icons** webfont
-   are committed font files, embedded with `go:embed`, and loaded only from
-   `/static/...`. No font is loaded from a remote font host such as Google Fonts
+4. The font and the icons the Tabler shell depends on are likewise vendored: the
+   **Inter** font is committed as font files, embedded with `go:embed`, and loaded
+   only from `/static/...`, and the icons are the **Tabler Icons** SVG files,
+   embedded with `go:embed` and rendered inline in the page (rule 23). No font is loaded from a remote font host such as Google Fonts
    (see [Embedded Asset Categories](#embedded-asset-categories) and
    [Self-Contained Deliverable](#self-contained-deliverable)). Inter is vendored
    as two variable-weight faces taken from one source, the
@@ -5830,8 +5852,9 @@ timestamp references this section and does not restate it.
    (rule 13), `aria-current` on the active navigation link (rule 14), the labelled
    pagination wrapper (rule 15), the page-header actions column (rule 16), the
    fluid-layout container idiom (rule 17), the `main` content landmark
-   (rule 18), the top navbar's content (rule 19), and the focusable scroll
-   container of a card-table (rule 22) — are concrete applications of it.
+   (rule 18), the top navbar's content (rule 19), the focusable scroll
+   container of a card-table (rule 22), and the inline SVG icons (rule 23) —
+   are concrete applications of it.
 9. **Card tabs follow Tabler's "card with tabs" example.** The Roadmap Sprints
    Page tab control (the three tabs Próximos, Actual, Concluídos; see
    [Roadmap Sprints Page](#roadmap-sprints-page)) follows Tabler's "card with
@@ -5870,8 +5893,9 @@ timestamp references this section and does not restate it.
     horizontal padding it gives the sidebar's `nav-link` elements, so the label
     lines up with the links through the vendored rule alone. The label carries no
     Tabler spacing utility and no `subheader` class, and no project stylesheet rule
-    positions it. Any presentational sizing, such as the empty-state
-    icon's dimensions, lives in a Tabler utility class or in `static/style.css`.
+    positions it. Any presentational sizing lives in a vendored Tabler class or
+    utility, or in `static/style.css`; the empty-state icon is sized by Tabler's
+    `empty-icon` class, which holds it (rule 23).
 
     A template MUST use only class names the vendored Tabler distribution actually
     provides. `navbar-heading` and `navbar-divider` are not Tabler class names —
@@ -6144,6 +6168,56 @@ timestamp references this section and does not restate it.
     whose card renders no visible title carries `aria-label` naming the table
     instead; no container of the set above is in that case. The container shows the
     focus indicator of rule 21.
+23. **Icons are inline Tabler Icons SVG.** Every icon the interface displays is a
+    Tabler Icons outline icon, vendored as an unmodified SVG file (see
+    `BUILD.md § Vendored Web Assets`, rule 9) and rendered inline in the page as
+    `<svg>` markup, as Tabler's own templates render icons. No icon webfont is
+    loaded, and no element carries the class `ti` or a `ti-<name>` class. Only
+    the icons that the embedded templates and the project client scripts
+    reference are vendored: each referenced name has its file, and no vendored
+    file is unreferenced.
+    - **One helper.** Every template renders an icon through one shared
+      server-side template helper, `icon`, called with the icon's name and,
+      optionally, extra arguments: the utility classes the call site needs and,
+      at most once, the token `hidden` — for example `{{icon "chevron-left"}}`,
+      `{{icon "calendar" "me-1"}}`, or `{{icon "chevron-right" "hidden"}}`. No
+      template writes icon `<svg>` markup of its own.
+    - **Output.** The helper emits the `<svg>` element of the vendored file
+      `static/vendor/tabler-icons/outline/<name>.svg`, with every attribute and
+      every child of that file preserved. Its `class` attribute holds the classes
+      the file already carries, `icon icon-tabler icons-tabler-outline
+      icon-tabler-<name>`, followed by the extra classes given at the call site,
+      and the element also carries `aria-hidden="true"`. The token `hidden` is
+      never a class: it is emitted as the boolean `hidden` attribute on the
+      `<svg>`. For example, `{{icon "calendar" "me-1"}}` emits an `<svg>` whose
+      `class` attribute is
+      `icon icon-tabler icons-tabler-outline icon-tabler-calendar me-1`, and
+      `{{icon "chevron-right" "hidden"}}` emits an `<svg>` whose `class`
+      attribute is `icon icon-tabler icons-tabler-outline icon-tabler-chevron-right`
+      and which carries the `hidden` attribute.
+    - **Decorative.** Every icon the interface renders is decorative: the meaning
+      it accompanies is carried by adjacent text or by the accessible name of the
+      control that holds it, and the `aria-hidden="true"` the helper adds hides
+      the icon from assistive technology.
+    - **Unknown name.** A name with no vendored file makes the helper return an
+      error, so the execution of the template fails. The helper never renders an
+      empty element, a blank space, or a placeholder in its place, and the page
+      tests, which render every template, fail on such a name (see Acceptance
+      Criterion 296).
+    - **Colour and size.** The vendored file draws with `stroke="currentColor"`,
+      so an icon takes the text colour of its context, and it is sized by the
+      vendored Tabler `.icon` rules. An empty state follows Tabler's empty-state
+      markup: the icon is the child of `<div class="empty-icon">`, which the
+      vendored `.empty-icon` rules size.
+    - **Icons a script switches.** A client script that changes which icon a
+      control shows does so by setting and removing the `hidden` attribute on
+      icons the server already rendered, as the sprint board's column toggle does
+      (see [Sprint Detail Sub-Template](#sprint-detail-sub-template), **Column
+      collapse**). It sets and removes `hidden` as an attribute, because an SVG
+      element has no `hidden` property, and the vendored rule
+      `[hidden]{display:none!important}` hides the icon carrying it. No script
+      builds SVG markup from strings, writes the class of an icon, or writes a
+      `style` attribute.
 
 ### Full-Height Page Regions
 
@@ -7619,7 +7693,7 @@ Rules:
     listing, while a request for an individual embedded asset file returns HTTP 200.
 23. Every page the interface serves loads all of its assets — the vendored Tabler
     CSS and JavaScript, the D3.js graph library and the d3-sankey plugin, the
-    Tabler Icons webfont, the Inter font, and every other script, stylesheet, font,
+    Inter font, and every other script, stylesheet, font,
     icon, image, and the favicon — only from `/static/...` on the same server; no
     page references a
     content delivery network, a remote font host (no Google Fonts), or any other
@@ -7868,7 +7942,10 @@ Rules:
     [Graph Labels Sidebar](#graph-labels-sidebar)).
 52. The labels sidebar has a touch-friendly icon control at its top that toggles the
     sidebar between expanded and collapsed, built with the page's existing
-    Tabler-based UI. When collapsed, the sidebar column contracts so the graph
+    Tabler-based UI. It holds the inline `layout-sidebar-left-collapse` and
+    `layout-sidebar-left-expand` icons, of which only the first is displayed
+    while the sidebar is expanded and only the second while it is collapsed, the
+    other carrying the `hidden` attribute. When collapsed, the sidebar column contracts so the graph
     canvas takes the full width of the graph card and only the control to expand it
     again remains visible; when expanded, the section headers, their totals, and the
     entries are shown. Toggling the control changes only the sidebar's visibility
@@ -7993,8 +8070,8 @@ Rules:
     label; in a browser at a viewport width of `992px` or wider, the left edge of
     the label's text equals the left edge of the icons of the roadmap's sidebar
     links (both are inset by the same vendored padding), and the empty-state icon's
-    sizing lives in a Tabler utility class or in `static/style.css` rather than in an
-    inline `style` attribute. Every framework class name a template uses is present
+    sizing comes from Tabler's `empty-icon` class rather than from an inline `style`
+    attribute. Every framework class name a template uses is present
     in the vendored `tabler.min.css`: a search of the templates for `navbar-heading`
     or for `navbar-divider` returns no match, and `static/style.css` carries no rule
     whose selector targets a framework class the vendored distribution does not
@@ -8168,7 +8245,9 @@ Rules:
     immediately followed by the task's priority, with no colon, no space, and no other
     separator between the letter and the digits; the task's `created_at` in the display
     form `YYYY-MM-DD HH:mm:ss` inside a `<time>` element whose `datetime` holds the stored
-    value, preceded by `<i class="ti ti-calendar me-1" aria-hidden="true"></i>`, in a cell
+    value, preceded by the inline Tabler Icons `calendar` SVG, whose `class` attribute
+    is `icon icon-tabler icons-tabler-outline icon-tabler-calendar me-1` and which
+    carries `aria-hidden="true"`, in a cell
     carrying `text-secondary`. The table has no `Sprint` column and no `Actions`
     column, and no row carries a `View` link. A badge reading `3`, `S 3`, `S:3`, `Sev:3`, or `Sev: 3` (or the
     corresponding `Pri:` form) does not satisfy this criterion. The severity and
@@ -8859,8 +8938,8 @@ Rules:
     other separator between the letter and the digits, and a type badge reading the task's `type` and
     coloured by the task type mapping, in that order (Acceptance Criteria 177 to
     179) — and, at its trailing edge, the number of comments followed by the number of
-    subtasks, each as an icon (`ti ti-message` and `ti ti-subtask` respectively)
-    followed by its number. The badges and the counters share that one line, and the
+    subtasks, each as an inline Tabler Icons SVG (the `message` icon and the
+    `subtask` icon respectively, see [UI Framework](#ui-framework), rule 23) followed by its number. The badges and the counters share that one line, and the
     card renders no separate footer row for the counters. The check MUST assert the
     counter order, because a card showing the subtask count before the comment count
     satisfies every other clause of this criterion. On a column too narrow to hold
@@ -9839,11 +9918,12 @@ Rules:
       whose `data-task-count` is `0` is collapsed, carrying exactly the state
       Acceptance Criterion 214 states for a collapse (body `hidden`, the class
       `task-board__column--collapsed`, a `3rem` strip, `aria-expanded="false"`,
-      the `aria-label` `Expand <HEADING> column`, and the icon
-      `ti ti-chevron-right`), and each column holding one or more tasks is
-      expanded, with every one of its cards displayed and its toggle carrying
-      `aria-expanded="true"`, the `aria-label` `Collapse <HEADING> column`, and the
-      icon `ti ti-chevron-left`;
+      the `aria-label` `Expand <HEADING> column`, and the `chevron-right` icon
+      displayed with the `chevron-left` icon `hidden`), and each column holding one
+      or more tasks is expanded, with every one of its cards displayed and its
+      toggle carrying `aria-expanded="true"`, the `aria-label`
+      `Collapse <HEADING> column`, and the `chevron-left` icon displayed with the
+      `chevron-right` icon `hidden`;
     - for a sprint with no member task, all three columns are expanded, each
       displays its in-column empty state, and each toggle carries
       `aria-expanded="true"`.
@@ -9867,8 +9947,13 @@ Rules:
     body — `sprint-board-column-waiting`, `sprint-board-column-doing`, and
     `sprint-board-column-closed` respectively, each of which occurs exactly once in
     the page; `aria-label` `Collapse WAITING column`, `Collapse DOING column`, or
-    `Collapse CLOSED column` respectively; and exactly one icon,
-    `<i class="ti ti-chevron-left" aria-hidden="true"></i>`. Once the page's
+    `Collapse CLOSED column` respectively; and exactly two icons, both inline
+    `<svg>` elements carrying `aria-hidden="true"`, in this order: the
+    `chevron-left` icon, whose `class` attribute is
+    `icon icon-tabler icons-tabler-outline icon-tabler-chevron-left` and which
+    carries no `hidden` attribute, and the `chevron-right` icon, whose `class`
+    attribute is `icon icon-tabler icons-tabler-outline icon-tabler-chevron-right`
+    and which carries the `hidden` attribute. Once the page's
     scripts have run, the toggle is visible and is activated by a pointer click, a
     touch tap, Enter, and Space; it shows a visible focus indicator when it
     receives keyboard focus, and it presents a touch-friendly hit target.
@@ -9881,7 +9966,9 @@ Rules:
     its count badge rotated 90 degrees clockwise and reading from top to bottom
     (computed `writing-mode` `vertical-rl`), with the badge's text and colour
     unchanged; and sets the toggle's `aria-expanded` to `false`, its `aria-label`
-    to `Expand <HEADING> column`, and its icon to `ti ti-chevron-right`. The toggle
+    to `Expand <HEADING> column`, and sets the `hidden` attribute on the
+    `chevron-left` icon and removes it from the `chevron-right` icon, so only the
+    `chevron-right` icon is displayed. The toggle
     stays visible and operable at the top of the strip and keeps keyboard focus.
     The columns that remain expanded divide the width the strip frees equally, each
     never narrower than `17rem`. The check measures the column widths before and
@@ -9895,7 +9982,8 @@ Rules:
     cards, or the same empty state, in the same order as before the collapse; a
     column that started collapsed because it holds no task shows its in-column
     empty state. The toggle returns to `aria-expanded="true"`, the `aria-label`
-    `Collapse <HEADING> column`, and the icon `ti ti-chevron-left`, and keeps
+    `Collapse <HEADING> column`, and the `chevron-left` icon displayed with the
+    `chevron-right` icon carrying the `hidden` attribute, and keeps
     keyboard focus. After a collapse and an expand of a column that started
     expanded, or an expand and a collapse of a column that started collapsed, the
     column's markup and its measured width equal those the page presented once its
@@ -10302,8 +10390,26 @@ Rules:
        opacity property the badge does not set with that property's default of `1`;
     3. resolves `light-dark(<light>, <dark>)` to `<dark>`, the `color-scheme` the
        vendored stylesheet declares for `data-bs-theme="dark"` being `dark`;
-    4. evaluates `color-mix(in oklab, <colour> <p>%, transparent)` as `<colour>` with
-       an alpha of `<p>/100`, and converts every `oklch()`, `oklab()`, `rgb()`, and
+    4. evaluates the colour functions by CSS Color Module Level 5, in this set:
+       - `color-mix(in oklab, <colour1> <p1>%, <colour2> <p2>%)` of two colours,
+         either of which may be `transparent`: the percentages are normalised as
+         that module defines — an omitted percentage is `100%` minus the other,
+         both omitted are `50%` each, a sum above `100%` is scaled to `100%`, a sum
+         below `100%` scales the result's alpha by that sum, and a sum of `0%` is
+         unresolvable — and the two colours are interpolated in Oklab with
+         premultiplied alpha. `color-mix(in oklab, <colour> <p>%, transparent)`
+         is therefore `<colour>` with an alpha of `<p>/100`;
+       - the relative colour syntax `oklch(from <colour> <L> <C> <H>)`, with an
+         optional `/ <alpha>`: the origin colour is converted to OKLCh, the
+         channel keywords `l`, `c`, `h`, and `alpha` stand for the origin's
+         channel values as numbers, and each channel is a number, a percentage, a
+         channel keyword, or a `min()`, `max()`, or `calc()` expression over them
+         with `+`, `-`, `*`, and `/`; an omitted alpha is the origin's;
+
+       every argument of these functions — a colour, an origin, or a channel — is
+       itself resolved by steps 2 to 4, so a `var()`, a `light-dark()`, and a
+       nested `color-mix()` or relative colour inside it resolve the same way.
+       The test then converts every `oklch()`, `oklab()`, `rgb()`, and
        hexadecimal colour to sRGB by CSS Color Module Level 4;
     5. composites the fill over each surface of rule 5 — `--tblr-bg-surface` and
        `--tblr-body-bg`, resolved the same way — and then a translucent text colour
@@ -10319,7 +10425,10 @@ Rules:
 
     The test fails when any ratio, over either surface, is below 4.5:1, and it
     fails — rather than skipping the variant — when a value cannot be resolved by
-    these steps. A browser confirms the test: on the tasks page and on a sprint page
+    these steps, including any form outside the set step 4 names: a `color-mix()`
+    in a colour space other than Oklab or of more than two colours, a relative
+    colour in a function other than `oklch()`, and a channel expression using a
+    keyword or a function other than those step 4 lists. A browser confirms the test: on the tasks page and on a sprint page
     whose board holds tasks of every status, type, priority band, and severity band,
     the computed `color` and `background-color` of one badge of every variant,
     composited as in step 5, meet 4.5:1, and on the tasks page the empty search
@@ -10857,6 +10966,24 @@ Rules:
     container focused increases its horizontal scroll offset. The focused container
     shows the indicator Acceptance Criterion 247 fixes (see
     [UI Framework](#ui-framework), rules 21 and 22).
+296. **Every icon resolves to a vendored SVG file.** A test reads every embedded
+    template and every project client script (the scripts under `static/` outside
+    `static/vendor/`), collects every icon name they reference — the first argument
+    of every `icon` helper call in a template, and every icon a script names — and
+    asserts that each resolves to a file `static/vendor/tabler-icons/outline/<name>.svg`
+    in the embedded asset set, and that every file in
+    `static/vendor/tabler-icons/outline/` is referenced by at least one of them.
+    No embedded template, project script, or
+    `static/style.css` contains the class `ti` or a `ti-<name>` class, and the
+    embedded asset set holds no `tabler-icons.min.css` and no icon font file. In the
+    served HTML of every page, each icon is an inline `<svg>` element whose `class`
+    attribute begins with `icon icon-tabler icons-tabler-outline icon-tabler-<name>`
+    and holds no `hidden` class, and which carries `aria-hidden="true"`; an icon
+    a template renders with the token `hidden` carries the boolean `hidden`
+    attribute. Executing a template that calls the
+    `icon` helper with a name that has no vendored file fails with a template
+    execution error and produces no page (see [UI Framework](#ui-framework),
+    rule 23).
 
 ## See Also
 

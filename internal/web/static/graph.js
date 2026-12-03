@@ -71,7 +71,15 @@
   // search, or detail panel.
   var labelsSidebar = document.getElementById("labels-sidebar");
   var labelsToggle = document.getElementById("labels-toggle");
-  var labelsToggleIcon = document.getElementById("labels-toggle-icon");
+  // The toggle holds two server-rendered inline icons, exactly one displayed:
+  // the collapse icon while the sidebar is expanded, the expand icon while it
+  // is collapsed (SPEC/WEB.md § Graph Labels Sidebar, rule 12).
+  var labelsCollapseIcon = labelsToggle
+    ? labelsToggle.querySelector("svg.icon-tabler-layout-sidebar-left-collapse")
+    : null;
+  var labelsExpandIcon = labelsToggle
+    ? labelsToggle.querySelector("svg.icon-tabler-layout-sidebar-left-expand")
+    : null;
 
   // Highlight selection state. Two Sets hold the currently active node labels
   // and edge types; the highlighted set is the union of both (rule 5). They are
@@ -1562,8 +1570,11 @@
   // (SPEC/WEB.md § Graph Labels Sidebar, rule 12; Acceptance Criterion 52).
   // Collapsing changes ONLY the sidebar's own visibility and the canvas width:
   // it adds a class the stylesheet uses to contract the column (leaving just the
-  // toggle icon visible) and to widen the canvas, swaps the toggle icon between
-  // the collapse and expand glyphs, and updates the control's accessible state.
+  // toggle icon visible) and to widen the canvas, switches the toggle between
+  // its collapse and expand icons by their `hidden` attribute (an SVG element
+  // has no `hidden` property, so the attribute is set and removed directly; no
+  // icon class is written and no SVG markup is built), and updates the
+  // control's accessible state.
   // It never touches the highlight selection (activeLabels/activeTypes are left
   // intact), never re-renders or re-fetches the graph model, and never opens or
   // closes the detail panel — so an active highlight survives a collapse/expand
@@ -1585,10 +1596,11 @@
     labelsToggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
     labelsToggle.setAttribute("title", collapsed ? "Expand labels" : "Collapse labels");
     labelsToggle.setAttribute("aria-label", collapsed ? "Expand labels" : "Collapse labels");
-    if (labelsToggleIcon) {
-      labelsToggleIcon.className = collapsed
-        ? "ti ti-layout-sidebar-left-expand"
-        : "ti ti-layout-sidebar-left-collapse";
+    if (labelsCollapseIcon && labelsExpandIcon) {
+      var shownIcon = collapsed ? labelsExpandIcon : labelsCollapseIcon;
+      var hiddenIcon = collapsed ? labelsCollapseIcon : labelsExpandIcon;
+      shownIcon.removeAttribute("hidden");
+      hiddenIcon.setAttribute("hidden", "");
     }
     // Re-fit the current layout to the new canvas width. This re-render keeps
     // the active highlight (render() re-applies it) and does not change the

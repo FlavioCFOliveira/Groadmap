@@ -66,7 +66,7 @@
                 </div>
                 <div class="graph-query-bar__controls">
                   <button type="submit" id="query-run" class="btn btn-primary graph-query-bar__run">
-                    <i class="ti ti-search me-1"></i>Search
+                    {{icon "search" "me-1"}}Search
                   </button>
                   <div class="graph-query-bar__limit">
                     <label for="limit-select" class="form-label graph-query-bar__label">Node limit</label>
@@ -90,7 +90,8 @@
                 <button type="button" id="labels-toggle" class="btn btn-icon btn-sm labels-sidebar__toggle"
                   aria-expanded="true" aria-controls="labels-sidebar-body" title="Collapse labels"
                   aria-label="Collapse labels">
-                  <i id="labels-toggle-icon" class="ti ti-layout-sidebar-left-collapse"></i>
+                  {{icon "layout-sidebar-left-collapse"}}
+                  {{icon "layout-sidebar-left-expand" "hidden"}}
                 </button>
               </div>
               <div id="labels-sidebar-body" class="labels-sidebar__body">
@@ -130,7 +131,7 @@
 
               <div id="empty-graph" class="graph-empty" hidden>
                 <div class="empty">
-                  <div class="empty-icon"><i class="ti ti-hierarchy-off empty-icon-glyph"></i></div>
+                  <div class="empty-icon">{{icon "hierarchy-off"}}</div>
                   <p class="empty-title">This graph is empty</p>
                   <p class="empty-subtitle text-secondary">
                     A graph server is serving this roadmap and its graph holds no elements yet. Add nodes and edges through that server, for example:
@@ -155,7 +156,7 @@
               -->
               <div id="unreachable-graph" class="graph-empty" hidden>
                 <div class="empty">
-                  <div class="empty-icon"><i class="ti ti-plug-connected-x empty-icon-glyph"></i></div>
+                  <div class="empty-icon">{{icon "plug-connected-x"}}</div>
                   <p class="empty-title">This graph cannot be reached</p>
                   <p class="empty-subtitle text-secondary">
                     No graph server is running for this roadmap, so its graph cannot be read. This is not an empty graph: start a server and reload the page.

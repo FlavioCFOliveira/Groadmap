@@ -516,7 +516,7 @@ func TestDashboard_SprintsPageAtSprintsRoute(t *testing.T) {
 
 	target := `href="/roadmaps/` + f.name + `/sprints"`
 	sprintPage := servePage(t, buildMux(), "/roadmaps/"+f.name+"/sprints/"+itoa(f.openID))
-	if !strings.Contains(sprintPage, `<a class="btn btn-outline-secondary" `+target+`><i class="ti ti-arrow-left me-1"></i>Back to sprints</a>`) {
+	if !strings.Contains(sprintPage, `<a class="btn btn-outline-secondary" `+target+`>`+iconHTML("arrow-left", "me-1")+`Back to sprints</a>`) {
 		t.Errorf("the sprint page's back link does not point to the sprints page")
 	}
 	if !strings.Contains(sprintPage, `<a class="nav-link" `+target) {
@@ -696,7 +696,7 @@ func TestDashboard_CurrentSprintStatesItsProgress(t *testing.T) {
 		t.Errorf("the breakdown is not a progress-stacked bar")
 	}
 
-	// The Tabler 1.7.1 legend list; the deprecated empty <span class="legend">
+	// The Tabler 1.8.0 legend list; the deprecated empty <span class="legend">
 	// dot appears nowhere on the page.
 	if !strings.Contains(card, `<div class="legend-list mb-2" data-role="sprint-breakdown-legend">`) {
 		t.Errorf("the legend is not a Tabler legend-list")
@@ -1705,6 +1705,11 @@ var vendoredChartReleases = map[string]struct {
 		apexcharts:    "7.0.0",
 		apexSHA256:    "a2e892d841ef25f62517c1663ce6aaa759df51eff6f85a9a1105cba299075910",
 		vendorsSHA256: "9c757eb14ad17e1344d191fb2857ed16f99b0a4807c77ccf8fb189ea5d2c7cbd",
+	},
+	"1.8.0": {
+		apexcharts:    "7.0.0",
+		apexSHA256:    "a2e892d841ef25f62517c1663ce6aaa759df51eff6f85a9a1105cba299075910",
+		vendorsSHA256: "0145f446cb3b82f7645dcd0bf2b07a8566198bd83cefbe59c2441ef3281a21b8",
 	},
 }
 

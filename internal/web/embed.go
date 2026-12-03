@@ -23,7 +23,8 @@ import (
 var templatesFS embed.FS
 
 // staticFS holds every static asset served under /static/...: the
-// stylesheet, the client scripts, the vendored D3.js bundle (with the d3-sankey
+// stylesheet, the client scripts, the vendored Tabler Icons SVG files that the
+// icon helper renders inline (see icon.go), the vendored D3.js bundle (with the d3-sankey
 // plugin), and the vendored ApexCharts bundle and Tabler vendors stylesheet of
 // the dashboard page and the sprint page. Every asset the interface loads comes from this embedded
 // set; the server never serves an arbitrary host filesystem path (SPEC/WEB.md
@@ -62,14 +63,14 @@ func init() {
 
 // templateFuncs is the complete FuncMap the page templates are parsed with: the
 // semantic badge colour helpers (see badge.go), the audit-cell helpers (see
-// audit.go), the Markdown-field helpers (see markdown.go), and the timestamp
-// display helper (see timestamp.go).
+// audit.go), the Markdown-field helpers (see markdown.go), the timestamp
+// display helper (see timestamp.go), and the inline icon helper (see icon.go).
 //
 // It is a function returning a fresh map rather than a package-level variable so
 // a test can take the real set, replace one entry with a probe, and re-parse the
 // templates against it without mutating the map the server uses.
 func templateFuncs() template.FuncMap {
-	funcs := make(template.FuncMap, len(badgeFuncMap)+len(auditFuncMap)+len(markdownFuncMap)+len(timestampFuncMap))
+	funcs := make(template.FuncMap, len(badgeFuncMap)+len(auditFuncMap)+len(markdownFuncMap)+len(timestampFuncMap)+len(iconFuncMap))
 	for name, fn := range badgeFuncMap {
 		funcs[name] = fn
 	}
@@ -80,6 +81,9 @@ func templateFuncs() template.FuncMap {
 		funcs[name] = fn
 	}
 	for name, fn := range timestampFuncMap {
+		funcs[name] = fn
+	}
+	for name, fn := range iconFuncMap {
 		funcs[name] = fn
 	}
 	return funcs

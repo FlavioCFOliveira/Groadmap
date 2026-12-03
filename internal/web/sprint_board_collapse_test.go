@@ -39,11 +39,13 @@ var sprintBoardToggleColumns = []struct {
 
 // servedToggle is the whole markup of one column's toggle as the server must
 // render it: in its expanded state, naming its column's body, and hidden until
-// the script initialises (Acceptance Criteria 213 and 218).
+// the script initialises (Acceptance Criteria 213 and 218). It holds the two
+// inline chevrons, the left one displayed and the right one carrying the
+// hidden attribute (SPEC/WEB.md § UI Framework, rule 23).
 func servedToggle(heading, bodyID string) string {
 	return columnToggleOpen + ` aria-expanded="true" aria-controls="` + bodyID +
 		`" aria-label="Collapse ` + heading + ` column" hidden>` +
-		`<i class="ti ti-chevron-left" aria-hidden="true"></i></button>`
+		iconHTML("chevron-left") + iconHTML("chevron-right", "hidden") + `</button>`
 }
 
 // TestSprintBoardCollapse_EachHeaderCarriesOneServedToggle is the gate for the
@@ -291,8 +293,9 @@ func TestSprintBoardCollapse_ScriptIsServedAndLoadedBySprintPageAlone(t *testing
 // script half of Acceptance Criteria 212, 214, 215, and 217, read at the script's
 // source: the script finds the toggles by their data-role, un-hides them, and
 // changes a column's state through the body's hidden attribute, the collapsed
-// modifier, and the toggle's aria-expanded, aria-label, and chevron class — and
-// through nothing else. It issues no request, reads and writes no storage, no
+// modifier, the toggle's aria-expanded and aria-label, and the hidden attribute
+// of the toggle's two server-rendered chevrons — and through nothing else: it
+// writes no icon class and builds no SVG markup. It issues no request, reads and writes no storage, no
 // cookie, and no URL, and writes no style.
 func TestSprintBoardCollapse_ScriptChangesOnlyTheSpecifiedState(t *testing.T) {
 	script := stripJSComments(readEmbeddedAsset(t, "static/sprint-board.js"))
@@ -302,8 +305,10 @@ func TestSprintBoardCollapse_ScriptChangesOnlyTheSpecifiedState(t *testing.T) {
 		`'[data-role="task-board-column"]'`,
 		`"aria-controls"`,
 		`"task-board__column--collapsed"`,
-		`"ti-chevron-left"`,
-		`"ti-chevron-right"`,
+		`"svg.icon-tabler-chevron-left"`,
+		`"svg.icon-tabler-chevron-right"`,
+		`shown.removeAttribute("hidden");`,
+		`gone.setAttribute("hidden", "");`,
 		`"Collapse "`,
 		`"Expand "`,
 		`toggle.hidden = false;`,
@@ -333,21 +338,40 @@ func TestSprintBoardCollapse_ScriptChangesOnlyTheSpecifiedState(t *testing.T) {
 	}
 
 	// The only attributes the script sets are the toggle's aria-expanded and
-	// aria-label; hidden is set through its property, and classes through classList.
-	calls := regexp.MustCompile(`\.(setAttribute|removeAttribute|toggleAttribute)\(\s*"([^"]*)"`).
+	// aria-label and, on the two chevrons alone, hidden — set and removed as an
+	// attribute, because an SVG element has no hidden property. The body's hidden
+	// is set through its property, and the one modifier class through classList.
+	calls := regexp.MustCompile(`(\w+)\.(setAttribute|removeAttribute|toggleAttribute)\(\s*"([^"]*)"`).
 		FindAllStringSubmatch(script, -1)
 	if len(calls) == 0 {
 		t.Fatalf("static/sprint-board.js sets no attribute at all; the extraction is broken")
 	}
+	hiddenCalls := 0
 	for _, call := range calls {
-		if call[1] != "setAttribute" || (call[2] != "aria-expanded" && call[2] != "aria-label") {
-			t.Errorf("static/sprint-board.js calls %s(%q); the only attributes it changes are the "+
-				"toggle's aria-expanded and aria-label", call[1], call[2])
+		target, method, attr := call[1], call[2], call[3]
+		switch {
+		case method == "setAttribute" && (attr == "aria-expanded" || attr == "aria-label"):
+		case attr == "hidden" && ((method == "setAttribute" && target == "gone") || (method == "removeAttribute" && target == "shown")):
+			hiddenCalls++
+		default:
+			t.Errorf("static/sprint-board.js calls %s.%s(%q); the only attributes it changes are the "+
+				"toggle's aria-expanded and aria-label and the chevrons' hidden", target, method, attr)
 		}
+	}
+	if hiddenCalls != 2 {
+		t.Errorf("static/sprint-board.js changes a chevron's hidden attribute in %d calls, want 2 (one set, one remove)", hiddenCalls)
 	}
 	if regexp.MustCompile(`\.className\s*=|\.setAttribute\(\s*"class"`).MatchString(script) {
 		t.Errorf("static/sprint-board.js replaces a whole class list; it adds and removes the " +
-			"one modifier and the one chevron class, and leaves every other class alone")
+			"one modifier and leaves every other class alone")
+	}
+	for _, m := range regexp.MustCompile(`classList\.(?:add|remove|toggle)\(\s*([^,)]+)`).FindAllStringSubmatch(script, -1) {
+		if strings.TrimSpace(m[1]) != "COLLAPSED" {
+			t.Errorf("static/sprint-board.js changes the class %s; the only class it writes is the collapsed modifier", m[1])
+		}
+	}
+	if strings.Contains(script, "<svg") || strings.Contains(script, "createElementNS") {
+		t.Errorf("static/sprint-board.js builds SVG markup; it only switches the icons the server rendered")
 	}
 }
 

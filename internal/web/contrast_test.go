@@ -403,12 +403,13 @@ func TestFocusIndicatorContrast(t *testing.T) {
 // triples the vendored stylesheet itself declares for its primary and secondary
 // colours; it composites by source-over; its cascade ranks importance above
 // specificity above order; and it fails — rather than measuring — a value outside
-// the steps of Acceptance Criterion 246: a two-colour color-mix(), relative
-// colour syntax, an undeclared var() with no fallback, an unknown colour name, an
-// unknown pseudo-class, and an unknown at-rule. Last, it shows the gates can
-// fail: against the vendored stylesheet alone, without the project overrides,
-// the DOING badge, the active rows-per-page fill, and the board card's focus
-// outline fall short.
+// the steps of Acceptance Criterion 246: a color-mix() outside Oklab or of three
+// colours, relative colour syntax outside oklch() or with a channel function or
+// keyword step 4 does not list, an undeclared var() with no fallback, an unknown
+// colour name, an unknown pseudo-class, and an unknown at-rule. Last, it shows
+// the gates can fail: a DOING badge and an active rows-per-page fill darkened by
+// one appended declaration fall short, and against the vendored stylesheet
+// alone the board card's focus outline does.
 func TestCascadeResolver_ConvertsFaithfullyAndRefusesWhatItCannotResolve(t *testing.T) {
 	rules := servedCascadeRules(t)
 	c := newCSSCascade(rules, 1440)
@@ -462,8 +463,13 @@ func TestCascadeResolver_ConvertsFaithfullyAndRefusesWhatItCannotResolve(t *test
 	}
 
 	for _, value := range []string{
-		"color-mix(in oklab, #ffffff 40%, #066fd1)",
-		"oklch(from #066fd1 calc(l - 0.06) c h)",
+		"color-mix(in srgb, #ffffff 40%, #066fd1)",
+		"color-mix(in oklab, #ffffff, #066fd1, #000000)",
+		"color-mix(in oklab, #ffffff 0%, #066fd1 0%)",
+		"rgb(from #066fd1 r g b)",
+		"oklab(from #066fd1 l a b)",
+		"oklch(from #066fd1 round(l, 0.1) c h)",
+		"oklch(from #066fd1 l c b)",
 		"rebeccapurple",
 	} {
 		if _, err := parseColour(value, nil); err == nil {
@@ -482,30 +488,44 @@ func TestCascadeResolver_ConvertsFaithfullyAndRefusesWhatItCannotResolve(t *test
 		t.Errorf("an unknown pseudo-class matched or mismatched silently instead of failing")
 	}
 
-	// The gates can fail: the vendored stylesheet alone.
-	vendored, err := parseCascadeSheet(servePage(t, buildMux(), servedStylesheets[0]), nil)
+	// The gates can fail. Since Tabler 1.8.0 every vendored badge variant and
+	// the vendored active rows-per-page fill pass on their own, so the controls
+	// below each append one darker declaration to the vendored stylesheet and
+	// show that the resolver and the thresholds then reject the result.
+	vendoredSheet := servePage(t, buildMux(), servedStylesheets[0])
+	vendored, err := parseCascadeSheet(vendoredSheet, nil)
 	if err != nil {
 		t.Fatalf("parsing the vendored stylesheet: %v", err)
 	}
-	v := newCSSCascade(vendored, 1440)
+	darkened, err := parseCascadeSheet(`
+		.bg-blue-lt { color: oklch(42% 0.1724 254.2deg) !important; }
+		.card-footer .btn-group > .btn.active { background-color: #303030; }`, append([]cascadeRule(nil), vendored...))
+	if err != nil {
+		t.Fatalf("parsing the darkened control sheet: %v", err)
+	}
+	d := newCSSCascade(darkened, 1440)
 	badge := badgeElement(badgeContexts["tasks list cell"], badgeBlue)
-	text, errText := v.colour(badge, "", "color")
-	fill, errFill := v.colour(badge, "", "background-color")
-	surface, errSurface := v.customColour(badge, "--tblr-bg-surface")
+	text, errText := d.colour(badge, "", "color")
+	fill, errFill := d.colour(badge, "", "background-color")
+	surface, errSurface := d.customColour(badge, "--tblr-bg-surface")
 	if err := errors.Join(errText, errFill, errSurface); err != nil {
-		t.Fatalf("resolving the vendored DOING badge: %v", err)
+		t.Fatalf("resolving the darkened DOING badge: %v", err)
 	}
 	if ratio := textContrast(text, fill, surface); ratio >= 4.5 {
-		t.Errorf("without the overrides the DOING badge reads at %.2f:1; the badge gate would pass vacuously", ratio)
+		t.Errorf("a DOING badge whose text is darkened to %s reads at %.2f:1; the badge gate would pass vacuously", text.hex(), ratio)
 	}
-	// The vendored btn.active fill is a color-mix() whose second colour is a
-	// light-dark() pair, which the resolver refuses rather than measures; a
-	// refusal fails TestRowsPerPageActiveFill as surely as a translucent fill
-	// does, so the gate would pass vacuously only on an opaque fill resolved
-	// without the override.
-	if activeFill, err := v.colour(sizeLink(true, ""), "", "background-color"); err == nil && activeFill.a == 1 {
-		t.Errorf("without the override the active rows-per-page fill is the opaque %s; the fill gate would pass vacuously", activeFill.hex())
+	active := sizeLink(true, "")
+	footer := active.parent.parent.parent.parent
+	activeFill, errActive := d.colour(active, "", "background-color")
+	footerOwn, errOwn := d.colour(footer, "", "background-color")
+	footerBase, errBase := d.backdrop(footer)
+	if err := errors.Join(errActive, errOwn, errBase); err != nil {
+		t.Fatalf("resolving the darkened rows-per-page fill: %v", err)
 	}
+	if ratio := rgbaContrast(activeFill, over(footerOwn, footerBase)); ratio >= 3 {
+		t.Errorf("an active rows-per-page fill of %s reaches %.2f:1 against the footer; the fill gate would pass vacuously", activeFill.hex(), ratio)
+	}
+	v := newCSSCascade(vendored, 1440)
 	var card focusTarget
 	for _, target := range focusTargets() {
 		if target.name == "board card" {

@@ -44,8 +44,9 @@ running HTTP server:
 - Tabler admin-shell: every page renders in the dark theme
   (data-bs-theme="dark"), with a vertical sidebar, page wrapper/header, a
   top navbar naming the selected roadmap (AC108), and the off-canvas
-  hamburger markup; the vendored Tabler CSS/JS and the Inter / Tabler Icons
-  web fonts are served locally from /static/ (AC30/AC31, AC23/AC29).
+  hamburger markup; the vendored Tabler CSS/JS and the Inter web font are
+  served locally from /static/, and every icon is an inline Tabler Icons SVG
+  (AC30/AC31, AC23/AC29, AC296).
 
 The server is long-lived, so each scenario launches a fresh `rmp web`
 process on an ephemeral port (--port 0), parses the startup URL from
@@ -121,6 +122,34 @@ WHITE_SPACE = "".join(chr(cp) for cp in (
 # either side is named rather than absorbed.
 SHUTDOWN_GRACE_SECONDS = 5.0
 SHUTDOWN_GRACE_SOURCE = "internal/web/server.go"
+
+# The vendored Tabler Icons outline SVG files the pages render inline
+# (SPEC/BUILD.md § Vendored Web Assets, rule 9; SPEC/WEB.md § UI Framework,
+# rule 23).
+ICON_DIR = REPO_ROOT / "internal" / "web" / "static" / "vendor" / "tabler-icons" / "outline"
+
+
+def svg_icon(name, *extra, hidden=False):
+    """Return the inline <svg> the icon helper must serve for one icon.
+
+    It is rebuilt here from the vendored file by rule 23 alone, independently
+    of the Go helper: every attribute of the file in its order, the call site's
+    extra classes appended to the file's class attribute, then
+    aria-hidden="true", then the boolean hidden attribute when the template
+    passes the hidden token, and every child of the file with the indentation
+    between elements removed.
+    """
+    text = (ICON_DIR / f"{name}.svg").read_text(encoding="utf-8").strip()
+    opening, rest = text.split(">", 1)
+    attrs = re.findall(r'\s([A-Za-z_:][-A-Za-z0-9_:.]*)="([^"]*)"', opening)
+    parts = []
+    for attr, value in attrs:
+        if attr == "class":
+            value = " ".join([value, *extra])
+        parts.append(f' {attr}="{value}"')
+    children = re.sub(r">\s+<", "><", rest[: -len("</svg>")].strip())
+    return ("<svg" + "".join(parts) + ' aria-hidden="true"'
+            + (" hidden" if hidden else "") + ">" + children + "</svg>")
 
 # Slack allowed on top of SHUTDOWN_GRACE_SECONDS before a signalled server is
 # called hung. It covers process teardown and scheduling on a loaded machine and
@@ -1527,12 +1556,12 @@ class TestWebInterface:
                 f'<span class="badge {self.TASK_TYPE_BADGE[task["type"]]}">{task["type"]}</span>',
                 f'<span class="badge {self.TASK_STATUS_BADGE[task["status"]]}">{task["status"]}</span>',
                 f'>S{task["severity"]}</span>', f'>P{task["priority"]}</span>',
-                '<td class="text-secondary text-nowrap"><i class="ti ti-calendar me-1" aria-hidden="true"></i><time datetime="',
+                '<td class="text-secondary text-nowrap">' + svg_icon("calendar", "me-1") + '<time datetime="',
             ):
                 assert piece in row, f"task #{task_id}'s row lacks {piece!r}: {row}"
             assert row.count("<a ") == 1 and row.count(f'href="{href}"') == 1, row
             assert row.index(f">S{task['severity']}<") < row.index(f">P{task['priority']}<"), "severity must precede priority"
-            for forbidden in ("ti-message", "ti-subtask", "Comments", "role=", "tabindex"):
+            for forbidden in ("icon-tabler-message", "icon-tabler-subtask", "Comments", "role=", "tabindex"):
                 assert forbidden not in row, f"task #{task_id}'s row carries {forbidden!r}"
             status, page = self._task_page(port, "payments_catalogue", task_id)
             assert status == 200 and f'<div class="page-pretitle">Task #{task_id} ' in page
@@ -2003,7 +2032,7 @@ class TestWebInterface:
         audit_after = json.loads(self._run(["audit", "stats", "-r", "payments_catalogue"])[1]).get("total_entries")
         assert audit_after == audit_before, f"serving the tasks page changed the audit log: {audit_before} -> {audit_after}"
         _, _, task_page = self._req_raw(port, f"{base}/{want[0]}")
-        assert f'href="{base}"><i class="ti ti-arrow-left me-1"></i>Back to tasks</a>' in task_page
+        assert f'href="{base}">' + svg_icon("arrow-left", "me-1") + 'Back to tasks</a>' in task_page
         assert f'<a class="nav-link" href="{base}"' in task_page and "/tasks?" not in task_page
 
     def test_tasks_page_search_rules(self):
@@ -3407,9 +3436,9 @@ class TestWebInterface:
             r'<span class="d-flex flex-wrap gap-2 small text-secondary" '
             r'data-role="task-card-counters">\s*'
             r'<span data-role="task-card-comments">'
-            r'<i class="ti ti-message me-1"></i>3</span>\s*'
+            + re.escape(svg_icon("message", "me-1")) + r'3</span>\s*'
             r'<span data-role="task-card-subtasks">'
-            r'<i class="ti ti-subtask me-1"></i>2</span>\s*'
+            + re.escape(svg_icon("subtask", "me-1")) + r'2</span>\s*'
             r'</span>\s*'
             r'</span>'
         )
@@ -3729,8 +3758,7 @@ class TestWebInterface:
         region, columns = self._sprint_board_columns(body)
 
         def counter(role, icon, n):
-            return (f'<span data-role="{role}"><i class="ti {icon} me-1">'
-                    f'</i>{n}</span>')
+            return f'<span data-role="{role}">{svg_icon(icon, "me-1")}{n}</span>'
 
         # The card with nothing to count still carries both counters, each
         # showing 0, inside the counter group that closes its second line.
@@ -3739,8 +3767,8 @@ class TestWebInterface:
             f"a task with no subtasks and no comments must still render its "
             f"counter group: {card}"
         )
-        for role, icon in (("task-card-comments", "ti-message"),
-                           ("task-card-subtasks", "ti-subtask")):
+        for role, icon in (("task-card-comments", "message"),
+                           ("task-card-subtasks", "subtask")):
             assert counter(role, icon, 0) in card, (
                 f"the card of a task with nothing to count must render "
                 f"{counter(role, icon, 0)!r}; a 0 states that the task has "
@@ -3758,10 +3786,10 @@ class TestWebInterface:
         # The control: the second card's counters carry its own numbers, so the
         # zeros above are the data and not a constant.
         other = self._sprint_board_card_html(columns[0], counted)
-        assert counter("task-card-comments", "ti-message", 1) in other, (
+        assert counter("task-card-comments", "message", 1) in other, (
             f"the card of a commented task must render its own count: {other}"
         )
-        assert counter("task-card-subtasks", "ti-subtask", 2) in other, (
+        assert counter("task-card-subtasks", "subtask", 2) in other, (
             f"the card of a task with two subtasks must render its own count: {other}"
         )
 
@@ -4918,7 +4946,7 @@ class TestWebInterface:
     def test_labels_sidebar_totals_and_collapse_control(self):
         """The labels sidebar renders, in each section header, an absolute total
         element the client populates, and a touch-friendly collapse/expand
-        control at its top built with the page's Tabler icon font; the served
+        control at its top holding the inline collapse and expand icons; the served
         assets carry the client logic that derives the totals (distinct-node
         total and edge total, kept distinct from the per-label sums) and toggles
         the sidebar without disturbing the highlight, layout, search, or detail
@@ -4934,7 +4962,10 @@ class TestWebInterface:
             'id="node-labels-total"',
             'id="edge-types-total"',
             'id="labels-toggle"',
-            "ti-layout-sidebar-left-collapse",
+            # The collapse icon displayed and the expand icon served hidden,
+            # both inline SVG (rule 12; UI Framework, rule 23).
+            svg_icon("layout-sidebar-left-collapse"),
+            svg_icon("layout-sidebar-left-expand", hidden=True),
             'aria-expanded="true"',
         ):
             assert marker in body, f"graph page missing labels-sidebar marker {marker!r}"
@@ -4969,12 +5000,21 @@ class TestWebInterface:
         assert 'getElementById("labels-toggle")' in js
         assert "setSidebarCollapsed" in js
         assert "is-collapsed" in js
-        assert "ti-layout-sidebar-left-expand" in js, (
-            "the toggle icon must swap to the expand glyph when collapsed"
+        assert '"svg.icon-tabler-layout-sidebar-left-expand"' in js, (
+            "the script must find the server-rendered expand icon"
         )
         start = js.index("function setSidebarCollapsed(")
         end = js.index("\n  }\n", start)
         toggle_body = js[start:end]
+        # The icons are switched by their hidden attribute only: no class
+        # write and no SVG built from strings (UI Framework, rule 23).
+        assert 'removeAttribute("hidden")' in toggle_body and 'setAttribute("hidden", "")' in toggle_body, (
+            "setSidebarCollapsed() must switch the icons by their hidden attribute"
+        )
+        for forbidden in (".className", "Icon.classList", "innerHTML", "<svg", "createElementNS", ".style"):
+            assert forbidden not in toggle_body, (
+                f"setSidebarCollapsed() uses {forbidden!r}; it switches the icons only by their hidden attribute"
+            )
         for forbidden in ("runSearch", "activeLabels = ", "activeTypes = ", "hidePanel", "showEmpty"):
             assert forbidden not in toggle_body, (
                 f"setSidebarCollapsed() must not {forbidden!r}: collapsing changes only "
@@ -6524,14 +6564,14 @@ class TestWebInterface:
             _, _, body = self._req(port, path)
             navbar = self._top_navbar(path, body)
             assert named in navbar, f"page {path}: top navbar does not name its roadmap; navbar={navbar!r}"
-            assert "<i " not in navbar and "ti-" not in navbar, (
+            assert "<i " not in navbar and "<svg" not in navbar, (
                 f"page {path}: top navbar carries an icon beside the roadmap name; "
                 f"the name stands alone; navbar={navbar!r}"
             )
 
         _, _, index_body = self._req(port, "/")
         index_navbar = self._top_navbar("/", index_body)
-        for unwanted in ('data-role="active-roadmap"', ROADMAP, "<span", "<i "):
+        for unwanted in ('data-role="active-roadmap"', ROADMAP, "<span", "<i ", "<svg"):
             assert unwanted not in index_navbar, (
                 f"the roadmap index page belongs to no roadmap, so its top navbar must render "
                 f"empty, but it carries {unwanted!r}; navbar={index_navbar!r}"
@@ -6540,7 +6580,7 @@ class TestWebInterface:
         for path in ("/", f"/roadmaps/{ROADMAP}", f"/roadmaps/{ROADMAP}/tasks", f"/roadmaps/{ROADMAP}/audit", f"/roadmaps/{ROADMAP}/graph"):
             _, _, body = self._req(port, path)
             navbar = self._top_navbar(path, body)
-            for gone in ("Read-only", "read-only", "ti-lock", "badge"):
+            for gone in ("Read-only", "read-only", "icon-tabler-lock", "badge"):
                 assert gone not in navbar, (
                     f"page {path}: top navbar carries {gone!r}; the read-only indicator was "
                     f"replaced by the selected roadmap's name; navbar={navbar!r}"
@@ -6576,8 +6616,10 @@ class TestWebInterface:
 
         The Tabler CSS framework is served with the correct text/css content
         type (so a nosniff client does not block it), the Tabler JS is served,
-        and the Inter and Tabler Icons web fonts are served — all locally, no
-        remote origin.
+        and the Inter web font is served — all locally, no remote origin. The
+        retired Tabler Icons webfont is gone: its stylesheet and font answer
+        404, and a vendored icon SVG is served as an image (SPEC/BUILD.md
+        § Vendored Web Assets, rule 9).
         """
         proc, port = self._start(["--port", "0"])
 
@@ -6590,12 +6632,15 @@ class TestWebInterface:
         assert self._req(port, "/static/vendor/tabler/tabler.min.js")[0] == 200, (
             "vendored Tabler JS must be served"
         )
-        assert self._req(port, "/static/vendor/tabler-icons/tabler-icons.min.css")[0] == 200
         assert self._req(port, "/static/vendor/inter/files/inter-latin-wght-normal.woff2")[0] == 200, (
             "the Inter web font must be served"
         )
-        assert self._req(port, "/static/vendor/tabler-icons/fonts/tabler-icons.core.woff2")[0] == 200, (
-            "the Tabler Icons web font must be served"
+        for retired in ("/static/vendor/tabler-icons/tabler-icons.min.css",
+                        "/static/vendor/tabler-icons/fonts/tabler-icons.core.woff2"):
+            assert self._req(port, retired)[0] == 404, f"the retired icon webfont asset {retired} must answer 404"
+        status, headers, _ = self._req(port, "/static/vendor/tabler-icons/outline/affiliate.svg")
+        assert status == 200 and "image/svg" in headers.get("content-type", "").lower(), (
+            "a vendored Tabler Icons SVG must be served as an SVG image"
         )
 
     def test_pages_load_vendored_tabler_assets(self):

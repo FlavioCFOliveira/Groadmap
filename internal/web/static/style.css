@@ -30,15 +30,6 @@
    to look right is a class Tabler does not ship, which is a divergence from the
    framework rather than an override of it. */
 
-/* ---- Empty-state icon sizing (SPEC/WEB.md § UI Framework, rule 10) ----
-   Tabler's `.empty-icon` sizes an SVG child, but the empty states use a Tabler
-   Icons web-font glyph (`<i class="ti ...">`), whose size is driven by
-   font-size. This replaces the former inline `style="font-size:2.5rem"` so the
-   empty-state glyph keeps its ~2.5rem size with no inline style. */
-.empty-icon-glyph {
-  font-size: 2.5rem;
-}
-
 /* ---- The board card: a link to the task's own page ----
    The sprint page's member-tasks board renders it, and the card IS the link, an
    <a> carrying Tabler's card and card-link classes (SPEC/WEB.md § Sprint Detail

@@ -617,7 +617,7 @@ func TestTasksFilterState_CookieIsDataAndGrantsNothing(t *testing.T) {
 		}
 	}
 	task := serveTasks(t, srv, http.MethodGet, "/roadmaps/"+f.name+"/tasks/"+itoa(f.tasks[0].id), "")
-	if !strings.Contains(task.body, `href="/roadmaps/`+f.name+`/tasks"><i class="ti ti-arrow-left me-1"></i>Back to tasks</a>`) {
+	if !strings.Contains(task.body, `href="/roadmaps/`+f.name+`/tasks">`+iconHTML("arrow-left", "me-1")+`Back to tasks</a>`) {
 		t.Errorf("the task page's Back to tasks link is not the bare path")
 	}
 }
