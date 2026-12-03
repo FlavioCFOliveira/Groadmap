@@ -516,7 +516,7 @@ func TestDashboard_SprintsPageAtSprintsRoute(t *testing.T) {
 
 	target := `href="/roadmaps/` + f.name + `/sprints"`
 	sprintPage := servePage(t, buildMux(), "/roadmaps/"+f.name+"/sprints/"+itoa(f.openID))
-	if !strings.Contains(sprintPage, `<a class="btn btn-outline-secondary" `+target+`>`+iconHTML("arrow-left", "me-1")+`Back to sprints</a>`) {
+	if !strings.Contains(sprintPage, `<a class="btn btn-outline-secondary" `+target+`>`+iconHTML("arrow-left")+`Back to sprints</a>`) {
 		t.Errorf("the sprint page's back link does not point to the sprints page")
 	}
 	if !strings.Contains(sprintPage, `<a class="nav-link" `+target) {

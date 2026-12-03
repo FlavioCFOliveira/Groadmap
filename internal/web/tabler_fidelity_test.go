@@ -932,8 +932,8 @@ func TestPageHeader_SharedPartialAndActions(t *testing.T) {
 	// hierarchical back link. Never navigation the sidebar already carries.
 	withActions := map[string]string{
 		"/roadmaps/" + name + "/graph":     `id="layout-select"`,
-		"/roadmaps/" + name + "/sprints/1": `href="/roadmaps/` + name + `/sprints">` + iconHTML("arrow-left", "me-1") + `Back to sprints</a>`,
-		"/roadmaps/" + name + "/tasks/1":   `href="/roadmaps/` + name + `/tasks">` + iconHTML("arrow-left", "me-1") + `Back to tasks</a>`,
+		"/roadmaps/" + name + "/sprints/1": `href="/roadmaps/` + name + `/sprints">` + iconHTML("arrow-left") + `Back to sprints</a>`,
+		"/roadmaps/" + name + "/tasks/1":   `href="/roadmaps/` + name + `/tasks">` + iconHTML("arrow-left") + `Back to tasks</a>`,
 	}
 	// The two record pages' actions column is full width below sm, so it wraps
 	// below a long record title; every other page keeps col-auto (Acceptance

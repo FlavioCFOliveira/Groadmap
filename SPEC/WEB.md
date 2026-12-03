@@ -6206,7 +6206,11 @@ timestamp references this section and does not restate it.
       Criterion 296).
     - **Colour and size.** The vendored file draws with `stroke="currentColor"`,
       so an icon takes the text colour of its context, and it is sized by the
-      vendored Tabler `.icon` rules. An empty state follows Tabler's empty-state
+      vendored Tabler `.icon` rules. An icon that is a direct child of a `.btn`
+      carries no spacing utility (no `me-1` or other margin class): the vendored
+      `.btn .icon` rule spaces it from the button's text, as Tabler's own button
+      markup does. An icon outside a button keeps the spacing utility its call
+      site gives it. An empty state follows Tabler's empty-state
       markup: the icon is the child of `<div class="empty-icon">`, which the
       vendored `.empty-icon` rules size.
     - **Icons a script switches.** A client script that changes which icon a
@@ -6561,13 +6565,14 @@ Rules:
      surface beneath the badge. The ratio holds over each surface on which the
      interface renders badges: the card surface, `--tblr-bg-surface`, and the page
      background, `--tblr-body-bg`.
-   - **How it is achieved.** Where a vendored variant falls short of the ratio,
-     the project override stylesheet `static/style.css` redeclares that variant
-     class's text colour, its fill, or both (see [UI Framework](#ui-framework), rule 10). Nothing else
-     changes: the mapping of values to variants in the tables above is unchanged,
-     every badge keeps the variant class the tables assign, the vendored Tabler
-     files are unchanged, and no template carries a `style` attribute or an added
-     class for it.
+   - **How it is achieved.** The vendored Tabler colours meet the ratio on their
+     own: every badge's text colour and fill are those the vendored stylesheet
+     declares for its variant class, and the project override stylesheet
+     `static/style.css` redeclares neither the text colour nor the fill of any
+     badge variant class. Every badge keeps the variant class the tables above
+     assign, the vendored Tabler files are unchanged, and no template carries a
+     `style` attribute or an added class for the ratio. Acceptance Criterion 246
+     verifies the ratio on the vendored colours.
 
 ### Knowledge-Graph Visualisation Library
 

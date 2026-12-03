@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -620,5 +621,49 @@ func TestFilterBarLayoutRules(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestStyleCSS_RedeclaresNoBadgeColour is the regression guard for SPEC/WEB.md
+// § Status, Priority, and Severity Badge Colours, rule 5: since Tabler 1.8.0
+// every bg-*-lt variant reads at 4.5:1 or more on the vendored colours alone, so
+// the project override stylesheet redeclares neither the text colour nor the
+// fill of any bg-*-lt class. TestBadgeContrast_EveryVariantReadsAtFourAndAHalf
+// then measures exactly the vendored colours.
+func TestStyleCSS_RedeclaresNoBadgeColour(t *testing.T) {
+	badgeVariant := regexp.MustCompile(`^bg-[a-z]+-lt$`)
+	colourProps := map[string]bool{"color": true, "background": true, "background-color": true}
+	check := func(sheet string) []string {
+		rules, err := parseCascadeSheet(sheet, nil)
+		if err != nil {
+			t.Fatalf("parsing the stylesheet: %v", err)
+		}
+		var found []string
+		for _, rule := range rules {
+			for _, sel := range rule.selectors {
+				subject := sel.compounds[len(sel.compounds)-1]
+				for _, class := range subject.classes {
+					if !badgeVariant.MatchString(class) {
+						continue
+					}
+					for _, d := range rule.decls {
+						if colourProps[d.prop] {
+							found = append(found, "."+class+" "+d.prop)
+						}
+					}
+				}
+			}
+		}
+		return found
+	}
+	if found := check(readEmbeddedAsset(t, "static/style.css")); len(found) > 0 {
+		t.Errorf("static/style.css redeclares the badge colours %v; the vendored bg-*-lt colours are used as they are", found)
+	}
+	// Falsifiability: the detector finds the overrides the stylesheet carried
+	// before Tabler 1.8.0.
+	removed := `.bg-blue-lt { color: oklch(72% 0.148 254.2deg) !important; }
+.badge.bg-red-lt { background-color: #000000; }`
+	if found := check(removed); len(found) != 2 {
+		t.Errorf("the detector found %v in the retired overrides, want both", found)
 	}
 }

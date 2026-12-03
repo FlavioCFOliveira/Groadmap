@@ -2032,7 +2032,7 @@ class TestWebInterface:
         audit_after = json.loads(self._run(["audit", "stats", "-r", "payments_catalogue"])[1]).get("total_entries")
         assert audit_after == audit_before, f"serving the tasks page changed the audit log: {audit_before} -> {audit_after}"
         _, _, task_page = self._req_raw(port, f"{base}/{want[0]}")
-        assert f'href="{base}">' + svg_icon("arrow-left", "me-1") + 'Back to tasks</a>' in task_page
+        assert f'href="{base}">' + svg_icon("arrow-left") + 'Back to tasks</a>' in task_page
         assert f'<a class="nav-link" href="{base}"' in task_page and "/tasks?" not in task_page
 
     def test_tasks_page_search_rules(self):

@@ -617,3 +617,76 @@ func vendoredIconClasses(t *testing.T) map[string]bool {
 	}
 	return classes
 }
+
+// TestPages_IconsInButtonsCarryNoSpacingUtility is the guard of SPEC/WEB.md
+// § UI Framework, rule 23 (Colour and size): an icon that is a direct child of
+// a .btn carries no spacing utility, because the vendored `.btn .icon` rule
+// spaces it from the button's text, as Tabler's own button markup does. It is
+// checked on every page and on the template sources, and an icon outside a
+// button keeps its spacing utility.
+func TestPages_IconsInButtonsCarryNoSpacingUtility(t *testing.T) {
+	t.Setenv("HOME", shortHome(t))
+	name := seedRoadmap(t, "platform-core")
+	seedRoadmapWithAudit(t, name, 3)
+	mux := buildMux()
+
+	// A .btn element's opening tag followed, through whitespace only, by an
+	// inline icon; the icon's class attribute is captured.
+	btnIconRe := regexp.MustCompile(`<(?:a|button)\b[^>]*\bclass="(?:[^"]* )?btn(?: [^"]*)?"[^>]*>\s*<svg\b[^>]*\bclass="([^"]*)"`)
+	spacingRe := regexp.MustCompile(`^-?[mp][setbxy]?-(?:\d+|auto|n\d+)$|^[mp][setbxy]?-(?:sm|md|lg|xl|xxl)-`)
+	// violations returns how many icons sit inside a .btn and the spacing
+	// utilities any of them carries.
+	violations := func(markup string) (int, []string) {
+		var bad []string
+		matches := btnIconRe.FindAllStringSubmatch(markup, -1)
+		for _, m := range matches {
+			for _, class := range strings.Fields(m[1]) {
+				if spacingRe.MatchString(class) {
+					bad = append(bad, class)
+				}
+			}
+		}
+		return len(matches), bad
+	}
+
+	inButtons := 0
+	for _, page := range allPagePaths(name) {
+		n, bad := violations(servePage(t, mux, page))
+		inButtons += n
+		if len(bad) > 0 {
+			t.Errorf("page %s: icons inside a .btn carry the spacing utilities %v", page, bad)
+		}
+	}
+	// The Dashboard, Knowledge graph, both back links, and the Search button.
+	if inButtons < 5 {
+		t.Errorf("found %d icons inside a .btn across the pages, want at least 5; the extraction is not reading the markup", inButtons)
+	}
+
+	templates, _ := fs.Glob(templatesFS, "templates/*.html")
+	btnCallRe := regexp.MustCompile(`<(?:a|button)\b[^>]*\bclass="(?:[^"]* )?btn(?: [^"]*)?"[^>]*>\s*\{\{-?\s*icon\s+"[^"]*"((?:\s+"[^"]*")*)`)
+	for _, file := range templates {
+		content, err := templatesFS.ReadFile(file)
+		if err != nil {
+			t.Fatalf("reading %s: %v", file, err)
+		}
+		for _, m := range btnCallRe.FindAllStringSubmatch(string(content), -1) {
+			for _, class := range strings.Fields(strings.ReplaceAll(m[1], `"`, " ")) {
+				if spacingRe.MatchString(class) {
+					t.Errorf("%s: an icon call inside a .btn passes the spacing utility %q", file, class)
+				}
+			}
+		}
+	}
+
+	// Falsifiability: the detector flags the markup the buttons carried before,
+	// and an icon outside a button keeps its utility.
+	if n, bad := violations(`<a class="btn btn-primary" href="/x">` + iconHTML("layout-dashboard", "me-1") + `Dashboard</a>`); n != 1 || len(bad) != 1 {
+		t.Errorf("the detector did not flag the retired button markup: %d icons, utilities %v", n, bad)
+	}
+	if !spacingRe.MatchString("me-1") || spacingRe.MatchString("icon-tabler-message") || spacingRe.MatchString("text-secondary") {
+		t.Errorf("the spacing pattern misclassifies a class")
+	}
+	if body := servePage(t, mux, "/roadmaps/"+name+"/tasks"); !strings.Contains(body, iconHTML("calendar", "me-1")) {
+		t.Errorf("the tasks list's calendar icon, which is not in a button, lost its me-1")
+	}
+}
