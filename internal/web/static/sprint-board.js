@@ -37,8 +37,12 @@
  *     count badge set in the vertical writing mode;
  *   - the toggle's `aria-expanded` and `aria-label`, which state the new state
  *     and name the action the toggle will perform next;
- *   - the toggle's chevron icon class, which points a different way in each
- *     state.
+ *   - the `hidden` attribute of the toggle's two server-rendered chevron
+ *     icons, the left-pointing one shown while the column is expanded and the
+ *     right-pointing one while it is collapsed. Both are inline <svg> elements,
+ *     which have no `hidden` property, so the attribute is set and removed with
+ *     setAttribute and removeAttribute. No icon class is written and no SVG
+ *     markup is built here.
  *
  * This file writes no `style` attribute and no inline style property: the
  * strip's width, its layout, and the rotated heading are declared in the project
@@ -60,8 +64,8 @@
   "use strict";
 
   var COLLAPSED = "task-board__column--collapsed";
-  var ICON_EXPANDED = "ti-chevron-left";
-  var ICON_COLLAPSED = "ti-chevron-right";
+  var ICON_EXPANDED = "svg.icon-tabler-chevron-left";
+  var ICON_COLLAPSED = "svg.icon-tabler-chevron-right";
   var LABEL_EXPANDED = "Collapse ";
   var LABEL_COLLAPSED = "Expand ";
 
@@ -81,10 +85,12 @@
     bound.toggle.setAttribute("aria-expanded", collapse ? "false" : "true");
     bound.toggle.setAttribute("aria-label", (collapse ? LABEL_COLLAPSED : LABEL_EXPANDED) + bound.subject);
 
-    /* The class being dropped is removed BEFORE the other is added, so an
-     * expanded icon reads "ti ti-chevron-left" again, exactly as served. */
-    bound.icon.classList.remove(collapse ? ICON_EXPANDED : ICON_COLLAPSED);
-    bound.icon.classList.add(collapse ? ICON_COLLAPSED : ICON_EXPANDED);
+    /* Exactly one chevron is displayed: the shown one loses `hidden` and the
+     * other carries it, so an expanded toggle is again exactly as served. */
+    var shown = collapse ? bound.collapsedIcon : bound.expandedIcon;
+    var gone = collapse ? bound.expandedIcon : bound.collapsedIcon;
+    shown.removeAttribute("hidden");
+    gone.setAttribute("hidden", "");
   }
 
   /* bind wires one toggle to its column and returns what it acts on. It resolves
@@ -95,9 +101,10 @@
   function bind(toggle) {
     var column = toggle.closest('[data-role="task-board-column"]');
     var body = document.getElementById(toggle.getAttribute("aria-controls") || "");
-    var icon = toggle.querySelector("i");
+    var expandedIcon = toggle.querySelector(ICON_EXPANDED);
+    var collapsedIcon = toggle.querySelector(ICON_COLLAPSED);
     var label = toggle.getAttribute("aria-label") || "";
-    if (!column || !body || !icon || label.indexOf(LABEL_EXPANDED) !== 0) {
+    if (!column || !body || !expandedIcon || !collapsedIcon || label.indexOf(LABEL_EXPANDED) !== 0) {
       return null;
     }
 
@@ -108,7 +115,8 @@
       toggle: toggle,
       column: column,
       body: body,
-      icon: icon,
+      expandedIcon: expandedIcon,
+      collapsedIcon: collapsedIcon,
       subject: label.slice(LABEL_EXPANDED.length)
     };
 

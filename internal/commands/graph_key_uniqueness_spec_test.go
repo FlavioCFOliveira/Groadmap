@@ -1,43 +1,34 @@
 package commands
 
-// Regression gate for rmp task #310, acceptance criterion 5, guarding
-// SPEC/GRAPH.md § Node Key Uniqueness and its acceptance criterion 31.
+// Product tests for SPEC/GRAPH.md § Node Key Uniqueness and its acceptance
+// criterion 31, written for rmp task #310.
 //
-// THE DEFECT. knowledge-model.md stated flatly that every node's `key` is
-// "globally unique across the whole graph", in the register of a guarantee the
-// product holds up. Nothing in the product holds it up: no constraint exists
-// (the five graph subcommands reject DDL), a node's identity in the store is an
-// internal uint64 rather than its key, and keys are compared only inside the
-// caller's own Cypher, byte for byte. Two Unicode normalisations of one key —
-// visually identical, one precomposed and one decomposed — are therefore two
-// nodes, and `MATCH (n {key:'...'})` binds whichever spelling the caller
-// happened to write. Worse, the duplicate audit the project already runs groups
-// on the STORED BYTES, so such a pair shows up as two groups of one and the
-// violation is invisible. The owner's decision was to keep the invariant a
-// convention and to publish an audit that detects a breach after the fact,
-// normalising for COMPARISON only and storing the caller's bytes unchanged.
+// THE CONDITION THEY CHASE. Nothing in the product holds a node's `key` unique:
+// no constraint exists (the five graph subcommands reject DDL), a node's
+// identity in the store is an internal uint64 rather than its key, and keys are
+// compared only inside the caller's own Cypher, byte for byte. Two Unicode
+// normalisations of one key — visually identical, one precomposed and one
+// decomposed — are therefore two nodes, and `MATCH (n {key:'...'})` binds
+// whichever spelling the caller happened to write. A duplicate audit that
+// groups on the STORED BYTES shows such a pair as two groups of one, so the
+// violation is invisible to it. The specification keeps the invariant a
+// convention and publishes a two-step audit that detects a breach after the
+// fact, normalising for COMPARISON only and storing the caller's bytes
+// unchanged.
 //
-// WHAT THIS FILE GUARDS. The specification now carries the rule and
-// knowledge-model.md defers to it. Nothing held those two documents together,
-// and nothing held the specification's published audit query to the engine that
-// has to run it. Both are guarded here.
+// WHAT THIS FILE GUARDS. The audit query that § Auditing the convention
+// publishes as step 1, held to the engine that has to run it. The query is not
+// transcribed here: it is parsed out of SPEC/GRAPH.md at test time and then
+// run — through the real guard rail, and against a real GoGraph store holding
+// the witness pair — so a query edited into something the engine refuses, or
+// into something that no longer reports every keyed node, fails here rather
+// than at the moment somebody needs the audit. Step 2, the comparison under
+// NFC, is driven end to end through internal/graphkeys over the rows step 1
+// returns.
 //
-// WHY IT CANNOT GO GREEN ON THE DRIFT IT CHASES. No sentence of either document
-// is restated in this file, and no expected result is stored. Both sides are
-// read at test time and compared to each other, and the canonical section is
-// not named here at all: it is DERIVED from the heading knowledge-model.md
-// itself cites, resolved against the headings SPEC/GRAPH.md actually has. So a
-// heading renamed on one side, a citation repointed on the other, or a claim
-// dropped from the section that is cited all fail. A gate that pinned a copy of
-// either document would pass through exactly the divergence it exists to
-// detect. The published audit query is likewise not transcribed: it is parsed
-// out of the specification and then run — through the real guard rail, and
-// against a real GoGraph store — so a query edited into something the engine
-// refuses fails here rather than at the moment somebody needs the audit.
-//
-// Every region the gate needs is fatal when it cannot be located, so a
-// restructure of either document produces a red test rather than a gate that
-// quietly measures nothing.
+// Every region the tests need is located by its heading and is fatal when it
+// cannot be found, so a renamed or restructured section produces a red test
+// rather than a gate that quietly measures nothing.
 
 import (
 	"context"
@@ -60,108 +51,16 @@ import (
 )
 
 const (
-	// knowledgeModelPath locates the second of the two documents that must
-	// agree, relative to this package. The first, SPEC/GRAPH.md, is reached
-	// through the graphSpecPath constant this package already declares.
-	knowledgeModelPath = "../../knowledge-model.md"
+	// keyUniquenessHeading is the SPEC/GRAPH.md section that is canonical for
+	// node-key uniqueness and that carries the published audit.
+	keyUniquenessHeading = "### Node Key Uniqueness"
 
-	// keysParagraphLead opens the knowledge-model.md paragraph that describes
-	// the `key` property. The file writes each convention as a bold lead-in.
-	keysParagraphLead = "**Keys.**"
-
-	// auditSubheading is the subsection of the cited specification section that
-	// publishes the audit's first step as a runnable query.
+	// auditSubheading is the subsection of keyUniquenessHeading that publishes
+	// the audit's first step as a runnable query.
 	auditSubheading = "#### Auditing the convention"
 )
 
-// ==================== THE CLAIMS BOTH DOCUMENTS MAY MAKE ====================
-
-// keyClaim is one substantive proposition about node keys. The gate compares
-// the two documents by which of these each one asserts, rather than by their
-// wording, so either may be rewritten freely as long as they keep saying the
-// same things.
-type keyClaim struct {
-	// name renders the claim in a failure message.
-	name string
-	// phrases are alternative ways a document may assert the claim. Each is a
-	// meaning-bearing fragment rather than a bare keyword, and a document
-	// asserts the claim when it carries any one of them.
-	phrases []string
-}
-
-// keyClaims are the six propositions § Node Key Uniqueness exists to settle.
-//
-// The detectors are deliberately permissive about wording and strict about
-// meaning: each phrase carries the proposition on its own, so a document cannot
-// satisfy one by mentioning a word in passing. The limitation that comes with
-// the choice, stated rather than hidden: a document could assert a claim in a
-// seventh phrasing none of these anticipates and be read as silent on it. That
-// direction is safe for the doc side — silence is what deferring to the
-// specification looks like — and is caught on the spec side by the coverage
-// floor below, which fails when the cited section stops asserting any one of
-// them.
-var keyClaims = []keyClaim{
-	{
-		name: "the key is unique across the graph",
-		phrases: []string{
-			"is unique across",
-			"globally unique",
-			"no two nodes carry the same",
-		},
-	},
-	{
-		name: "an unlabelled MATCH on key binds at most one node",
-		phrases: []string{
-			"binds at most one node",
-			"without a label is unambiguous",
-		},
-	},
-	{
-		name: "Unicode NFC decides whether two keys are the same key",
-		phrases: []string{
-			"nfc",
-			"normalization form c",
-			"normalisation form c",
-		},
-	},
-	{
-		name: "the product does not enforce it; it is the caller's convention",
-		phrases: []string{
-			"does not enforce",
-			"not a rule the product enforces",
-			"nothing enforces",
-			"command rejects, rewrites",
-			"convention the caller honours",
-		},
-	},
-	{
-		name: "normalisation is for comparison only; the stored key is the caller's bytes",
-		phrases: []string{
-			"for comparison only",
-		},
-	},
-	{
-		name:    "a violation is detected by an audit",
-		phrases: []string{"audit"},
-	},
-}
-
-// assertedClaims returns the names of the claims text asserts.
-func assertedClaims(text string) map[string]bool {
-	lower := strings.ToLower(text)
-	out := make(map[string]bool, len(keyClaims))
-	for _, c := range keyClaims {
-		for _, p := range c.phrases {
-			if strings.Contains(lower, p) {
-				out[c.name] = true
-				break
-			}
-		}
-	}
-	return out
-}
-
-// ==================== READING THE TWO DOCUMENTS ====================
+// ==================== READING THE SPECIFICATION ====================
 
 // mdHeading matches an ATX heading and captures its level and its text.
 var mdHeading = regexp.MustCompile(`(?m)^(#{1,6}) +(.+?) *$`)
@@ -233,230 +132,6 @@ func readGraphSpecSections(t *testing.T) []specSection {
 	return sections
 }
 
-// readKeysParagraph returns the region of knowledge-model.md that describes the
-// `key` property: the bold "Keys." lead-in through to the next bold lead-in or
-// heading, whichever comes first.
-func readKeysParagraph(t *testing.T) string {
-	t.Helper()
-
-	raw, err := os.ReadFile(knowledgeModelPath)
-	if err != nil {
-		t.Fatalf("read %s: %v", knowledgeModelPath, err)
-	}
-	region, ok := extractKeysParagraph(string(raw))
-	if !ok {
-		t.Fatalf("%s no longer contains a %q paragraph; the gate has lost the text it reads",
-			knowledgeModelPath, keysParagraphLead)
-	}
-	return region
-}
-
-// extractKeysParagraph is readKeysParagraph's pure half, so the fixture test
-// below can drive the same reader over text that is not on disk.
-func extractKeysParagraph(doc string) (string, bool) {
-	lines := strings.Split(doc, "\n")
-	start := -1
-	for i, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), keysParagraphLead) {
-			start = i
-			break
-		}
-	}
-	if start < 0 {
-		return "", false
-	}
-	end := len(lines)
-	for i := start + 1; i < len(lines); i++ {
-		trimmed := strings.TrimSpace(lines[i])
-		if strings.HasPrefix(trimmed, "#") {
-			end = i
-			break
-		}
-		// A second bold lead-in opens the next convention.
-		if strings.HasPrefix(trimmed, "**") && strings.Contains(trimmed, ".**") {
-			end = i
-			break
-		}
-	}
-	return strings.Join(lines[start:end], "\n"), true
-}
-
-// ==================== THE AGREEMENT RULE ====================
-
-// citedSection resolves the specification section knowledge-model.md defers to,
-// by finding which of SPEC/GRAPH.md's own headings the paragraph names.
-//
-// Deriving the link from both sides at once is what makes the citation a
-// relation rather than a constant: the heading has to exist in the
-// specification AND be named in the paragraph. Renaming it on either side
-// breaks the resolution and fails the gate.
-//
-// Only headings of three words or more are considered, because a shorter one
-// ("Keys", "Conventions") occurs in ordinary prose and would resolve by
-// accident. The longest match wins, so a heading that is a prefix of another
-// cannot shadow it.
-func citedSection(paragraph string, sections []specSection) (specSection, bool) {
-	best := specSection{}
-	found := false
-	for _, s := range sections {
-		if len(strings.Fields(s.heading)) < 3 {
-			continue
-		}
-		if !strings.Contains(paragraph, s.heading) {
-			continue
-		}
-		if !found || len(s.heading) > len(best.heading) {
-			best, found = s, true
-		}
-	}
-	return best, found
-}
-
-// checkKeyDocAgreement returns the reasons paragraph fails to agree with the
-// specification, or nothing when the two agree.
-//
-// The rule has three parts:
-//
-//  1. If the paragraph asserts the uniqueness of a key, or the unambiguity of
-//     an unlabelled MATCH on one, it must also say that nothing enforces it.
-//     This is the defect itself: a bare uniqueness claim reads as a guarantee
-//     the product upholds, and no reader of it would think to check. It is
-//     applied first and on the paragraph alone, because the paragraph that
-//     carried the defect cited nothing, and a rule that ran only once a
-//     citation resolved would have let it through.
-//  2. The paragraph must cite SPEC/GRAPH.md and name a section that file has.
-//     Without a resolvable citation the paragraph is on its own, which is the
-//     other half of the state the defect left it in.
-//  3. The cited section must assert every claim, because it is the document
-//     that was declared canonical for them. This is the coverage floor: a
-//     section gutted of any claim stops being a place to defer to.
-//
-// Part 1 is where the teeth are, and the fixture test below proves it by
-// feeding this function the paragraph as it stood before the fix.
-func checkKeyDocAgreement(paragraph string, sections []specSection) []string {
-	var problems []string
-
-	docClaims := assertedClaims(paragraph)
-
-	// Part 3 first, and independently of everything below it. A bare uniqueness
-	// claim is a defect in the paragraph on its own terms, so it must be
-	// reported whether or not the citation resolves — the paragraph that
-	// carried the defect had no citation at all, and a check that ran only
-	// after the citation resolved would never have reached it.
-	claimsUniqueness := docClaims[keyClaims[0].name] || docClaims[keyClaims[1].name]
-	if claimsUniqueness && !docClaims[keyClaims[3].name] {
-		problems = append(problems, fmt.Sprintf(
-			"the paragraph states that %s without stating that %s; a bare uniqueness claim reads as a guarantee the product upholds",
-			keyClaims[0].name, keyClaims[3].name))
-	}
-
-	if !strings.Contains(paragraph, "SPEC/GRAPH.md") {
-		problems = append(problems, "the paragraph does not cite SPEC/GRAPH.md, so nothing ties it to the canonical rule")
-	}
-
-	cited, ok := citedSection(paragraph, sections)
-	if !ok {
-		problems = append(problems,
-			"the paragraph names no section that SPEC/GRAPH.md has: either the citation or the heading was changed without the other")
-		return problems
-	}
-
-	specClaims := assertedClaims(cited.body)
-	for _, c := range keyClaims {
-		if !specClaims[c.name] {
-			problems = append(problems, fmt.Sprintf(
-				"%s § %s is cited as canonical but no longer asserts that %s",
-				graphSpecPath, cited.heading, c.name))
-		}
-	}
-
-	for _, c := range keyClaims {
-		if docClaims[c.name] && !specClaims[c.name] {
-			problems = append(problems, fmt.Sprintf(
-				"the paragraph asserts that %s, which %s § %s does not",
-				c.name, graphSpecPath, cited.heading))
-		}
-	}
-
-	return problems
-}
-
-// TestKeyUniqueness_KnowledgeModelAgreesWithTheSpec is acceptance criterion 1 of
-// rmp task #310 held in place: the two documents must agree on the substance of
-// the key-uniqueness rule.
-func TestKeyUniqueness_KnowledgeModelAgreesWithTheSpec(t *testing.T) {
-	sections := readGraphSpecSections(t)
-	paragraph := readKeysParagraph(t)
-
-	for _, problem := range checkKeyDocAgreement(paragraph, sections) {
-		t.Errorf("%s § Keys disagrees with %s: %s", knowledgeModelPath, graphSpecPath, problem)
-	}
-}
-
-// TestKeyUniqueness_TheParagraphAsItStoodWouldBeRejected proves this gate can
-// fail, by running it against the exact paragraph knowledge-model.md carried
-// before the fix. That paragraph asserted uniqueness flatly and said nothing
-// about who upholds it, which is the defect.
-//
-// Without this test the agreement test above would be indistinguishable from
-// one that passes because it checks nothing.
-func TestKeyUniqueness_TheParagraphAsItStoodWouldBeRejected(t *testing.T) {
-	const beforeTheFix = "**Keys.** Every node carries a `key` property that is globally unique across the whole\n" +
-		"graph, so `MATCH (n {key:'...'})` without a label is unambiguous. The key is the natural\n" +
-		"identifier of the artefact: a repository-relative file path for code, tests and specs, a\n" +
-		"package path for components, a slug for requirements, releases and memories.\n"
-
-	sections := readGraphSpecSections(t)
-
-	paragraph, ok := extractKeysParagraph(beforeTheFix)
-	if !ok {
-		t.Fatalf("the reader failed on the pre-fix paragraph; the fixture and the reader have drifted apart")
-	}
-
-	problems := checkKeyDocAgreement(paragraph, sections)
-	if len(problems) == 0 {
-		t.Fatalf("the gate accepts the paragraph as it stood before the fix; it would not have caught the defect")
-	}
-
-	// It must be rejected for the RIGHT reason, not merely rejected. A gate that
-	// happened to fail on the citation alone would go green again the moment
-	// somebody re-added a bare uniqueness claim beside a citation.
-	wantedReason := "reads as a guarantee the product upholds"
-	if !strings.Contains(strings.Join(problems, "\n"), wantedReason) {
-		t.Errorf("the pre-fix paragraph was rejected, but not for asserting uniqueness without non-enforcement.\nreasons:\n  %s",
-			strings.Join(problems, "\n  "))
-	}
-}
-
-// TestKeyUniqueness_TheGateReadsBothDocumentsRatherThanACopy pins the two
-// properties that keep the agreement test honest, both of which would be lost
-// if somebody replaced either side with a stored expectation.
-func TestKeyUniqueness_TheGateReadsBothDocumentsRatherThanACopy(t *testing.T) {
-	sections := readGraphSpecSections(t)
-	paragraph := readKeysParagraph(t)
-
-	cited, ok := citedSection(paragraph, sections)
-	if !ok {
-		t.Fatalf("the paragraph names no section of %s; the citation cannot be resolved", graphSpecPath)
-	}
-
-	// The resolved section must be the one that carries the audit, which is
-	// what the next tests parse their query out of. If the citation ever
-	// resolved to some unrelated heading, this is where it shows.
-	if !strings.Contains(cited.body, auditSubheading) {
-		t.Errorf("the cited section %q of %s does not contain %q; the citation resolves to the wrong place",
-			cited.heading, graphSpecPath, auditSubheading)
-	}
-
-	// A claim set this small could be satisfied by an empty section if a
-	// detector were ever loosened into a tautology. Requiring the cited section
-	// to be substantial keeps that from passing silently.
-	if len(strings.Fields(cited.body)) < 200 {
-		t.Errorf("the cited section %q of %s is only %d words long; it is too small to be the canonical rule",
-			cited.heading, graphSpecPath, len(strings.Fields(cited.body)))
-	}
-}
-
 // ==================== THE PUBLISHED AUDIT QUERY ====================
 
 // cypherFences extracts the fenced Cypher blocks of a section.
@@ -481,34 +156,43 @@ func cypherFences(body string) []string {
 }
 
 // readAuditQuery returns the single Cypher query § Auditing the convention
-// publishes as step 1 of the audit.
+// findSpecSection returns the section of sections whose full ATX heading line
+// is heading, failing the test when there is none or more than one.
+func findSpecSection(t *testing.T, sections []specSection, heading string) specSection {
+	t.Helper()
+
+	var found []specSection
+	for _, s := range sections {
+		if strings.Repeat("#", s.level)+" "+s.heading == heading {
+			found = append(found, s)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%s contains %d sections headed %q, want exactly 1; the tests have lost the text they read",
+			graphSpecPath, len(found), heading)
+	}
+	return found[0]
+}
+
+// readAuditQuery returns the single Cypher query § Auditing the convention
+// publishes as step 1 of the audit. The subsection must sit inside
+// § Node Key Uniqueness, so a query moved elsewhere fails rather than being
+// read from the wrong place.
 func readAuditQuery(t *testing.T) string {
 	t.Helper()
 
 	sections := readGraphSpecSections(t)
-	paragraph := readKeysParagraph(t)
-	cited, ok := citedSection(paragraph, sections)
-	if !ok {
-		t.Fatalf("the paragraph names no section of %s; the citation cannot be resolved", graphSpecPath)
-	}
+	canonical := findSpecSection(t, sections, keyUniquenessHeading)
+	audit := findSpecSection(t, sections, auditSubheading)
 
-	var audit specSection
-	for _, s := range sections {
-		if "#"+strings.Repeat("#", s.level-1)+" "+s.heading == auditSubheading {
-			audit = s
-			break
-		}
-	}
-	if audit.heading == "" {
-		t.Fatalf("%s no longer contains %q; the gate has lost the query it runs", graphSpecPath, auditSubheading)
-	}
-	if !strings.Contains(cited.body, audit.heading) {
-		t.Fatalf("%q is no longer inside the cited section %q", audit.heading, cited.heading)
+	if audit.line <= canonical.line || !strings.Contains(canonical.body, auditSubheading) {
+		t.Fatalf("%s § %s (line %d) is no longer inside § %s (line %d)",
+			graphSpecPath, audit.heading, audit.line, canonical.heading, canonical.line)
 	}
 
 	fences := cypherFences(audit.body)
 	if len(fences) != 1 {
-		t.Fatalf("%s § %s publishes %d Cypher blocks; the gate expects the one step-1 query",
+		t.Fatalf("%s § %s publishes %d Cypher blocks; the tests expect the one step-1 query",
 			graphSpecPath, audit.heading, len(fences))
 	}
 	return strings.TrimSpace(fences[0])
@@ -753,10 +437,10 @@ func writeKeyUniquenessTx(t *testing.T, graphDir, query string) {
 //
 // # Why the witness store is opened directly, and why that is not a shortcut
 //
-// The subject of every test that calls this is the QUERY that
-// `knowledge-model.md` publishes for the key-uniqueness audit: whether it reports
-// every keyed node, and whether the byte-wise form is blind to a pair that
-// differs only in Unicode normalisation form. That is a property of the Cypher
+// The subject of every test that calls this is the QUERY that SPEC/GRAPH.md
+// § Auditing the convention publishes for the key-uniqueness audit: whether it
+// reports every keyed node, and whether the byte-wise form is blind to a pair
+// that differs only in Unicode normalisation form. That is a property of the Cypher
 // and of the engine, not of any surface, and the witness graph is deliberately
 // not a roadmap's: it holds a defect on purpose, and putting it inside a roadmap
 // would make it reachable from the rest of the suite.

@@ -376,7 +376,7 @@ Groadmap/
 │   │   ├── embed.go       # Package documentation, embedded assets, template functions
 │   │   ├── highlightcss_gen.go # go generate tool for static/highlight.css (excluded from the build)
 │   │   ├── templates/     # Embedded html/template files (go:embed)
-│   │   └── static/        # Embedded CSS/JS (vendored Tabler framework, D3.js + d3-sankey), fonts (Inter, Tabler Icons) (go:embed)
+│   │   └── static/        # Embedded CSS/JS (vendored Tabler framework, D3.js + d3-sankey), font (Inter), Tabler Icons SVG files (go:embed)
 │   ├── db/
 │   │   ├── connection.go  # SQLite connection management
 │   │   ├── schema.go      # DDL, structure creation
@@ -543,7 +543,7 @@ version is written. The risk analysis and required mitigations are in
   `WEB.md § Markdown Rendering`).
 - Serves server-rendered HTML produced from `html/template`, presented in the
   vendored Tabler admin-shell layout (dark theme), plus the vendored Tabler CSS
-  and JavaScript framework, the Inter font and the Tabler Icons webfont, client
+  and JavaScript framework, the Inter font and the Tabler Icons SVG files, client
   scripts, and the vendored D3.js graph library (and d3-sankey). The templates and static
   assets are embedded into the binary with `go:embed`; the server serves only
   those embedded assets and never an arbitrary host filesystem path. The UI

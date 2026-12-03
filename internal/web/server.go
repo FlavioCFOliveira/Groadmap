@@ -24,6 +24,14 @@ import (
 // Lifecycle: "a brief bounded period to complete").
 const shutdownGrace = 5 * time.Second
 
+// machineNameSources builds the sources the startup gathering of the machine
+// names reads, from the hostname read once at startup; it is called only when
+// --allow-host is given. It is systemNameSources
+// in production; a test replaces it to drive the resolver, the interface list,
+// and the clock (SPEC/WEB.md Acceptance Criterion 301). The package runs no
+// test with t.Parallel, so the swap is unsynchronised.
+var machineNameSources = systemNameSources
+
 // serve runs the long-lived HTTP server for one `rmp web` invocation. It
 // ensures the data directory, binds a listener (with the SPEC port-fallback
 // rules), prints the served URL as the success object, optionally opens a
@@ -85,6 +93,20 @@ func serve(opts options) error {
 	// (SPEC/WEB.md § Server Lifecycle, step 4; § Document Title, rules 4-5).
 	serverHostname = readHostname(os.Hostname)
 
+	// Only with --allow-host is the host part checked, and only then are the
+	// machine names it admits gathered, from that same hostname value and the
+	// system resolver. Its lookups run concurrently, each bounded by
+	// lookupTimeout, so this delays the startup by at most that long; a lookup
+	// that fails contributes nothing and is not an error. Without --allow-host
+	// no lookup is made at all (SPEC/WEB.md § Server Lifecycle, step 4;
+	// § Security and Constraints, rule 13).
+	policy := newHostPolicy(opts.host, actualPort)
+	if len(opts.allowHosts) > 0 {
+		machine := gatherMachineNames(machineNameSources(serverHostname))
+		defer machine.abandon()
+		policy = policy.withNames(machine, opts.allowHosts)
+	}
+
 	// Take the signals over BEFORE the URL is printed, and therefore before
 	// the browser launch that follows it.
 	//
@@ -117,7 +139,7 @@ func serve(opts options) error {
 	//    gracefully. The request guard admits hosts by the port actually
 	//    bound, the one the URL above reports, and not the one requested
 	//    (SPEC/WEB.md § Security and Constraints, rule 13).
-	return runServer(ln, sigCh, newHostPolicy(opts.host, actualPort))
+	return runServer(ln, sigCh, policy)
 }
 
 // migrateRoadmapsAtStartup brings every existing roadmap's SQLite schema up to
@@ -222,8 +244,9 @@ func newServer(policy hostPolicy) *http.Server {
 // ErrDatabase when Serve fails for any reason other than the expected
 // http.ErrServerClosed.
 //
-// policy describes the bound listener to the request guard: the --host value
-// and the port actually bound.
+// policy describes the bound listener to the request guard: the --host value,
+// the port actually bound, and, with --allow-host, the machine names and the
+// --allow-host names.
 //
 // sigCh is the channel [serve] took the signals over on, one step before the
 // URL was printed. cmd/rmp/main.go's default action for SIGINT and SIGTERM is
@@ -247,6 +270,9 @@ func runServer(ln net.Listener, sigCh <-chan os.Signal, policy hostPolicy) error
 	case <-sigCh:
 		// Graceful shutdown: stop accepting new connections and give
 		// in-flight requests a brief bounded window to finish.
+		// A gathering of the machine names in progress is abandoned, not
+		// waited for (SPEC/WEB.md § Security and Constraints, rule 13).
+		policy.machine.abandon()
 		ctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 		defer cancel()
 		_ = srv.Shutdown(ctx)

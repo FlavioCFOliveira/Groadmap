@@ -81,10 +81,44 @@ func levelCount(lines []string, level string) int {
 	return n
 }
 
+// allowHostPolicy is the policy of a listener started with
+// --allow-host intranet.example: the host-part check is on, and the accepted
+// host parts are the bind's base row and intranet.example. It holds no machine
+// name, as a machine whose hostname read and lookups all failed holds none; the
+// machine names are driven by the tests of machinenames_test.go.
+func allowHostPolicy(bindHost string, port int) hostPolicy {
+	return newHostPolicy(bindHost, port).withNames(nil, []string{"intranet.example"})
+}
+
 // TestHostPolicy_AllowsHost is SPEC/WEB.md § Security and Constraints, rule 13,
-// over every row of its allowlist table and the port rule, asserted on the
-// policy itself so each verdict is named on its own.
+// asserted on the policy itself so each verdict is named on its own: without
+// --allow-host only the port is checked, on every bind class; with it, every
+// row of the base table, the listed name, and the port rule.
 func TestHostPolicy_AllowsHost(t *testing.T) {
+	for _, bindHost := range []string{"127.0.0.1", "localhost", "0.0.0.0", "", "192.0.2.10", "roadmaps.internal"} {
+		policy := newHostPolicy(bindHost, guardPort)
+		for _, host := range []string{
+			hostPort("127.0.0.1", guardPort), hostPort("attacker.example", guardPort),
+			hostPort("sub.localhost", guardPort), hostPort("localhost.", guardPort),
+			hostPort("[fe80::1]", guardPort), hostPort("192.0.2.11", guardPort),
+		} {
+			if !policy.allowsHost(host) {
+				t.Errorf("no --allow-host, bind %q: host %q refused, want allowed", bindHost, host)
+			}
+		}
+		for _, host := range []string{
+			hostPort("127.0.0.1", guardPort+1), hostPort("attacker.example", guardPort+1),
+			"127.0.0.1", "attacker.example", "", "[::1", hostPort("::1", guardPort), "127.0.0.1:", "127.0.0.1:+8787",
+		} {
+			if policy.allowsHost(host) {
+				t.Errorf("no --allow-host, bind %q: host %q allowed, want refused", bindHost, host)
+			}
+		}
+	}
+	if policy := newHostPolicy("127.0.0.1", httpDefaultPort); !policy.allowsHost("attacker.example") || policy.allowsHost("attacker.example:8080") {
+		t.Error("no --allow-host, port 80: a host without a port must be served and another port refused")
+	}
+
 	cases := []struct {
 		bindHost string
 		port     int
@@ -96,7 +130,8 @@ func TestHostPolicy_AllowsHost(t *testing.T) {
 			allowed: []string{
 				hostPort("127.0.0.1", guardPort), hostPort("localhost", guardPort),
 				hostPort("LOCALHOST", guardPort), hostPort("[::1]", guardPort),
-				hostPort("[0:0:0:0:0:0:0:1]", guardPort),
+				hostPort("[0:0:0:0:0:0:0:1]", guardPort), hostPort("intranet.example", guardPort),
+				hostPort("Intranet.Example", guardPort),
 			},
 			refused: []string{
 				hostPort("attacker.example", guardPort), hostPort("127.0.0.1", guardPort+1),
@@ -104,7 +139,9 @@ func TestHostPolicy_AllowsHost(t *testing.T) {
 				hostPort("sub.localhost", guardPort), hostPort("127.0.0.2", guardPort),
 				hostPort("0.0.0.0", guardPort), "", hostPort("::1", guardPort),
 				"[::1", hostPort("127.0.0.1", 0) + "x", "127.0.0.1:", "127.0.0.1:+8787",
-				hostPort("[127.0.0.1]", guardPort), hostPort("KKLOCALHOST", guardPort),
+				hostPort("[127.0.0.1]", guardPort), hostPort("KKLOCALHOST", guardPort),
+				hostPort("intranet.example.", guardPort), hostPort("sub.intranet.example", guardPort),
+				hostPort("intranet.example", guardPort+1),
 			},
 		},
 		{
@@ -124,23 +161,24 @@ func TestHostPolicy_AllowsHost(t *testing.T) {
 		},
 		{
 			bindHost: "192.0.2.10", port: guardPort,
-			allowed: []string{hostPort("192.0.2.10", guardPort)},
+			allowed: []string{hostPort("192.0.2.10", guardPort), hostPort("intranet.example", guardPort), hostPort("localhost", guardPort)},
 			refused: []string{
-				hostPort("localhost", guardPort), hostPort("127.0.0.1", guardPort), hostPort("[::1]", guardPort),
+				hostPort("127.0.0.1", guardPort), hostPort("[::1]", guardPort), hostPort("localhost.", guardPort),
 				hostPort("192.0.2.11", guardPort), hostPort("roadmaps.internal", guardPort),
 				"192.0.2.10", hostPort("192.0.2.10", guardPort+1),
 			},
 		},
 		{
 			bindHost: "roadmaps.internal", port: guardPort,
-			allowed: []string{hostPort("roadmaps.internal", guardPort), hostPort("Roadmaps.Internal", guardPort)},
-			refused: []string{hostPort("roadmaps.internal.", guardPort), hostPort("localhost", guardPort), hostPort("192.0.2.10", guardPort)},
+			allowed: []string{hostPort("roadmaps.internal", guardPort), hostPort("Roadmaps.Internal", guardPort), hostPort("localhost", guardPort)},
+			refused: []string{hostPort("roadmaps.internal.", guardPort), hostPort("127.0.0.1", guardPort), hostPort("192.0.2.10", guardPort)},
 		},
 		{
 			bindHost: "0.0.0.0", port: guardPort,
 			allowed: []string{
 				hostPort("localhost", guardPort), hostPort("127.0.0.1", guardPort), hostPort("0.0.0.0", guardPort),
 				hostPort("192.0.2.10", guardPort), hostPort("[::1]", guardPort), hostPort("[fe80::1]", guardPort),
+				hostPort("intranet.example", guardPort),
 			},
 			refused: []string{
 				hostPort("workstation.lan", guardPort), hostPort("attacker.example", guardPort),
@@ -161,37 +199,48 @@ func TestHostPolicy_AllowsHost(t *testing.T) {
 			// Port 80 is the one bound port under which a host without a port is
 			// served, because it is the http default a browser omits.
 			bindHost: "127.0.0.1", port: httpDefaultPort,
-			allowed: []string{"127.0.0.1", "localhost", "[::1]", "127.0.0.1:80", "localhost:80"},
+			allowed: []string{"127.0.0.1", "localhost", "[::1]", "127.0.0.1:80", "localhost:80", "intranet.example"},
 			refused: []string{"127.0.0.1:8080", "attacker.example"},
 		},
 	}
 
 	for _, c := range cases {
-		policy := newHostPolicy(c.bindHost, c.port)
+		policy := allowHostPolicy(c.bindHost, c.port)
 		for _, host := range c.allowed {
 			if !policy.allowsHost(host) {
-				t.Errorf("bind %q port %d: host %q refused, want allowed", c.bindHost, c.port, host)
+				t.Errorf("--allow-host, bind %q port %d: host %q refused, want allowed", c.bindHost, c.port, host)
 			}
 		}
 		for _, host := range c.refused {
 			if policy.allowsHost(host) {
-				t.Errorf("bind %q port %d: host %q allowed, want refused", c.bindHost, c.port, host)
+				t.Errorf("--allow-host, bind %q port %d: host %q allowed, want refused", c.bindHost, c.port, host)
 			}
 		}
 	}
 }
 
-// TestRequestGuard_LoopbackBindServesOnlyTheLoopbackNames is SPEC/WEB.md
-// Acceptance Criterion 258 in process, over the real handler chain.
+// testHostname is the machine's hostname as the tests name it: the value
+// os.Hostname reports when it is a name, and otherwise a fixed one.
+func testHostname() string {
+	if hostname := readHostname(os.Hostname); hostname != "" && isNamePart(hostname) {
+		return hostname
+	}
+	return "devbox"
+}
+
+// TestRequestGuard_WithoutAllowHostOnlyThePortIsChecked is SPEC/WEB.md
+// Acceptance Criterion 258 in process, over the real handler chain: on a
+// loopback bind without --allow-host, any host part with the bound port is
+// served, and a wrong port, a missing port, and a missing Host are refused.
 //
 // The refused hosts are driven against the index and against the graph data
 // endpoint with a WRITING statement, and each refusal is proved to have run
 // before any handler three ways: the graph the statement would have written is
 // unchanged; the server's log holds one WARN per refusal and nothing else, where
 // a request that had reached the roadmap would have been served or failed; and
-// the control at the end sends the same statement with an allowed host and sees
+// the control at the end sends the same statement with the bound port and sees
 // it land, so an unchanged graph is not an unobservable one.
-func TestRequestGuard_LoopbackBindServesOnlyTheLoopbackNames(t *testing.T) {
+func TestRequestGuard_WithoutAllowHostOnlyThePortIsChecked(t *testing.T) {
 	t.Setenv("HOME", shortHome(t))
 	name := servedRoadmap(t, "identity-service", graphSeedQueries()...)
 	h := newHandler(newHostPolicy("127.0.0.1", guardPort))
@@ -199,16 +248,18 @@ func TestRequestGuard_LoopbackBindServesOnlyTheLoopbackNames(t *testing.T) {
 	for _, host := range []string{
 		hostPort("127.0.0.1", guardPort), hostPort("localhost", guardPort),
 		hostPort("LOCALHOST", guardPort), hostPort("[::1]", guardPort),
+		hostPort("attacker.example", guardPort), hostPort(testHostname(), guardPort),
+		hostPort("sub.localhost", guardPort),
 	} {
 		if rec := serveWithHost(h, http.MethodGet, "/", host, nil); rec.Code != http.StatusOK {
 			t.Errorf("GET / with host %q = %d, want 200", host, rec.Code)
 		}
 	}
 
-	write := "/roadmaps/" + name + "/graph/data?q=" + url.QueryEscape("CREATE (:Intrusion {via:'host'})")
+	write := "/roadmaps/" + name + "/graph/data?q=" + url.QueryEscape("CREATE (:Intrusion {via:'port'})")
 	refused := []string{
-		hostPort("attacker.example", guardPort), hostPort("127.0.0.1", guardPort+1), "127.0.0.1",
-		hostPort("localhost.", guardPort), hostPort("sub.localhost", guardPort),
+		hostPort("127.0.0.1", guardPort+1), hostPort("attacker.example", guardPort+1),
+		"127.0.0.1", "attacker.example",
 		"", // an HTTP/1.0 request with no Host field
 	}
 	buf := captureLog(t)
@@ -226,11 +277,11 @@ func TestRequestGuard_LoopbackBindServesOnlyTheLoopbackNames(t *testing.T) {
 	}
 
 	if n := countThroughTheServer(t, name, "MATCH (n:Intrusion) RETURN count(n)"); n != 0 {
-		t.Fatalf("a refused request wrote %d node(s): the host check must run before any handler", n)
+		t.Fatalf("a refused request wrote %d node(s): the port check must run before any handler", n)
 	}
-	control := serveWithHost(h, http.MethodGet, write, hostPort("127.0.0.1", guardPort), nil)
+	control := serveWithHost(h, http.MethodGet, write, hostPort("attacker.example", guardPort), nil)
 	if control.Code != http.StatusOK {
-		t.Fatalf("the control write with an allowed host = %d, want 200; body=%q", control.Code, control.Body.String())
+		t.Fatalf("the control write with the bound port = %d, want 200; body=%q", control.Code, control.Body.String())
 	}
 	if n := countThroughTheServer(t, name, "MATCH (n:Intrusion) RETURN count(n)"); n != 1 {
 		t.Fatalf("the control write landed %d node(s), want 1: the unchanged graph above would prove nothing", n)
@@ -248,66 +299,97 @@ func TestRequestGuard_ARefusedRequestReadsNoRoadmap(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".roadmaps"), []byte("not a directory"), 0o600); err != nil {
 		t.Fatalf("planting the unreadable data directory: %v", err)
 	}
-	h := newHandler(newHostPolicy("127.0.0.1", guardPort))
+	// Without --allow-host the refused host names the wrong port; with it, a
+	// foreign name.
+	for _, c := range []struct {
+		what    string
+		policy  hostPolicy
+		refused string
+	}{
+		{"no --allow-host", newHostPolicy("127.0.0.1", guardPort), hostPort("attacker.example", guardPort+1)},
+		{"--allow-host", allowHostPolicy("127.0.0.1", guardPort), hostPort("attacker.example", guardPort)},
+	} {
+		h := newHandler(c.policy)
 
-	// The control: an allowed request does reach the filesystem and fails.
-	buf := captureLog(t)
-	if rec := serveWithHost(h, http.MethodGet, "/", hostPort("127.0.0.1", guardPort), nil); rec.Code != http.StatusInternalServerError {
-		t.Fatalf("the control request = %d, want 500: the planted data directory must make every read fail", rec.Code)
-	}
-	buf.Reset()
-
-	for _, target := range []string{"/", "/roadmaps/identity-service", "/roadmaps/identity-service/graph/data?q=MATCH%20(n)%20RETURN%20n"} {
-		rec := serveWithHost(h, http.MethodGet, target, hostPort("attacker.example", guardPort), nil)
-		if rec.Code != http.StatusForbidden {
-			t.Errorf("GET %s with a foreign host = %d, want 403", target, rec.Code)
+		// The control: an allowed request does reach the filesystem and fails.
+		buf := captureLog(t)
+		if rec := serveWithHost(h, http.MethodGet, "/", hostPort("127.0.0.1", guardPort), nil); rec.Code != http.StatusInternalServerError {
+			t.Fatalf("%s: the control request = %d, want 500: the planted data directory must make every read fail", c.what, rec.Code)
 		}
-	}
-	lines := logLines(buf)
-	if levelCount(lines, "ERROR") != 0 || levelCount(lines, "WARN") != 3 || len(lines) != 3 {
-		t.Errorf("want exactly three WARN records and no ERROR: a refused request reads nothing; got:\n%s", buf.String())
+		buf.Reset()
+
+		for _, target := range []string{"/", "/roadmaps/identity-service", "/roadmaps/identity-service/graph/data?q=MATCH%20(n)%20RETURN%20n"} {
+			rec := serveWithHost(h, http.MethodGet, target, c.refused, nil)
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("%s: GET %s with host %q = %d, want 403", c.what, target, c.refused, rec.Code)
+			}
+		}
+		lines := logLines(buf)
+		if levelCount(lines, "ERROR") != 0 || levelCount(lines, "WARN") != 3 || len(lines) != 3 {
+			t.Errorf("%s: want exactly three WARN records and no ERROR: a refused request reads nothing; got:\n%s", c.what, buf.String())
+		}
 	}
 }
 
-// TestRequestGuard_NonLoopbackBindsFollowTheirOwnRows is SPEC/WEB.md Acceptance
-// Criterion 259, over the real handler chain.
-func TestRequestGuard_NonLoopbackBindsFollowTheirOwnRows(t *testing.T) {
+// TestRequestGuard_EachBindClassWithAndWithoutAllowHost is SPEC/WEB.md
+// Acceptance Criterion 259, over the real handler chain: without --allow-host
+// a specific and an unspecified bind serve any host part with the bound port;
+// with --allow-host intranet.example each bind class keeps its base row and
+// the listed name, and the refused foreign name writes nothing.
+func TestRequestGuard_EachBindClassWithAndWithoutAllowHost(t *testing.T) {
 	t.Setenv("HOME", shortHome(t))
-	seedRoadmap(t, "identity-service")
+	name := servedRoadmap(t, "identity-service", graphSeedQueries()...)
+	hostname := testHostname()
 
-	specific := newHandler(newHostPolicy("192.0.2.10", guardPort))
-	if rec := serveWithHost(specific, http.MethodGet, "/", hostPort("192.0.2.10", guardPort), nil); rec.Code != http.StatusOK {
-		t.Errorf("specific bind: its own address = %d, want 200", rec.Code)
-	}
-	for _, host := range []string{
-		hostPort("localhost", guardPort), hostPort("127.0.0.1", guardPort), hostPort("192.0.2.11", guardPort),
-		hostPort("identity.example", guardPort), "192.0.2.10",
-	} {
-		if rec := serveWithHost(specific, http.MethodGet, "/", host, nil); rec.Code != http.StatusForbidden {
-			t.Errorf("specific bind: host %q = %d, want 403", host, rec.Code)
+	for _, bind := range []string{"192.0.2.10", "0.0.0.0"} {
+		h := newHandler(newHostPolicy(bind, guardPort))
+		for _, part := range []string{"attacker.example", "localhost", "127.0.0.1", hostname, "192.0.2.11"} {
+			expectStatus(t, h, "no --allow-host, bind "+bind, hostPort(part, guardPort), http.StatusOK)
 		}
+		expectStatus(t, h, "no --allow-host, bind "+bind+" (no port)", "attacker.example", http.StatusForbidden)
 	}
 
-	unspecified := newHandler(newHostPolicy("0.0.0.0", guardPort))
-	for _, host := range []string{
-		hostPort("localhost", guardPort), hostPort("127.0.0.1", guardPort), hostPort("0.0.0.0", guardPort),
-		hostPort("192.0.2.10", guardPort), hostPort("[::1]", guardPort),
-	} {
-		if rec := serveWithHost(unspecified, http.MethodGet, "/", host, nil); rec.Code != http.StatusOK {
-			t.Errorf("0.0.0.0 bind: host %q = %d, want 200", host, rec.Code)
-		}
+	loopback := newHandler(allowHostPolicy("127.0.0.1", guardPort))
+	for _, part := range []string{"127.0.0.1", "localhost", "LOCALHOST", "[::1]", "intranet.example"} {
+		expectStatus(t, loopback, "--allow-host, loopback", hostPort(part, guardPort), http.StatusOK)
 	}
-	names := []string{"workstation.lan", "attacker.example"}
-	if hostname, err := os.Hostname(); err == nil && hostname != "" && net.ParseIP(hostname) == nil {
-		names = append(names, hostname)
+	write := "/roadmaps/" + name + "/graph/data?q=" + url.QueryEscape("CREATE (:Intrusion {via:'allow-host'})")
+	buf := captureLog(t)
+	for _, part := range []string{"attacker.example", "localhost.", "sub.localhost"} {
+		expectStatus(t, loopback, "--allow-host, loopback", hostPort(part, guardPort), http.StatusForbidden)
 	}
-	for _, name := range names {
-		if rec := serveWithHost(unspecified, http.MethodGet, "/", hostPort(name, guardPort), nil); rec.Code != http.StatusForbidden {
-			t.Errorf("0.0.0.0 bind: name %q = %d, want 403", name, rec.Code)
-		}
+	if rec := serveWithHost(loopback, http.MethodGet, write, hostPort("attacker.example", guardPort), nil); rec.Code != http.StatusForbidden {
+		t.Errorf("--allow-host, loopback: the writing request naming attacker.example = %d, want 403", rec.Code)
 	}
-	if rec := serveWithHost(unspecified, http.MethodGet, "/", "127.0.0.1", nil); rec.Code != http.StatusForbidden {
-		t.Errorf("0.0.0.0 bind: a host without a port on port %d = %d, want 403", guardPort, rec.Code)
+	if lines := logLines(buf); len(lines) != 4 || levelCount(lines, "WARN") != 4 {
+		t.Errorf("want exactly 4 WARN records and nothing else; got:\n%s", buf.String())
+	}
+	if n := countThroughTheServer(t, name, "MATCH (n:Intrusion) RETURN count(n)"); n != 0 {
+		t.Fatalf("a refused request wrote %d node(s)", n)
+	}
+	if rec := serveWithHost(loopback, http.MethodGet, write, hostPort("intranet.example", guardPort), nil); rec.Code != http.StatusOK {
+		t.Fatalf("the control write naming intranet.example = %d, want 200", rec.Code)
+	}
+	if n := countThroughTheServer(t, name, "MATCH (n:Intrusion) RETURN count(n)"); n != 1 {
+		t.Fatalf("the control write landed %d node(s), want 1", n)
+	}
+
+	specific := newHandler(allowHostPolicy("192.0.2.10", guardPort))
+	for _, part := range []string{"192.0.2.10", "localhost", "LOCALHOST", "intranet.example"} {
+		expectStatus(t, specific, "--allow-host, specific", hostPort(part, guardPort), http.StatusOK)
+	}
+	for _, part := range []string{"127.0.0.1", "[::1]", "192.0.2.11", "workstation.lan", "attacker.example"} {
+		expectStatus(t, specific, "--allow-host, specific", hostPort(part, guardPort), http.StatusForbidden)
+	}
+
+	unspecified := newHandler(allowHostPolicy("0.0.0.0", guardPort))
+	for _, part := range []string{"localhost", "127.0.0.1", "0.0.0.0", "192.0.2.10", "[::1]", "intranet.example"} {
+		expectStatus(t, unspecified, "--allow-host, 0.0.0.0", hostPort(part, guardPort), http.StatusOK)
+	}
+	expectStatus(t, unspecified, "--allow-host, 0.0.0.0", hostPort("attacker.example", guardPort), http.StatusForbidden)
+
+	for what, h := range map[string]http.Handler{"loopback": loopback, "specific": specific, "0.0.0.0": unspecified} {
+		expectStatus(t, h, "--allow-host, "+what+" (no port)", "intranet.example", http.StatusForbidden)
 	}
 }
 
@@ -402,7 +484,7 @@ func TestRequestGuard_CrossSiteRequestsAreRefused(t *testing.T) {
 func TestRequestGuard_RefusalShapeAndRecord(t *testing.T) {
 	t.Setenv("HOME", shortHome(t))
 	name := seedRoadmap(t, "identity-service")
-	h := newHandler(newHostPolicy("127.0.0.1", guardPort))
+	h := newHandler(allowHostPolicy("127.0.0.1", guardPort))
 	own := hostPort("127.0.0.1", guardPort)
 	foreign := hostPort("attacker.example", guardPort)
 	crossSite := http.Header{"Sec-Fetch-Site": {"cross-site", "same-site"}, "Origin": {"null"}}
@@ -511,7 +593,7 @@ func TestRequestGuard_HEADRefusalCarriesNoBodyOnTheWire(t *testing.T) {
 // one, and not the Host field (RFC 9112, Section 3.2.2).
 func TestRequestGuard_AbsoluteFormTargetTakesPrecedence(t *testing.T) {
 	t.Setenv("HOME", shortHome(t))
-	h := newHandler(newHostPolicy("127.0.0.1", guardPort))
+	h := newHandler(allowHostPolicy("127.0.0.1", guardPort))
 
 	foreign := httptest.NewRequest(http.MethodGet, "http://attacker.example:8787/", nil)
 	foreign.Host = hostPort("127.0.0.1", guardPort)

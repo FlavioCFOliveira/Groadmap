@@ -173,8 +173,8 @@ func TestShell_CarriesNoFooterAnywhere(t *testing.T) {
 // The tests below are the regression guards for the admin-shell fidelity rules
 // in SPEC/WEB.md § UI Framework. Each one is checked against the Tabler sources
 // of the vendored release — the version banner in
-// static/vendor/tabler/tabler.min.css reads 1.7.1, and the sources cited are
-// those of the @tabler/core@1.7.1 tag of the Tabler repository — and each
+// static/vendor/tabler/tabler.min.css reads 1.8.0, and the sources cited are
+// those of the @tabler/core@1.8.0 tag of the Tabler repository — and each
 // asserts both the shape Tabler uses and the absence of the shape it replaced,
 // so a divergence cannot come back unnoticed.
 
@@ -264,7 +264,7 @@ func TestShell_TopNavbarNamesTheSelectedRoadmap(t *testing.T) {
 			// The name stands alone: no glyph, and no other element beside it.
 			// An icon here would be identical on every page of every roadmap,
 			// so it would distinguish nothing.
-			if strings.Contains(nav, "<i ") || strings.Contains(nav, "ti-") {
+			if strings.Contains(nav, "<i ") || strings.Contains(nav, "<svg") || strings.Contains(nav, "icon-tabler") {
 				t.Errorf("page %s: top navbar carries an icon beside the roadmap name; the name stands alone; navbar=%q", path, nav)
 			}
 			// overflow-hidden is what lets text-truncate clip a long name
@@ -282,7 +282,7 @@ func TestShell_TopNavbarNamesTheSelectedRoadmap(t *testing.T) {
 	// The roadmap index belongs to no roadmap, so the region is empty: no name,
 	// no glyph, no placeholder standing in for the roadmap that is not selected.
 	indexNav := topNavbarRegion(t, "/", servePage(t, mux, "/"))
-	for _, unwanted := range []string{`data-role="active-roadmap"`, platform, billing, "<span", "<i "} {
+	for _, unwanted := range []string{`data-role="active-roadmap"`, platform, billing, "<span", "<i ", "<svg"} {
 		if strings.Contains(indexNav, unwanted) {
 			t.Errorf("the roadmap index page's top navbar carries %q; it belongs to no roadmap and the region must render empty; navbar=%q", unwanted, indexNav)
 		}
@@ -293,7 +293,7 @@ func TestShell_TopNavbarNamesTheSelectedRoadmap(t *testing.T) {
 	for _, rdm := range []string{platform, billing} {
 		for _, path := range allPagePaths(rdm) {
 			nav := topNavbarRegion(t, path, servePage(t, mux, path))
-			for _, gone := range []string{"Read-only", "read-only", "ti-lock", "badge"} {
+			for _, gone := range []string{"Read-only", "read-only", "icon-tabler-lock", "badge"} {
 				if strings.Contains(nav, gone) {
 					t.Errorf("page %s: top navbar carries %q; the read-only indicator was replaced by the selected roadmap's name", path, gone)
 				}
@@ -303,12 +303,12 @@ func TestShell_TopNavbarNamesTheSelectedRoadmap(t *testing.T) {
 
 	// The same at the source, on the one partial that defines the navbar. The
 	// check is scoped to the `{{define "topnavbar"}}` body for two reasons: the
-	// badge's lock glyph is not exclusive to it — ti-lock is also the board
-	// card's "Blocks" indicator — and the words survive legitimately in the
+	// badge's lock icon was not exclusive to it — the lock icon was also the board
+	// card's former "Blocks" indicator — and the words survive legitimately in the
 	// template comment that records why the badge went away, which sits outside
 	// the definition and, being a Go template comment, is never served.
 	def := topNavbarDefinition(t)
-	for _, gone := range []string{"ti-lock", "ti-map", "<i ", "badge", "Read-only"} {
+	for _, gone := range []string{`icon "lock"`, `icon "map"`, "<i ", "<svg", "badge", "Read-only"} {
 		if strings.Contains(def, gone) {
 			t.Errorf("the topnavbar partial carries %q; the read-only indicator was replaced by the selected roadmap's name; definition=%q", gone, def)
 		}
@@ -427,7 +427,7 @@ func TestTablerFidelity_SingleTogglerAndSingleBrand(t *testing.T) {
 }
 
 // TestTablerFidelity_SidebarCollapseIsNavLandmark asserts the sidebar collapse
-// is the labelled <nav> element Tabler v1.7.1 renders
+// is the labelled <nav> element Tabler v1.8.0 renders
 // (shared/components/navbar/Sidebar.astro: `<nav class="collapse
 // navbar-collapse" id="sidebar-menu" aria-label="Sidebar">`), not a bare div.
 func TestTablerFidelity_SidebarCollapseIsNavLandmark(t *testing.T) {
@@ -630,12 +630,11 @@ func bodyClasses(t *testing.T, page, path string) map[string]bool {
 // token list inside a class attribute.
 
 // styleSheetPaths are the embedded stylesheets that may define a class, in the
-// order the pages load them: the vendored Tabler distribution, the vendored
-// Tabler Icons webfont stylesheet, and the project's own override sheet. A class
-// that resolves in none of them is styled by nothing the binary ships.
+// order the pages load them: the vendored Tabler distribution and the project's
+// own override sheet. A class that resolves in neither is styled by nothing the
+// binary ships.
 var styleSheetPaths = []string{
 	"static/vendor/tabler/tabler.min.css",
-	"static/vendor/tabler-icons/tabler-icons.min.css",
 	"static/style.css",
 }
 
@@ -700,8 +699,15 @@ func TestTablerFidelity_NoClassOutsideTheVendoredStylesheets(t *testing.T) {
 			"extraction is broken and the assertion below would be vacuous", len(used))
 	}
 
+	iconClasses := vendoredIconClasses(t)
 	for class, path := range used {
 		if _, ok := structuralHookClasses[class]; ok {
+			continue
+		}
+		// A class the vendored Tabler Icons SVG file itself carries is the
+		// upstream file's, not an invented one (SPEC/WEB.md § UI Framework,
+		// rule 23).
+		if iconClasses[class] {
 			continue
 		}
 		if !classDefined(sheets, class) {
@@ -757,7 +763,7 @@ func isClassNameByte(b byte) bool {
 // SPEC/WEB.md § UI Framework, rule 18, and Acceptance Criterion 80: every page
 // renders exactly one <main class="d-flex flex-column flex-fill">, carrying no
 // id, as the child of <div class="page-wrapper">, and it holds the page header
-// followed by <div class="page-body">. That is the structure Tabler v1.7.1's
+// followed by <div class="page-body">. That is the structure Tabler v1.8.0's
 // built shell renders (shared/layouts/DefaultLayout.astro: `<main id="content"
 // class="d-flex flex-column flex-fill">` wrapping the PageHeader and
 // `<div class="page-body">`), so the page's own content, header included, is the
@@ -926,8 +932,8 @@ func TestPageHeader_SharedPartialAndActions(t *testing.T) {
 	// hierarchical back link. Never navigation the sidebar already carries.
 	withActions := map[string]string{
 		"/roadmaps/" + name + "/graph":     `id="layout-select"`,
-		"/roadmaps/" + name + "/sprints/1": `href="/roadmaps/` + name + `/sprints"><i class="ti ti-arrow-left me-1"></i>Back to sprints</a>`,
-		"/roadmaps/" + name + "/tasks/1":   `href="/roadmaps/` + name + `/tasks"><i class="ti ti-arrow-left me-1"></i>Back to tasks</a>`,
+		"/roadmaps/" + name + "/sprints/1": `href="/roadmaps/` + name + `/sprints">` + iconHTML("arrow-left") + `Back to sprints</a>`,
+		"/roadmaps/" + name + "/tasks/1":   `href="/roadmaps/` + name + `/tasks">` + iconHTML("arrow-left") + `Back to tasks</a>`,
 	}
 	// The two record pages' actions column is full width below sm, so it wraps
 	// below a long record title; every other page keeps col-auto (Acceptance
@@ -1142,9 +1148,9 @@ var headerOpenTagRe = regexp.MustCompile(`<header\b[^>]*\bclass="([^"]*)"`)
 // SPEC/WEB.md § UI Framework, rule 12, and Acceptance Criterion 74: the top
 // <header> carries no class beginning with navbar-expand.
 //
-// Tabler v1.7.1 treats a horizontal navbar that expands at a breakpoint as the
+// Tabler v1.8.0 treats a horizontal navbar that expands at a breakpoint as the
 // page's primary navigation: while <html> carries no data-bs-navbar-position
-// attribute, its `.page:has(> [class*=navbar-expand]:not(.navbar-vertical))
+// attribute, its `.page:has(>[class*=navbar-expand]:not(.navbar-vertical))
 // >.navbar-vertical` rule hides the vertical sidebar and a companion rule sets
 // --tblr-sidebar-width to 0px on the header and the page wrapper. The shell's
 // former `navbar-expand-md` header therefore hid the sidebar on every page and

@@ -28,17 +28,23 @@ import (
 //     opacity property the badge does not set therefore resolves to the
 //     fallback of 1 the vendored rules write.
 //  3. light-dark(<light>, <dark>) resolves to <dark>.
-//  4. color-mix(in oklab, <colour> <p>%, transparent) is <colour> with an alpha
-//     of <p>/100; oklch(), oklab(), rgb(), and hexadecimal colours are
-//     converted to sRGB by CSS Color 4.
+//  4. The colour functions are evaluated by CSS Color 5: a color-mix() of two
+//     colours in Oklab, with the module's percentage normalisation and
+//     premultiplied alpha, and the relative colour syntax of oklch(), whose
+//     channels are numbers, percentages, the keywords l, c, h, and alpha, or
+//     min(), max(), and calc() over them. Every argument resolves by steps 2
+//     to 4. oklch(), oklab(), rgb(), and hexadecimal colours are converted to
+//     sRGB by CSS Color 4.
 //  5. A translucent colour is composited over what lies beneath it by
 //     source-over alpha compositing in sRGB.
 //  6. The contrast ratio is WCAG 2.2's.
 //
-// Anything else — a two-colour color-mix(), relative colour syntax, a named
-// colour other than transparent, white, and black, an unknown pseudo-class, an
-// at-rule the resolver does not know — is an error, so a contrast gate fails
-// loudly instead of measuring a value it did not resolve.
+// Anything else — a color-mix() in another colour space or of more than two
+// colours, relative colour syntax in a function other than oklch(), a channel
+// keyword or function step 4 does not list, a named colour other than
+// transparent, white, and black, an unknown pseudo-class, an at-rule the
+// resolver does not know — is an error, so a contrast gate fails loudly instead
+// of measuring a value it did not resolve.
 
 // ==================== THE STYLESHEET MODEL ====================
 
@@ -299,8 +305,11 @@ func parseCascadeBlock(src string, media []string, rules []cascadeRule) ([]casca
 				if rules, err = parseCascadeBlock(body, inner, rules); err != nil {
 					return nil, err
 				}
-			case "keyframes", "-webkit-keyframes", "property", "font-face", "page":
-				// Not style rules: they declare no property of an element.
+			case "keyframes", "-webkit-keyframes", "property", "font-face", "page", "starting-style":
+				// Not style rules: they declare no property of an element. A
+				// @starting-style block declares only the before-change style of
+				// an element's first style update, the start of a transition, and
+				// never the steady state this resolver measures.
 			default:
 				return nil, fmt.Errorf("unsupported at-rule @%s", name)
 			}
@@ -1151,44 +1160,98 @@ func oklabToSRGB(l, a, b float64) (float64, float64, float64) {
 	return enc(lr), enc(lg), enc(lb)
 }
 
+// okColour is a colour in Oklab with its alpha. The colour functions of step 4
+// of Acceptance Criterion 246 compute in Oklab, so every colour is carried in
+// this form, unclipped, until the final conversion to sRGB clips it: an
+// intermediate colour outside the sRGB gamut keeps its exact value through a
+// color-mix() or a relative colour that consumes it.
+type okColour struct{ l, a, b, alpha float64 }
+
+// srgb converts the colour to gamma-encoded sRGB, clipping into the gamut.
+func (c okColour) srgb() rgba {
+	r, g, b := oklabToSRGB(c.l, c.a, c.b)
+	return rgba{r, g, b, c.alpha}
+}
+
+// srgbToOklab converts a gamma-encoded sRGB colour to Oklab by CSS Color 4: the
+// sRGB transfer function inverted, linear sRGB to LMS, the cube root, then LMS
+// to Oklab, with the matrices of the CSS Color 4 sample code.
+func srgbToOklab(c rgba) okColour {
+	dec := func(v float64) float64 {
+		if math.Abs(v) <= 0.04045 {
+			return v / 12.92
+		}
+		return math.Copysign(math.Pow((math.Abs(v)+0.055)/1.055, 2.4), v)
+	}
+	r, g, b := dec(c.r), dec(c.g), dec(c.b)
+	l := math.Cbrt(0.4122214694707629*r + 0.5363325372617349*g + 0.0514459932675022*b)
+	m := math.Cbrt(0.2119034958178251*r + 0.6806995506452344*g + 0.1073969535369405*b)
+	s := math.Cbrt(0.0883024591900564*r + 0.2817188391361215*g + 0.6299787016738221*b)
+	return okColour{
+		l:     0.2104542683093140*l + 0.7936177747023054*m - 0.0040720430116193*s,
+		a:     1.9779985324311684*l - 2.4285922420485799*m + 0.4505937096174110*s,
+		b:     0.0259040424655478*l + 0.7827717124575296*m - 0.8086757549230774*s,
+		alpha: c.a,
+	}
+}
+
 // parseColour parses a colour value whose var() references are already
-// substituted. current resolves currentcolor.
+// substituted, and returns it in sRGB. current resolves currentcolor.
 func parseColour(s string, current func() (rgba, error)) (rgba, error) {
+	c, err := parseOKColour(s, current)
+	if err != nil {
+		return rgba{}, err
+	}
+	return c.srgb(), nil
+}
+
+// parseOKColour parses a colour value to Oklab. Every argument of a colour
+// function is itself parsed here, so a light-dark(), a color-mix(), or a
+// relative colour nested inside another resolves by the same steps.
+func parseOKColour(s string, current func() (rgba, error)) (okColour, error) {
 	s = strings.ToLower(strings.TrimSpace(s))
 	fn, args, isFn := cutFunction(s)
 	if isFn {
-		switch fn {
-		case "light-dark":
+		relative := strings.HasPrefix(strings.TrimSpace(args), "from ")
+		switch {
+		case fn == "light-dark":
 			parts := cascadeSplit(args, ',')
 			if len(parts) != 2 {
-				return rgba{}, fmt.Errorf("light-dark() needs two arguments: %q", clip(s))
+				return okColour{}, fmt.Errorf("light-dark() needs two arguments: %q", clip(s))
 			}
-			return parseColour(parts[1], current)
-		case "color-mix":
+			return parseOKColour(parts[1], current)
+		case fn == "color-mix":
 			return parseColorMix(args, current)
-		case "oklch", "oklab":
+		case fn == "oklch" && relative:
+			return parseRelativeOKLCH(strings.TrimSpace(args)[len("from "):], current)
+		case relative:
+			return okColour{}, fmt.Errorf("relative colour syntax in %s() is outside the steps; only oklch() is resolved", fn)
+		case fn == "oklch" || fn == "oklab":
 			return parseOK(fn, args)
-		case "rgb", "rgba":
-			return parseRGB(args)
+		case fn == "rgb" || fn == "rgba":
+			c, err := parseRGB(args)
+			return srgbToOklab(c), err
 		}
-		return rgba{}, fmt.Errorf("unsupported colour function %s()", fn)
+		return okColour{}, fmt.Errorf("unsupported colour function %s()", fn)
 	}
 	switch {
 	case s == "transparent":
-		return rgba{}, nil
+		return okColour{}, nil
 	case s == "white":
-		return rgba{1, 1, 1, 1}, nil
+		return srgbToOklab(rgba{1, 1, 1, 1}), nil
 	case s == "black":
-		return rgba{0, 0, 0, 1}, nil
+		return srgbToOklab(rgba{0, 0, 0, 1}), nil
 	case s == "currentcolor":
 		if current == nil {
-			return rgba{}, errors.New("currentcolor has nothing to resolve against")
+			return okColour{}, errors.New("currentcolor has nothing to resolve against")
 		}
-		return current()
+		c, err := current()
+		return srgbToOklab(c), err
 	case strings.HasPrefix(s, "#"):
-		return parseHexColour(s[1:])
+		c, err := parseHexColour(s[1:])
+		return srgbToOklab(c), err
 	}
-	return rgba{}, fmt.Errorf("unsupported colour %q", clip(s))
+	return okColour{}, fmt.Errorf("unsupported colour %q", clip(s))
 }
 
 // cutFunction splits a whole-value function call into its name and arguments.
@@ -1279,64 +1342,350 @@ func cssCalc(expr string) (float64, bool, error) {
 	return total, percent, nil
 }
 
-// parseColorMix evaluates color-mix(in oklab, <colour> <p>%, transparent), in
-// either argument order: <colour> with an alpha of <p>/100 of its own. A mix of
-// two colours neither of which is transparent lies outside the resolver's steps.
-func parseColorMix(args string, current func() (rgba, error)) (rgba, error) {
+// parseColorMix evaluates color-mix(in oklab, <colour1> [<p1>%], <colour2>
+// [<p2>%]) by CSS Color 5. The percentages are normalised as that module
+// defines: an omitted one is 100% minus the other, both omitted are 50% each, a
+// sum above 100% is scaled down to 100%, a sum below 100% scales the result's
+// alpha by that sum, and a sum of 0% is unresolvable. The two colours are then
+// interpolated in Oklab with premultiplied alpha, so a transparent side adds
+// only to the alpha: color-mix(in oklab, <colour> <p>%, transparent) is
+// <colour> with an alpha of <p>/100. Any other colour space, and a mix of more
+// than two colours, lie outside the steps.
+func parseColorMix(args string, current func() (rgba, error)) (okColour, error) {
 	parts := cascadeSplit(args, ',')
-	if len(parts) != 3 || strings.TrimSpace(parts[0]) != "in oklab" {
-		return rgba{}, fmt.Errorf("unsupported color-mix(%s)", clip(args))
+	if len(parts) != 3 || strings.Join(strings.Fields(parts[0]), " ") != "in oklab" {
+		return okColour{}, fmt.Errorf("unsupported color-mix(%s)", clip(args))
 	}
-	type side struct {
-		colour      string
-		p           float64
-		transparent bool
-		given       bool
-	}
-	var sides [2]side
+	var (
+		colours [2]okColour
+		p       [2]float64
+		given   [2]bool
+	)
 	for i, part := range parts[1:] {
 		var colour []string
 		for _, f := range cascadeFields(strings.TrimSpace(part)) {
 			if strings.HasSuffix(f, "%") || strings.HasPrefix(f, "calc(") {
-				v, _, err := cssNumber(f)
-				if err != nil {
-					return rgba{}, err
+				if given[i] {
+					return okColour{}, fmt.Errorf("color-mix() side %q carries two percentages", clip(part))
 				}
-				sides[i].p, sides[i].given = v, true
+				v, percent, err := cssNumber(f)
+				if err != nil {
+					return okColour{}, err
+				}
+				if !percent || v < 0 || v > 100 {
+					return okColour{}, fmt.Errorf("color-mix() percentage %q is not in [0%%, 100%%]", f)
+				}
+				p[i], given[i] = v, true
 				continue
 			}
 			colour = append(colour, f)
 		}
-		sides[i].colour = strings.Join(colour, " ")
-		sides[i].transparent = sides[i].colour == "transparent"
+		if len(colour) == 0 {
+			return okColour{}, fmt.Errorf("color-mix() side %q names no colour", clip(part))
+		}
+		c, err := parseOKColour(strings.Join(colour, " "), current)
+		if err != nil {
+			return okColour{}, err
+		}
+		colours[i] = c
 	}
 	switch {
-	case !sides[0].given && !sides[1].given:
-		sides[0].p, sides[1].p = 50, 50
-	case !sides[0].given:
-		sides[0].p = 100 - sides[1].p
-	case !sides[1].given:
-		sides[1].p = 100 - sides[0].p
+	case !given[0] && !given[1]:
+		p[0], p[1] = 50, 50
+	case !given[0]:
+		p[0] = 100 - p[1]
+	case !given[1]:
+		p[1] = 100 - p[0]
 	}
-	var colourSide side
+	sum := p[0] + p[1]
+	if sum == 0 {
+		return okColour{}, fmt.Errorf("color-mix() percentages sum to 0%%: %q", clip(args))
+	}
+	alphaScale := math.Min(1, sum/100)
+	w0, w1 := p[0]/sum, p[1]/sum
+	c0, c1 := colours[0], colours[1]
+	alpha := c0.alpha*w0 + c1.alpha*w1
+	if alpha == 0 {
+		return okColour{}, nil
+	}
+	premul := func(x, y float64) float64 { return (x*c0.alpha*w0 + y*c1.alpha*w1) / alpha }
+	return okColour{premul(c0.l, c1.l), premul(c0.a, c1.a), premul(c0.b, c1.b), alpha * alphaScale}, nil
+}
+
+// parseRelativeOKLCH evaluates the relative colour syntax oklch(from <origin>
+// <L> <C> <H> [/ <alpha>]) by CSS Color 5. The origin is converted to OKLCh,
+// and the channel keywords l, c, h, and alpha stand for its channel values as
+// numbers: l in [0, 1], c with 100% = 0.4, h in degrees, alpha in [0, 1]. Each
+// channel is a number, a percentage, a channel keyword, or a min(), max(), or
+// calc() expression over them with +, -, *, and /; an omitted alpha is the
+// origin's. Lightness and alpha are clamped into [0, 1] and a negative chroma
+// to 0, as CSS Color 4 clamps them at parsed-value time.
+func parseRelativeOKLCH(rest string, current func() (rgba, error)) (okColour, error) {
+	fields := cascadeFields(rest)
+	var alphaExpr string
 	switch {
-	case sides[1].transparent:
-		colourSide = sides[0]
-	case sides[0].transparent:
-		colourSide = sides[1]
+	case len(fields) == 4:
+	case len(fields) == 6 && fields[4] == "/":
+		alphaExpr = fields[5]
 	default:
-		return rgba{}, fmt.Errorf("color-mix() of two colours, neither transparent: %q", clip(args))
+		return okColour{}, fmt.Errorf("bad relative colour oklch(from %s)", clip(rest))
 	}
-	sum := sides[0].p + sides[1].p
-	if sum <= 0 {
-		return rgba{}, fmt.Errorf("color-mix() percentages sum to %v", sum)
-	}
-	c, err := parseColour(colourSide.colour, current)
+	origin, err := parseOKColour(fields[0], current)
 	if err != nil {
-		return rgba{}, err
+		return okColour{}, err
 	}
-	c.a *= colourSide.p / sum * math.Min(1, sum/100)
-	return c, nil
+	hue := math.Atan2(origin.b, origin.a) * 180 / math.Pi
+	if hue < 0 {
+		hue += 360
+	}
+	vars := map[string]float64{
+		"l":     origin.l,
+		"c":     math.Hypot(origin.a, origin.b),
+		"h":     hue,
+		"alpha": origin.alpha,
+	}
+	channel := func(expr string, percentScale float64, angle bool) (float64, error) {
+		v, err := evalChannel(expr, vars, percentScale, angle)
+		if err != nil {
+			return 0, fmt.Errorf("relative colour oklch(from %s): %w", clip(rest), err)
+		}
+		return v, nil
+	}
+	l, err := channel(fields[1], 0.01, false)
+	if err != nil {
+		return okColour{}, err
+	}
+	c, err := channel(fields[2], 0.004, false)
+	if err != nil {
+		return okColour{}, err
+	}
+	h, err := channel(fields[3], 0, true)
+	if err != nil {
+		return okColour{}, err
+	}
+	alpha := origin.alpha
+	if alphaExpr != "" {
+		if alpha, err = channel(alphaExpr, 0.01, false); err != nil {
+			return okColour{}, err
+		}
+	}
+	l = math.Max(0, math.Min(1, l))
+	c = math.Max(0, c)
+	alpha = math.Max(0, math.Min(1, alpha))
+	rad := h * math.Pi / 180
+	return okColour{l, c * math.Cos(rad), c * math.Sin(rad), alpha}, nil
+}
+
+// evalChannel evaluates one channel of a relative colour: a number, a
+// percentage (scaled by percentScale; a channel whose percentScale is 0 takes
+// none), an angle in deg where angle is set, a channel keyword of vars, or a
+// min(), max(), or calc() whose arguments are sums and products of those.
+// Any other keyword, function, or unit lies outside the steps.
+func evalChannel(expr string, vars map[string]float64, percentScale float64, angle bool) (float64, error) {
+	toks, err := channelTokens(expr)
+	if err != nil {
+		return 0, err
+	}
+	p := &channelParser{toks: toks, vars: vars, percentScale: percentScale, angle: angle}
+	v, err := p.factor()
+	if err != nil {
+		return 0, err
+	}
+	if p.i != len(p.toks) {
+		return 0, fmt.Errorf("channel %q: unexpected %q", expr, p.toks[p.i])
+	}
+	return v, nil
+}
+
+// channelTokens splits a channel expression into numbers (with any unit),
+// identifiers, function openers ("min("), and the punctuation ( ) , + - * /.
+// A sign directly before a digit is part of the number where an operand is
+// expected.
+func channelTokens(s string) ([]string, error) {
+	var toks []string
+	operandExpected := func() bool {
+		if len(toks) == 0 {
+			return true
+		}
+		switch last := toks[len(toks)-1]; {
+		case last == "+", last == "-", last == "*", last == "/", last == ",", strings.HasSuffix(last, "("):
+			return true
+		}
+		return false
+	}
+	isDigit := func(c byte) bool { return c >= '0' && c <= '9' }
+	isLetter := func(c byte) bool { return c >= 'a' && c <= 'z' }
+	for i := 0; i < len(s); {
+		c := s[i]
+		switch {
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			i++
+		case (c == '+' || c == '-') && operandExpected() && i+1 < len(s) && (isDigit(s[i+1]) || s[i+1] == '.'),
+			isDigit(c) || c == '.':
+			j := i + 1
+			for j < len(s) && (isDigit(s[j]) || s[j] == '.' ||
+				(s[j] == 'e' && j+1 < len(s) && (isDigit(s[j+1]) || ((s[j+1] == '+' || s[j+1] == '-') && j+2 < len(s) && isDigit(s[j+2]))))) {
+				if s[j] == 'e' {
+					j++
+				}
+				j++
+			}
+			for j < len(s) && (isLetter(s[j]) || s[j] == '%') {
+				j++
+			}
+			toks = append(toks, s[i:j])
+			i = j
+		case strings.IndexByte("(),+-*/", c) >= 0:
+			toks = append(toks, string(c))
+			i++
+		case isLetter(c):
+			j := i
+			for j < len(s) && (isLetter(s[j]) || s[j] == '-') {
+				j++
+			}
+			if j < len(s) && s[j] == '(' {
+				j++
+			}
+			toks = append(toks, s[i:j])
+			i = j
+		default:
+			return nil, fmt.Errorf("channel %q: unexpected character %q", s, c)
+		}
+	}
+	return toks, nil
+}
+
+// channelParser evaluates channel tokens by recursive descent: a sum of
+// products of factors, where a factor is a number, a keyword, a parenthesised
+// sum, or a min(), max(), or calc() call.
+type channelParser struct {
+	toks         []string
+	i            int
+	vars         map[string]float64
+	percentScale float64
+	angle        bool
+}
+
+func (p *channelParser) peek() string {
+	if p.i < len(p.toks) {
+		return p.toks[p.i]
+	}
+	return ""
+}
+
+func (p *channelParser) expect(tok string) error {
+	if p.peek() != tok {
+		return fmt.Errorf("expected %q, found %q", tok, p.peek())
+	}
+	p.i++
+	return nil
+}
+
+func (p *channelParser) sum() (float64, error) {
+	total, err := p.product()
+	if err != nil {
+		return 0, err
+	}
+	for op := p.peek(); op == "+" || op == "-"; op = p.peek() {
+		p.i++
+		v, err := p.product()
+		if err != nil {
+			return 0, err
+		}
+		if op == "+" {
+			total += v
+		} else {
+			total -= v
+		}
+	}
+	return total, nil
+}
+
+func (p *channelParser) product() (float64, error) {
+	total, err := p.factor()
+	if err != nil {
+		return 0, err
+	}
+	for op := p.peek(); op == "*" || op == "/"; op = p.peek() {
+		p.i++
+		v, err := p.factor()
+		if err != nil {
+			return 0, err
+		}
+		if op == "*" {
+			total *= v
+			continue
+		}
+		if v == 0 {
+			return 0, errors.New("division by zero")
+		}
+		total /= v
+	}
+	return total, nil
+}
+
+func (p *channelParser) factor() (float64, error) {
+	tok := p.peek()
+	if tok == "" {
+		return 0, errors.New("unexpected end of the channel")
+	}
+	p.i++
+	switch {
+	case tok == "(":
+		v, err := p.sum()
+		if err != nil {
+			return 0, err
+		}
+		return v, p.expect(")")
+	case tok == "calc(":
+		v, err := p.sum()
+		if err != nil {
+			return 0, err
+		}
+		return v, p.expect(")")
+	case tok == "min(" || tok == "max(":
+		best, err := p.sum()
+		if err != nil {
+			return 0, err
+		}
+		for p.peek() == "," {
+			p.i++
+			v, err := p.sum()
+			if err != nil {
+				return 0, err
+			}
+			if (tok == "min(") == (v < best) {
+				best = v
+			}
+		}
+		return best, p.expect(")")
+	case strings.HasSuffix(tok, "("):
+		return 0, fmt.Errorf("function %s) is outside the steps", tok)
+	case tok[0] >= 'a' && tok[0] <= 'z':
+		v, ok := p.vars[tok]
+		if !ok {
+			return 0, fmt.Errorf("keyword %q is outside the steps", tok)
+		}
+		return v, nil
+	}
+	end := len(tok)
+	for end > 0 && ((tok[end-1] >= 'a' && tok[end-1] <= 'z') || tok[end-1] == '%') {
+		end--
+	}
+	v, err := strconv.ParseFloat(tok[:end], 64)
+	if err != nil {
+		return 0, fmt.Errorf("bad number %q", tok)
+	}
+	switch unit := tok[end:]; {
+	case unit == "":
+		return v, nil
+	case unit == "%" && p.percentScale != 0:
+		return v * p.percentScale, nil
+	case unit == "deg" && p.angle:
+		return v, nil
+	default:
+		return 0, fmt.Errorf("unit %q is outside the steps for this channel", unit)
+	}
 }
 
 // splitAlpha separates the channels of a colour function from its "/ alpha".
@@ -1356,14 +1705,11 @@ func splitAlpha(args string) (channels []string, alpha float64, err error) {
 	return cascadeFields(body), alpha, nil
 }
 
-// parseOK parses oklch() and oklab().
-func parseOK(fn, args string) (rgba, error) {
-	if strings.HasPrefix(strings.TrimSpace(args), "from ") {
-		return rgba{}, fmt.Errorf("relative colour syntax %s(%s) is outside the steps", fn, clip(args))
-	}
+// parseOK parses an absolute oklch() or oklab() colour to Oklab, unclipped.
+func parseOK(fn, args string) (okColour, error) {
 	ch, alpha, err := splitAlpha(args)
 	if err != nil || len(ch) != 3 {
-		return rgba{}, fmt.Errorf("bad %s(%s)", fn, args)
+		return okColour{}, fmt.Errorf("bad %s(%s)", fn, args)
 	}
 	vals := [3]float64{}
 	for i, c := range ch {
@@ -1372,7 +1718,7 @@ func parseOK(fn, args string) (rgba, error) {
 		}
 		v, p, err := cssNumber(c)
 		if err != nil {
-			return rgba{}, fmt.Errorf("bad %s(%s): %w", fn, args, err)
+			return okColour{}, fmt.Errorf("bad %s(%s): %w", fn, args, err)
 		}
 		if p {
 			switch i {
@@ -1389,8 +1735,7 @@ func parseOK(fn, args string) (rgba, error) {
 		h := vals[2] * math.Pi / 180
 		a, b = vals[1]*math.Cos(h), vals[1]*math.Sin(h)
 	}
-	r, g, bl := oklabToSRGB(l, a, b)
-	return rgba{r, g, bl, alpha}, nil
+	return okColour{l, a, b, alpha}, nil
 }
 
 // parseRGB parses rgb() and rgba(), legacy comma or modern space syntax.
