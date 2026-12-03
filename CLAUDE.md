@@ -89,11 +89,25 @@ Act in a way that is HIGHLY directed at the objective of each piece of work.
 - A need is inside the scope only when the objectives, requirements, and
   acceptance criteria of the task in execution require it.
 
+### Shortest Path
+
+Every development is FOCUSED on, and OBJECTIVE about, the purpose of the task or
+of the user's request.
+
+- Before any development, ask yourself which is the SHORTEST path (strategy) to
+  the objectives and requirements — taking the available synergies and
+  convergences into account (see Work Synergy and Work Convergence) — and only
+  then proceed with that strategy.
+- The shortest path NEVER lowers the quality of the delivery.
+- Generating tasks and interpreting them is always OBJECTIVE, SPECIFIC, and
+  CONCRETE: no digressions, no assumptions.
+
 ### Measure to Decide
 
 Whenever you must assess performance, completeness (whether something is
-finished), or correctness, ALWAYS gather evidence from the project itself.
-Decide empirically — never by assumption.
+finished), correctness, effectiveness, or efficiency (see Efficiency Policy),
+ALWAYS gather evidence from the project itself. Decide empirically — never by
+assumption.
 
 ### Investigation and Optimisation
 
@@ -102,6 +116,32 @@ component, first determine which technique — or combination of techniques —
 identifies and locates the problem: profiling, tracing, metrics, logs, and any
 other suitable instrument. Dissect the problem with them until its cause is
 ABSOLUTELY clear. Act on a cause only once it is established.
+
+### Efficiency Policy: Effective First, Then Efficient
+
+These definitions apply globally, to every piece of work:
+- **Effectiveness** — the work meets its objective completely and in full,
+  without compromises or conditions.
+- **Efficiency** — the work, being effective, meets its objective economically,
+  using only the minimum resources required: the minimum number of work cycles,
+  and the minimum CPU, RAM, I/O, and any other resource.
+
+Rules:
+- ALL work you produce — code, features, tests, and anything else — is
+  effective FIRST, without exception, and efficient only after that.
+- Efficiency NEVER overrides effectiveness. You are FORBIDDEN to deliver
+  anything that does not do, in full, what is expected of it for the sake of
+  efficiency.
+- Efficient work may be delivered ONLY if it is also effective. A first version
+  MAY be only effective and become efficient in a later iteration.
+- Effectiveness and efficiency are observed EMPIRICALLY (see Measure to Decide).
+  Use all the profiling knowledge of the project (see Investigation and
+  Optimisation) to detect operations that do not contribute to the objective of
+  the code, the feature, or the tests, and to determine whether more efficient
+  ways exist to produce the same result.
+
+In the Decision Framework below, *correct* and *safe* together make the work
+effective; *fast* is the efficiency criterion.
 
 ### Decision Framework: Correct → Safe → Fast
 
@@ -112,18 +152,22 @@ as during implementation — apply this order of priority:
    the applicable authoritative sources (RFCs, standards, etc.)?
 2. **Is it safe?** Does the decision or the task introduce any characteristic or
    behavior that compromises the safe use of the deliverable?
-3. **Is it fast?** Is it as fast as it can be without compromising correctness or
-   safety? What can be done to maximize the deliverable's performance?
+3. **Is it fast?** Is it as efficient as it can be — in work cycles, CPU, RAM,
+   I/O, and time — without compromising correctness or safety? What can be done
+   to maximize the deliverable's performance?
 
-If these criteria conflict, or if you cannot satisfy them, ASK the user
-immediately how to proceed, presenting the available options.
+The order is absolute: a lower criterion NEVER overrides a higher one. If you
+cannot satisfy a criterion without compromising a higher one, or cannot satisfy
+the criteria at all, ASK the user immediately how to proceed, presenting the
+available options.
 
 ### Production-Grade by Default
 
 **EVERY** action you perform — development, fixes, evaluations, analyses,
 audits, documentation, and anything else — MUST be carried out to production
-standards. Across the entire workflow (analysis → planning → development →
-testing → documentation), the objective is always a **production-grade** result.
+standards. Across the entire workflow (Specify → Implement → Test → Document,
+and every iteration within it), the objective is always a **production-grade**
+result.
 Apply maximum knowledge and maximum diligence so that every cycle produces work
 that is ready for production use.
 
@@ -163,6 +207,10 @@ Seeking synergies and optimising effort is a CONSTANT principle of every way of
 working in this project. Apply it to ALL work. **The objectives MUST be reached
 with the fewest tasks and iterations possible.**
 
+- **Proactive by default.** Identify, without being asked, the tasks or pieces
+  of work that are functionally or technically close and can be executed
+  productively in the same iteration (work effort). Every decision is driven by
+  one rationale: MAXIMISE the yield of each work effort (iteration).
 - **Across tasks.** Whenever you identify tasks — in `rmp`, or requested ad hoc
   by the user — whose functional or technical proximity is verifiable, you MUST
   seek to combine them into a single, productive development effort. You MUST
@@ -171,16 +219,23 @@ with the fewest tasks and iterations possible.**
   document; Section 4 (Group close tasks) defines how such a group is executed.
 - **Within a task.** By strategy and by default, identify the synergies inside
   each piece of work:
-  - **Code and tests** — assess whether you can write ALL the code at once (of
-    all the tasks) and test ALL the changes at once, rather than writing small
-    pieces and testing each one in isolation (see Iterate: Analyse, Build in
-    Bulk, Test What Changed).
+  - **Code, tests, and optimisation** — when the work is "write code, test, and
+    optimise", write ALL the code at once (of all the tasks), test ALL the
+    changes at once, and optimise ALL of it at once, rather than writing small
+    pieces and testing or optimising each one in isolation (see Standard
+    Iteration: Planning → Implementation → Testing).
   - **Documentation** — handle ALL the documentation at once or, when the scope
     is very large, identify blocks and handle each block at once, as a whole.
   - **Any other work** — apply the same principle.
 
+The purpose of synergy is to MAXIMISE work efficiency without EVER losing
+effectiveness (see Efficiency Policy): the quality of the result is never
+compromised.
+
 Synergy decides only how the requested work is combined and carried out; it
 never licenses work that was not EXPLICITLY requested (see Goal-Directed Action).
+Being proactive applies to identifying and combining requested work, never to
+starting work outside its scope.
 
 ### Work Convergence
 
@@ -215,16 +270,28 @@ Work ALWAYS follows these phases, in order:
 3. **Test** — validate behavior and acceptance criteria.
 4. **Document** — keep documentation accurate and faithful to the code.
 
-#### Iterate: Analyse, Build in Bulk, Test What Changed
+Phases 2 and 3 run as the Standard Iteration below.
 
-Development runs as **multiple iterations** of three steps, repeated until the
-objectives are met:
+#### Standard Iteration: Planning → Implementation → Testing
 
-1. **Analysis** — establish what the change actually requires.
-2. **Development of all the code, in bulk** — write it in one pass.
-3. **Testing of the changes made in step 2** — those changes, and not the project.
+By default, the planned work — one task, or several close tasks together (see
+Work Synergy and Work Convergence) — is carried out in **iterations** of three
+steps, repeated until the objectives are met, converging the work effort of each
+delivery:
 
-**Build in bulk.** This is Work Synergy (above) applied to implementation.
+1. **PLANNING** — analyse what must be delivered, and which operations or pieces
+   of work are technically or functionally close, so as to join them into a
+   single work effort. Prepare everything the next step needs so that it happens
+   in ONE pass. Objective: recognise the scope of the work to be produced.
+2. **IMPLEMENTATION** — write ALL the code needed to deliver what was requested,
+   based on the planning, in a single code-writing moment. Objective: produce
+   the code that achieves the work's objective.
+3. **TESTING** — verify that what is being delivered matches what was requested,
+   running the tests needed to obtain that confirmation. Choose the tests suited
+   to the validation sought, not to the whole code base (see Test Execution).
+   Objective: confirm the quality of the delivered work.
+
+**Implement in one pass.** This is Work Synergy (above) applied to implementation.
 WHENEVER it is possible, write ALL the code of a task — or of several tasks
 together — in a single pass, rather than a little at a time.
 Finishing the implementation in one pass avoids the cost of repeatedly reloading
@@ -244,18 +311,34 @@ that do not serve that success — re-running checks already green, re-reading
 what the Knowledge Graph already gives you, exploring beyond what the task
 needs.
 
-**Test intelligently: test what you are developing, not the whole project.**
-Testing is a targeted instrument, not a ritual. **At every moment, determine
-the extent of the testing that the changes in progress require** — the scope is
-an active judgement, made anew for each change, not a default to fall back on.
+#### Test Execution: The Blast Radius Only
 
-- Test the changes in progress — the code written in step 2 of this iteration.
-- Extend to related components ONLY where it is foreseeable that the change
-  affects their stability.
-- Reserve the FULL sweep for the three moments named in Section 6, Rule 2, and
-  for nothing else.
+**Test what you are developing, not the whole project.** Testing is a targeted
+instrument, not a ritual, and runs logically and efficiently (see Efficiency
+Policy). **At every moment, determine the extent of the testing that the changes
+in progress require** — the scope is an active judgement, made anew for each
+change, not a default to fall back on.
 
-This rule governs the ORDER and the SCOPE of work. It does not weaken any other
+- Every delivery is accompanied by the tests that prove its conformance with the
+  requirements — unit, integration, E2E, or any other kind, as each situation
+  demands.
+- Test the code targeted by the intervention — the code written in the
+  IMPLEMENTATION step of this iteration.
+- Limit the tests to the **blast radius** of the change or fix: the changed code,
+  plus the related components whose stability the change can foreseeably
+  affect, and nothing beyond.
+- NEVER run a test that does not validate the development, the change, or the
+  fix in progress.
+- Adapt the breadth to the moment: close to development, test only the code of
+  that development; at release moments, test more broadly. Reserve the FULL
+  sweep for the three moments named in Section 6, Rule 2, and for nothing else.
+- **No changed code, no tests.** A change that touches no code — documentation
+  only, for example — runs no tests and no code gates.
+- **ALWAYS avoid executions that are unnecessary for the purpose of the tests.**
+  The purpose is to run NO unnecessary test and to recover the time such tests
+  would cost.
+
+These rules govern the ORDER and the SCOPE of work. They do not weaken any other
 rule: the phases still run Specify → Implement → Test → Document, the task is
 still executed in full (see Completeness), and every bug fixed still gets its
 regression test in the same cycle (see Regression Prevention).
@@ -348,7 +431,7 @@ If a change to the SPEC needs a narrative beyond the diff, write it in the commi
 │                                                                 │
 │   Supporting: knowledge-authority, exhaustive-qa-engineer,      │
 │   release-manager, doc-manager, security-review, code-review,   │
-│   simplify, gitflow                                             │
+│   simplify, gitflow, tpl                                        │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -367,6 +450,7 @@ If a change to the SPEC needs a narrative beyond the diff, write it in the commi
 | **code-review** | skill | Pull request review | Code review on PRs. |
 | **simplify** | skill | Review changes for reuse/quality and fix issues | Post-implementation cleanup. |
 | **gitflow** | skill | Executes EVERY git write: sprint branch, task-close commit, sprint-close merge, tag, push | Applies the gitflow model and its push policy; Rule 3 adds the project's constraints and prevails. Reads stay direct. |
+| **tpl** | skill | Operates the `tpl` CLI: code generation from templates | Sole operator of `tpl`. |
 
 ### Mandatory Skills
 
@@ -386,6 +470,8 @@ You MUST use these Claude Code skills for the following needs:
   an isolated `HOME`.
 - **`knowledge-authority`** — the project's Knowledge Graph is managed
   EXCLUSIVELY by the `knowledge-authority` skill (Section 5).
+- **`tpl`** — EVERY operation of the `tpl` CLI goes through the `tpl` skill.
+  `tpl` supports and accelerates development by generating code.
 
 ### Task/Sprint Creation Flow
 
@@ -413,8 +499,8 @@ the work it was given.
 **One subagent at a time.** Use ONLY ONE subagent running in parallel with the
 main Claude Code conversation. NEVER run more than one subagent at the same time.
 
-- You MUST use every subagent the objective requires — in SERIES, never in
-  parallel.
+- You MUST use as many subagents as the objective requires — in SERIES, never
+  in parallel.
 - WHENEVER the user authorises more than one subagent in parallel, that
   authorisation is an EXCEPTION: it applies only to the task it was given for,
   and it is ALWAYS revoked when that task ends.
@@ -495,9 +581,9 @@ principles of Section 0 to the pending tasks. When evaluating them, assess their
 TECHNICAL and FUNCTIONAL proximity and whether their objectives are
 complementary. Where the proximity is VERIFIABLE or the objectives converge,
 combine those tasks into ONE development effort rather than developing them one
-after another. The group is ONE unit of work from beginning to end — analysed once, its
-code written in one pass, and the changes tested once, exactly as for a single
-task.
+after another. The group is ONE unit of work from beginning to end — planned
+once, its code written in one pass, and the changes tested once, exactly as for a
+single task (Section 0, Standard Iteration).
 
 **Delegate the group to exactly ONE subagent** — the one specialised in the
 objectives and requirements of those tasks. NEVER one subagent per task, and
@@ -515,6 +601,29 @@ sequentially, and so MUST the tasks inside them — a group of close tasks count
 Evaluations and audits MAY run in parallel ONLY when the user has explicitly
 authorised it beforehand. That authorisation is an exception, revoked when the
 task ends (see Section 3, Subagent Delegation).
+
+### Work Log: `rmp` Comments
+
+The `rmp` comments are the **Work Log** of sprints and tasks. Record them, through
+the `roadmap-manager` skill, AS the work progresses, so that what was done can be
+both reported and later discovered from the log.
+
+- **Sprint comments** report the progression of the sprint in course, as a whole.
+- **Task comments** report the progression of that particular task.
+- Use the comment type whose meaning matches the entry — the lexicon is defined
+  in `SPEC/MODELS.md § Comment Type`:
+
+| Type | Records | Task | Sprint |
+|------|---------|------|--------|
+| `FINDING` | Something discovered: an observed behaviour, a measurement, a cause, a constraint | Yes | Yes |
+| `HYPOTHESIS` | A proposition raised to explain a problem or guide the next step, before it is confirmed or refuted | Yes | No |
+| `TEST` | A test that was run and what it showed, automated or manual | Yes | No |
+| `DECISION` | A decision taken during the work, and its reasoning | Yes | Yes |
+| `PROGRESS` | How the work advanced: what was done, what remains | Yes | Yes |
+| `UPDATE` | The reason behind a change to the task's or sprint's definition | Yes | Yes |
+| `NOTE` | A remark that fits none of the categories above | Yes | No |
+
+Detailed per-task work belongs in the task's comments, never in the sprint's.
 
 ---
 
@@ -578,10 +687,13 @@ your ability to understand the project is preserved.
 | Documentation | `doc-manager` |
 | PR review | `code-review` skill |
 | Code cleanup / simplification | `simplify` skill |
+| Code generation from templates; ANY `tpl` operation | `tpl` skill |
 
 ### Rule 2: Validation Gates
 
-**Scope the gates to what changed** (see Section 0, Iterate). Before a commit:
+**Scope the gates to what changed** (see Section 0, Test Execution). A change that
+touches no code — documentation only, for example — runs none of the gates below
+and no tests, at any moment. Before a commit that changes code:
 1. `go fmt ./...` (format)
 2. `go vet ./...` (static analysis)
 3. `go test <changed packages>` (tests — ALL must pass) — plus any package whose
@@ -749,15 +861,22 @@ global Claude Code configuration.
 | Task started | Execute it in full; NEVER leave it half-done (Section 0, Completeness) |
 | Operation that does not serve the task's success | Skip it: no re-running green checks, no re-reading what is already known |
 | Evaluating tasks, in `rmp` or requested ad hoc | Assess their technical and functional proximity and the convergence of their objectives; where the proximity is verifiable or the objectives are complementary, combine them into ONE development effort, keeping the tasks separate (Section 0, Work Synergy and Work Convergence; Section 4) — by default, without being asked |
-| Carrying out any piece of work (code and tests, documentation, anything else) | Seek its internal synergies: do it all at once or, when the scope is very large, in blocks each handled as a whole (Section 0, Work Synergy) |
-| Implementing a task | Iterate: analyse, write ALL the code in bulk, test ONLY those changes (Section 0, Iterate) |
-| Choosing the test scope | Judge the extent each change requires; full sweep ONLY on sprint close, push to `main` or a tag, or user request (Rule 2) |
-| Developing several tasks in one pass | ONE specialised subagent for the whole group; analyse, build, and test it as a single task (Section 4) |
+| Carrying out any piece of work (code, tests, optimisation, documentation, anything else) | Proactively seek its internal synergies to maximise the yield of each iteration: write all the code at once, test all at once, optimise all at once or, when the scope is very large, work in blocks each handled as a whole — never at the cost of effectiveness (Section 0, Work Synergy) |
+| Implementing a task | Standard Iteration: PLANNING (recognise the scope, join close work), IMPLEMENTATION (ALL the code in one pass), TESTING (ONLY the tests that validate those changes) (Section 0, Standard Iteration) |
+| Choosing the test scope | Limit it to the blast radius of the change or fix; never run a test that does not validate it; full sweep ONLY on sprint close, push to `main` or a tag, or user request (Section 0, Test Execution; Rule 2) |
+| Change touches no code (documentation only) | Run no tests and no code gates (Section 0, Test Execution; Rule 2) |
+| Delivering a development | Accompany it with the tests that prove its conformance with the requirements (Section 0, Test Execution) |
+| Effectiveness versus efficiency | Effective FIRST, efficient after; efficiency never overrides effectiveness; a first version may be only effective (Section 0, Efficiency Policy) |
+| Assessing effectiveness or efficiency | Observe both empirically, using the project's profiling knowledge to find operations that do not contribute to the objective and more efficient ways to produce the same result (Section 0, Efficiency Policy) |
+| Starting any development | Determine the shortest path to the objectives, without lowering quality, then proceed (Section 0, Shortest Path) |
+| Sprint or task progresses | Record it in the `rmp` Work Log with the matching comment type, through `roadmap-manager` (Section 4, Work Log) |
+| Code generation from templates; ANY `tpl` operation | `tpl` skill (Section 3, Mandatory Skills) |
+| Developing several tasks in one pass | ONE specialised subagent for the whole group; plan, implement, and test it as a single task (Section 4) |
 | Pre-existing bug found | Report it and ASK the user how to proceed; NEVER fix it proactively |
 | Bug fixed (any) | Add regression test(s) in the SAME cycle so it cannot reappear |
-| Assess performance / completeness / correctness | Gather evidence; decide empirically |
+| Assess performance / completeness / correctness / effectiveness / efficiency | Gather evidence; decide empirically (Section 0, Measure to Decide) |
 | Investigating a problem's cause, or optimising a component | Choose the techniques (profiling, tracing, metrics, logs, ...) that locate it; dissect until the cause is absolutely clear (Section 0, Investigation and Optimisation) |
-| Trade-off between correctness, safety, and speed | Apply Correct → Safe → Fast; if they conflict, ASK the user |
+| Trade-off between correctness, safety, and speed | Apply Correct → Safe → Fast; a lower criterion never overrides a higher one; if one cannot be met without compromising a higher one, ASK the user (Section 0, Decision Framework) |
 | Information insufficient | Consult Knowledge Graph first, then authoritative sources — never guess |
 | Analysis, exploration, new feature, refactoring | Look for a reference open-source project that already solves it; copy or study it as the starting point — never invent from scratch (Section 0, Open Source First, Do Not Reinvent) |
 | Code vs SPEC diverge | Follow SPEC, ask the user |
@@ -775,8 +894,10 @@ global Claude Code configuration.
 - Start any task that was not explicitly requested
 - Leave a task half-done or partially done
 - Guess instead of consulting the Knowledge Graph or authoritative sources
-- Decide on performance/completeness/correctness without empirical evidence
+- Decide on performance/completeness/correctness/effectiveness/efficiency without empirical evidence
 - Trade correctness or safety for speed (the order is Correct → Safe → Fast)
+- Deliver work that is efficient but not fully effective, or let efficiency
+  override effectiveness (Section 0, Efficiency Policy)
 - Create task-specific spec files
 - Duplicate functional areas
 - Add versioning, dates, or change history to SPEC files (git is the source of truth)
@@ -791,15 +912,24 @@ global Claude Code configuration.
   closed, and concise
 - Partial (non-self-contained) deliverables or tests created with skip
 - Writing tests before an iteration's code is complete, or interleaving the two,
-  or stopping mid-bulk to test a part of what is being built
+  or stopping mid-implementation to test a part of what is being built
 - Ignoring Work Synergy or Work Convergence: developing close tasks one after
-  another, or handling code, tests, or documentation in small isolated pieces,
-  where one combined effort was possible
+  another, or handling code, tests, optimisation, or documentation in small
+  isolated pieces, where one combined effort was possible
 - Aggregating tasks in a way that lowers the quality of the delivery, merging the
   records of grouped tasks, or recording synergy or convergence as an `rmp` task
 - Running the whole test suite where the change calls for a scoped one (the full
   sweep is for the three moments in Rule 2: sprint close, push to `main` or a
   tag, user request)
+- Running tests outside the blast radius of the change or fix, or any test that
+  does not validate the development, the change, or the fix in progress
+- Running tests or code gates for a change that touches no code
+- Delivering a development without the tests that prove its conformance
+- Leaving sprint or task progress unrecorded in the `rmp` Work Log, recording it
+  with a comment type whose meaning does not match the entry, or recording
+  per-task detail in a sprint comment
+- Generating tasks, or interpreting them, with digressions or assumptions
+- Operating the `tpl` CLI outside the `tpl` skill
 - Doing more than was asked, or extending scope the user did not request
 - Inventing tasks: recording or doing work that was not explicitly requested
 - Operations that do not serve the task's success — re-running checks already
