@@ -620,14 +620,15 @@ still a cost, it grows with the graph, and nothing about the change makes the
 declined constructor preferable. What the change removes is the argument's
 urgency, not its direction.
 
-**No speed-up is claimed at present scale, and none is asserted anywhere.** The
-project's own knowledge graph holds a few hundred nodes in about a megabyte, and
-at that size a full-scan rebuild is small work. It is not small because the
+**No speed-up is claimed at present scale, and none is asserted anywhere.** A
+knowledge graph of a few hundred nodes — the size the project's own graph reached
+while the project maintained one — occupies about a megabyte, and at that size a
+full-scan rebuild is small work. It is not small because the
 indexes would go unused: the engine admits a seek only for a label whose
 population reaches a floor the engine owns — one floor, gating every seek plan it
-has, over hash and comparison-ordered indexes alike — and several of this graph's
-labels are above the floor the pinned engine applies, so a plan over today's
-graph can select an index. The opportunity exists; what this specification
+has, over hash and comparison-ordered indexes alike — and several of that graph's
+labels were above the floor the pinned engine applied, so a plan over a graph of
+that shape can select an index. The opportunity exists; what this specification
 declines to claim is a gain, because claiming one would mean publishing a
 comparison of timings, and this project publishes none
 (`BUILD.md § No Benchmarks and No Performance-Measurement Tests`). The
@@ -1300,12 +1301,11 @@ Example layers and relationships (illustrative, not mandatory):
 
 ### Node Key Uniqueness
 
-Convention 2 above recommends giving each node a stable identifier property. The
-project's own knowledge graph uses `key` for that purpose, and `knowledge-model.md`
-at the repository root states that every node carries one. This subsection is
-canonical for what the uniqueness of that property means, for which comparison
-decides that two keys are the same, and for who is responsible for holding the
-property true.
+Convention 2 above recommends giving each node a stable identifier property. A
+knowledge graph built with the `graph` command that follows it names that property
+`key`. This subsection is canonical for what the uniqueness of that property
+means, for which comparison decides that two keys are the same, and for who is
+responsible for holding the property true.
 
 **The invariant.** Within one knowledge graph, no two nodes carry the same `key`,
 so that `MATCH (n {key:'...'})` written without a label binds at most one node.
@@ -1382,10 +1382,9 @@ of the rule reach different things, and a reader has to be able to predict which
    That query remains correct for what it checks — nodes that repeat a key
    byte-for-byte — and the audit below is its companion, not its replacement.
 
-Today every key in the project's own graph is a repository-relative path, a Go
-package path, or an ASCII slug, and NFC is the identity on ASCII text, so the
-condition is latent rather than present. It becomes reachable the first time a key
-carries a character outside ASCII.
+A graph whose keys are all repository-relative paths, Go package paths, or ASCII
+slugs never meets this condition, because NFC is the identity on ASCII text; it
+becomes reachable the first time a key carries a character outside ASCII.
 
 #### Auditing the convention
 
