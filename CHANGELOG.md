@@ -5,6 +5,183 @@ All notable changes to **Groadmap** (`rmp`) are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.22.0] - 2026-12-03
+
+### Added
+
+- **`rmp web --allow-host <name>[,<name>...]` restricts the host names the web
+  interface accepts** (`2935996`, rmp task #660; `SPEC/WEB.md § Security and
+  Constraints`, rule 13, and `§ Bind Address and Port Selection`, item 7;
+  `SPEC/COMMANDS.md § Web Interface`). With the flag, a request is served only
+  when its host part is one of the bind's base names, a name the machine is known
+  by, or one of the names listed; any other host part is answered `403` with
+  `host not allowed`. The base names are `localhost` on every bind, plus
+  `127.0.0.1`, `[::1]` and the bind host on a loopback bind, the bind host on a
+  specific bind, and any IP literal on an all-interfaces bind.
+  - **The machine's own names** are the hostname, its first label,
+    `<first label>.local`, its canonical name, and the reverse-DNS names of every
+    address on an interface that is up, which covers Tailscale MagicDNS names.
+    They are looked up only when the flag is given: at startup, concurrently, each
+    lookup bounded by 2 seconds, so the startup is delayed by at most 2 seconds;
+    and again in the background, at most once every 30 seconds, when a request
+    names an unknown name. No request waits on a lookup, and the request's own
+    name is never resolved.
+  - **The value** is one comma-separated list. Each element must be a DNS host
+    name without a port or a trailing dot, whose last label is not a number, so no
+    IP literal is accepted. Names are compared ignoring ASCII case, with no
+    wildcard. An invalid element refuses the invocation with exit `2` and
+    `Error: invalid input: invalid value for --allow-host: "X" is not a host name`,
+    naming the first invalid element, before the listener is bound. A second
+    occurrence of the flag is refused with exit `2` and
+    `Error: invalid input: repeated flag: --allow-host`.
+  - The flag changes neither the bind nor the startup line. The AI Agent Contract
+    gains the flag and the new exit-`2` condition, and the command's
+    description, usage line and `network` side effect are revised; nothing else
+    in the contract changes apart from `tool.binary_version`.
+  - Covered by `TestParseArgs_AllowHostElements`,
+    `TestAllowHost_AdmitsExactlyTheNamesItIsGiven`,
+    `TestRequestGuard_EachBindClassWithAndWithoutAllowHost`,
+    `TestMachineNames_HostnameIsServedOnEveryBindClass`,
+    `TestMachineNames_ResolverNamesAreServedAndForwardResolutionAdmitsNothing`,
+    `TestMachineNames_ARefusedNameStartsOneRateLimitedRefresh`,
+    `TestServe_GatheringNeverStallsOrStopsTheStartup`,
+    `TestRunServer_ShutdownDoesNotWaitForARefresh`, and by
+    `tests/test_35_web_interface.py` and `tests/test_55_error_string_parity.py`.
+
+### Changed
+
+- **Security-relevant: `rmp web` no longer checks the request's host name by
+  default** (`2935996`, #660; `SPEC/WEB.md § Security and Constraints`, rules 1,
+  3 and 13). Without `--allow-host`, only the port is checked, on every bind: a
+  request that names any host with the bound port is served, so the interface is
+  reachable through the machine's hostname, its mDNS name and VPN names such as
+  Tailscale MagicDNS. In `1.21.0` a loopback bind served only `127.0.0.1`,
+  `localhost`, `[::1]` and the bind host, and refused every other name with `403`.
+  Measured on a loopback bind with both binaries: `Host: evil.example:<port>` and
+  `Host: <hostname>:<port>` received `403` from `1.21.0` and `200` from `1.22.0`;
+  a request naming the wrong port received `403` from both.
+  - **The default no longer defends against DNS rebinding.** A page whose name is
+    rebound to the interface's address is treated by the browser as the
+    interface's own origin, passes the cross-site refusal, and is served: it can
+    read every roadmap and run any Cypher statement, writes included, against any
+    roadmap's knowledge graph. `--allow-host` is the defence. The cross-site
+    refusal (rule 14) is unchanged.
+  - No request that `1.21.0` served is refused by `1.22.0`.
+  - No setting reproduces the `1.21.0` check exactly: `--allow-host` requires at
+    least one name, and it also admits the machine's own names and, on a specific
+    bind, `localhost`.
+- **The web interface is built on Tabler `v1.8.0`, and its icons are inline SVG**
+  (`f49a847`, `c3426b9`, rmp tasks #649, #650 and #651; `SPEC/WEB.md § UI
+  Framework`, rule 23; `SPEC/BUILD.md § Vendored Web Assets`, rules 3, 5 and 9).
+  - The vendored Tabler CSS, JavaScript and vendors stylesheet are those of
+    `@tabler/core` `1.8.0`; ApexCharts stays `7.0.0`, the release Tabler `1.8.0`
+    pins.
+  - The Tabler Icons webfont (`tabler-icons.min.css` and 48 `.woff2` files) is
+    removed, and `/static/vendor/tabler-icons/tabler-icons.min.css` now answers
+    `404`. The 19 outline icons the pages use are vendored unmodified from
+    `@tabler/icons` `3.55.0` under `static/vendor/tabler-icons/outline/` and are
+    rendered inline as `<svg>` elements, with `aria-hidden="true"`, through one
+    template helper, `icon`. An unknown icon name fails the template, so no page
+    is served with a missing icon.
+  - The project's nine `.bg-*-lt` badge colour overrides are removed: on Tabler
+    `1.8.0` every badge variant reaches at least 4.5:1 contrast with the vendored
+    colours alone. Icons that are direct children of a button no longer carry the
+    `me-1` utility; Tabler's own `.btn .icon` rule spaces them.
+  - The sprint-board column toggle and the graph labels-sidebar toggle switch
+    between their two icons through the `hidden` attribute.
+- **The vendored D3.js is `v7.9.2`** (was `v7.9.0`; `34be673`, #655). The commit
+  records `7.9.1` and `7.9.2` as packaging and tooling releases, with every `d3.*`
+  name `static/graph.js` uses still exported. d3-sankey stays `v0.12.3`.
+
+### Changed - dependencies
+
+| Module or tool | `1.21.0` | `1.22.0` | Note |
+|---|---|---|---|
+| Go (`go.mod` floor) | `1.27.3` | `1.27.4` | `88a3d92`; see **Security** |
+| `github.com/dlclark/regexp2/v2` | `v2.11.0` | `v2.14.0` | `79054a4` |
+| `github.com/yuin/goldmark` | `v1.8.6` | `v1.8.7` | `79054a4` |
+| `golang.org/x/sys` | `v0.49.0` | `v0.50.0` | `f09e34b` |
+| `golang.org/x/text` | `v0.43.0` | `v0.44.0` | `79054a4`; Unicode data stays `17.0.0` |
+| `modernc.org/sqlite` | `v1.61.0` | `v1.64.0` | `79054a4`; the bundled SQLite stays `3.54.1` |
+| `modernc.org/libc` (indirect) | `v1.79.1` | `v1.82.14` | `79054a4` |
+| `modernc.org/memory` (indirect) | `v1.12.1` | `v1.13.1` | `79054a4` |
+| `actions/setup-go` (CI and release) | `v7.0.0` | `v7.1.0` | `b453a13` |
+| Tabler (vendored web asset) | `v1.7.1` | `v1.8.0` | `f49a847` |
+| Tabler Icons (vendored web asset) | `v3.50.0` (webfont) | `v3.55.0` (SVG files) | `f49a847` |
+| D3.js (vendored web asset) | `v7.9.0` | `v7.9.2` | `34be673` |
+
+  The indirect modules `roaring/v2` (`v2.32.1`), `bitset` (`v1.30.0`),
+  `go-strftime` (`v1.2.0`) and `golang.org/x/exp` move with them (`1a266e4`).
+  GoGraph stays `v0.17.2` and chroma stays `v2.27.0`.
+
+### Security
+
+- **The Go floor `1.27.4` fixes GO-2026-6859** (`net/http`: HTTP/1 server crash
+  from a `MaxBytesReader` header race), which `govulncheck` reported as reachable
+  from `rmp web`'s server and from `rmp skills install`'s HTTP client (`88a3d92`,
+  #652; `SPEC/BUILD.md § Go Toolchain`). The floor now covers fifteen reachable
+  standard-library advisories. `govulncheck ./...` reports no vulnerabilities on
+  the released tree.
+- **The default host check of `rmp web` is relaxed**; see **Changed**.
+
+### Internal
+
+These change no output of the binary.
+
+- **The `#nosec G203` of the icon helper is registered** in `.gosec.yaml`
+  (`c857c22`, #650): the register counts 80 suppressions, 63 outside test files.
+  This restored `TestNosecRegisterAccountsForEverySuppressionInTheSource`, which
+  `f49a847` had broken between the two releases.
+- **`knowledge-model.md` is removed** from the repository root (`a09a7ce`),
+  together with the three tests whose subject it was (`e4434e1`, #658);
+  `SPEC/GRAPH.md § Node Key Uniqueness` no longer cites it. The `rmp graph`
+  feature and the tests of its acceptance criterion 31 are unchanged.
+- **Tests:** new Go tests for the icon helper, the vendored SVG files, the CSS
+  colour functions Tabler `1.8.0` uses, the machine names and the host check;
+  `tests/test_35_web_interface.py` and `tests/test_55_error_string_parity.py`
+  follow the new markup, the new default and the new error line;
+  `cmd/rmp/workflow_e2e_job_test.go` names `actions/setup-go` `v7.1.0`.
+- **Project documents:** `CLAUDE.md` working-practice revisions (`d48a3b4`,
+  `a09a7ce`); the `SPEC/BUILD.md` verification checklist names the seven direct
+  dependencies (`1a4a1be`, #659).
+- **The release cut aligns both shipped skills with `1.22.0`**, and the
+  `knowledge-authority` skill records that `1.22.0` is built against GoGraph
+  `v0.17.2`. The README heading of the web interface's security paragraph no
+  longer describes the host allowlist as the default.
+
+### Known Issues
+
+- **Node `id()` values jump across a restart of `rmp graph serve`** and are not
+  dense (#634). Identity is the `key` property, never `id()`.
+- **While a write cut by the statement budget rolls back, an unlabelled read can
+  observe uncommitted state** (#633).
+- **A write of a `UNIQUE` value that a concurrent transaction is freeing can be
+  refused** with `Neo.ClientError.Schema.ConstraintValidationFailed`, and the
+  shipped clients do not retry it (#638).
+- **`rmp audit list --help` still says `TASK_STATUS_BACKLOG` carries `null` "from
+  'task stat'"**, which `task stat` cannot produce since `1.18.0`.
+- **`rmp backlog --help` and `rmp backlog list --help` still say no 0-9
+  validation is enforced on `--priority`.** The binary refuses `-p 12` with exit
+  `6`.
+- **`1.22.0` does not re-check sprint membership on open**, as in `1.21.0`.
+- **`modernc.org/libc` is a later release than `modernc.org/sqlite` requires**
+  (`v1.82.14` against the `v1.80.1` that `modernc.org/sqlite v1.64.0` declares).
+  The project accepts the risk deliberately (`SPEC/BUILD.md § SQLite Driver
+  Rules`).
+- **The web query bar's `EXPLAIN`/`PROFILE` prefix check runs outside the
+  5-second budget**, because the engine's parser takes no context.
+
+### Notes
+
+- **`1.22.0` is `MINOR` under a strict reading of Semantic Versioning 2.0.0.**
+  The release adds an optional flag and relaxes a refusal: no invocation that
+  `1.21.0` accepted is refused, no request that `1.21.0` served is refused, and
+  the AI Agent Contract only gains entries, apart from the revised texts of
+  `rmp web` and `tool.binary_version`. The relaxation withdraws the DNS-rebinding defence from
+  the default, which is a security-relevant change recorded above; it does not
+  make any working use fail.
+- **No SQLite schema change.** Databases stay at schema `1.17.0`.
+
 ## [1.21.0] - 2026-11-03
 
 ### Added
@@ -4696,6 +4873,7 @@ behaviour.
   AI-contract E2E suite (`tests/test_30_aihelp_contract.py`) to lock in the
   revised help text and contract invariants.
 
+[1.22.0]: https://github.com/FlavioCFOliveira/Groadmap/compare/v1.21.0...v1.22.0
 [1.21.0]: https://github.com/FlavioCFOliveira/Groadmap/compare/v1.20.0...v1.21.0
 [1.20.0]: https://github.com/FlavioCFOliveira/Groadmap/compare/v1.19.0...v1.20.0
 [1.19.0]: https://github.com/FlavioCFOliveira/Groadmap/compare/v1.18.0...v1.19.0
