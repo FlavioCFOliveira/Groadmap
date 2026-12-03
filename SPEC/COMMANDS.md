@@ -4660,6 +4660,32 @@ rmp web --no-open
   starts. When `--port` is given explicitly, there is no fallback: a port that
   cannot be bound is a bind error. `--port 0` requests an ephemeral port
   explicitly. The chosen port is reported in the served URL.
+- `--allow-host <name>[,<name>...]` - Restrict the accepted host names to the
+  machine's own names, the bind's base names, and these comma-separated names.
+  Without this flag the server checks no request's host name, on any bind: it
+  is reached by any name that routes to the machine, and only the port is
+  checked. That default does not stop a DNS-rebinding page, which can then read
+  every roadmap and write the knowledge graph; this flag is the defence
+  (`WEB.md § Security and Constraints`, rule 13). With it, a request is served
+  only when its host part is one of the bind's base names (`localhost` on every
+  bind; with it, the loopback addresses on a loopback bind, the bound address on
+  a specific bind, and any IP literal on an all-interfaces bind), a name the machine
+  is known by — its hostname, the hostname's first label and that label followed
+  by `.local`, the hostname's canonical name, and the reverse-DNS names of its own
+  addresses, which the server looks up only when the flag is given — or one of
+  the names listed; every other host part is answered `403`. The names are given
+  as a comma-separated list in one occurrence, for example
+  `--allow-host intranet.example,Wiki.Example`. The flag is not repeatable: a
+  second occurrence is refused under `§ Repeated Flags`. The list is split at
+  every comma, whitespace around each element is removed, an element that is then
+  empty is invalid (so `intranet.example,` is refused), and a duplicate element,
+  compared ignoring ASCII case, is admitted once. Each name is admitted exactly
+  as written: no wildcard, compared ignoring ASCII case. Each element MUST be a
+  DNS host name without a port and without a trailing dot, whose last label is
+  not a number, so that no IP literal is accepted; one invalid element refuses
+  the whole invocation, and the line names the first invalid element;
+  `WEB.md § Bind Address and Port Selection`, item 7, is canonical for the
+  accepted form. It changes neither the bind nor the startup line.
 - `--no-open` - Do not launch a browser. The server still starts and prints the
   served URL. Default behaviour (without this flag) is to open the user's default
   browser at the served URL; a failed browser launch is not fatal.
@@ -4725,7 +4751,7 @@ which are specified in `WEB.md § Routes and Pages`.
 |-----------|-------|
 | 0 | Server started and was later stopped by `SIGINT`/`SIGTERM` (graceful shutdown). |
 | 1 | Requested host/port could not be bound (port in use with an explicit `--port`, or host not assignable), the data directory could not be read, or the listener stopped accepting connections after the server had started (`utils.ErrIO`). |
-| 2 | Unknown flag or unexpected positional argument (`utils.ErrInvalidInput`). |
+| 2 | Unknown flag, unexpected positional argument, or an `--allow-host` element that is not a host name (`utils.ErrInvalidInput`). |
 | 6 | `--port` value out of range 0-65535 or non-integer (`utils.ErrValidation`). |
 
 The canonical exit-code catalogue is in `ARCHITECTURE.md § Exit Codes`; the web
@@ -4741,6 +4767,7 @@ interface introduces no new codes.
 | `--port` not an integer | 6 | "Error: validation error: --port must be an integer between 0 and 65535 (got \"notanumber\")" |
 | Unknown flag | 2 | "Error: invalid input: unknown flag: --foo" |
 | Unexpected positional argument | 2 | "Error: invalid input: unexpected argument: X" |
+| `--allow-host` element that is not a host name: the first such element in list order, with its surrounding whitespace removed, is `X`; an element is invalid when empty (the empty value, a leading or trailing comma, two adjacent commas), carrying a port or a trailing dot, an IP literal or any other value whose last label is a number, holding a character other than a letter, digit, hyphen, or dot, holding a label that is empty, longer than 63 characters, or begins or ends with a hyphen, or longer than 253 characters | 2 | "Error: invalid input: invalid value for --allow-host: \"X\" is not a host name" |
 | Data directory unreadable | 1 | "Error: I/O error: reading data directory <absolute path of ~/.roadmaps>" |
 
 The two bind rows carry the operating system's own diagnostic after the address, and its wording belongs to the platform rather than to `rmp`. The part `rmp` fixes is everything up to and including `cannot bind <host>:<port>: `; the text after it is the Go standard library's `net.OpError` rendering, shown here as observed on Linux.

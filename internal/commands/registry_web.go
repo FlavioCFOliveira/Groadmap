@@ -53,7 +53,7 @@ func buildWebCommand() Command {
 	return Command{
 		Name:          "web",
 		Summary:       "Start a web interface for the roadmaps under ~/.roadmaps/.",
-		Description:   "Starts a long-lived HTTP server embedded in the rmp binary that presents every roadmap under ~/.roadmaps/ as server-rendered HTML and an interactive knowledge-graph visualisation. Every page is read-only and no roadmap database is written; the knowledge-graph query bar is the exception: it runs the Cypher typed, including statements that write or delete, with no authentication. It binds loopback 127.0.0.1 by default, so no other machine can connect to it; pass --host 0.0.0.0 to expose it on the network (which prints a network-exposure warning to stderr). It serves only requests that name a host the bind allows and that a browser did not make on behalf of another site (WEB.md § Security and Constraints, rules 13 and 14), answering any other with 403. It serves GET/HEAD only, prints the served URL, opens a browser unless --no-open is given, and runs until interrupted (Ctrl+C / SIGINT / SIGTERM). It does not take -r/--roadmap.",
+		Description:   "Starts a long-lived HTTP server embedded in the rmp binary that presents every roadmap under ~/.roadmaps/ as server-rendered HTML and an interactive knowledge-graph visualisation. Every page is read-only and no roadmap database is written; the knowledge-graph query bar is the exception: it runs the Cypher typed, including statements that write or delete, with no authentication. It binds loopback 127.0.0.1 by default, so no other machine can connect to it; pass --host 0.0.0.0 to expose it on the network (which prints a network-exposure warning to stderr). It serves only requests that name the bound port and that a browser did not make on behalf of another site, answering any other with 403; without --allow-host it checks no host name, so a DNS-rebinding page is served, and with --allow-host it serves only the bind's base names, the machine's own names, and the names listed (WEB.md § Security and Constraints, rules 13 and 14). It serves GET/HEAD only, prints the served URL, opens a browser unless --no-open is given, and runs until interrupted (Ctrl+C / SIGINT / SIGTERM). It does not take -r/--roadmap.",
 		HelpPrinter:   printWebHelp,
 		HasSubcommand: false,
 		Subcommands: []Subcommand{
@@ -61,7 +61,7 @@ func buildWebCommand() Command {
 				Name:        "",
 				Summary:     "Start the web interface.",
 				Description: "Resolves the bind host/port (default 127.0.0.1:8787, with an ephemeral-port fallback when 8787 is busy and --port was not given), serves the read-only routes, prints the served URL as a JSON object, and runs until SIGINT/SIGTERM.",
-				Usage:       "rmp web [--host <address>] [--port <number>] [--no-open]",
+				Usage:       "rmp web [--host <address>] [--port <number>] [--allow-host <names>] [--no-open]",
 				HelpPrinter: printWebHelp,
 				Handler:     runWeb,
 				// `rmp web` publishes its own refusal for an excess positional
@@ -72,6 +72,7 @@ func buildWebCommand() Command {
 				Flags: []Flag{
 					{Long: "--host", Type: "string", Default: "127.0.0.1", Description: "Bind host. Default 127.0.0.1 (loopback only), so no other machine can connect to it. Use --host 0.0.0.0 to bind all interfaces and expose the interface on the network (which prints a network-exposure warning to stderr)."},
 					{Long: "--port", Type: "integer", HasRange: true, RangeMin: 0, RangeMax: 65535, Default: "8787", Description: "Bind port 0-65535. Default 8787; falls back to an ephemeral port if 8787 is in use and --port is not set."},
+					{Long: "--allow-host", Type: "string", Description: "Restrict the accepted host names to the machine's own names, the bind's base names, and these comma-separated DNS host names, without a port; without it any host name is accepted. Given once, not repeatable. Each name is compared ignoring ASCII case, with no wildcard; an element that is empty or not a host name refuses the invocation. It changes neither the bind nor the startup line."},
 					{Long: "--no-open", Type: "boolean", Description: "Do not launch a browser; just print the served URL."},
 					helpFlag(),
 				},
@@ -83,7 +84,7 @@ func buildWebCommand() Command {
 				SideEffects: SideEffects{
 					Database:   "Read-only (no writes, no audit entry).",
 					Filesystem: "Read-only; serves embedded assets.",
-					Network:    "Serves a local HTTP server on the bound host/port; makes no outbound request.",
+					Network:    "Serves a local HTTP server on the bound host/port; makes no outbound request other than, only when --allow-host is given, the name lookups through which it gathers the machine names its host check admits (WEB.md § Security and Constraints, rule 13).",
 				},
 				Idempotent: false,
 				Prerequisites: []string{
@@ -96,7 +97,10 @@ func buildWebCommand() Command {
 						"The data directory ~/.roadmaps/ could not be read.",
 						"The listener stopped accepting connections after the server had started.",
 					),
-					ec(2, "An unrecognised flag was supplied, or a positional argument was supplied; this command accepts none."),
+					ec(2,
+						"An unrecognised flag was supplied, or a positional argument was supplied; this command accepts none.",
+						"An --allow-host element is not a host name.",
+					),
 					ec(6, "--port falls outside 0-65535, or is not an integer."),
 				},
 				Examples: []Example{

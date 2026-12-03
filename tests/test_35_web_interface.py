@@ -455,7 +455,11 @@ class TestWebInterface:
         )
         assert url.startswith("http://"), f"unexpected url scheme: {url!r}"
         port = int(url.rsplit(":", 1)[1])
-        self._wait_accepting(port)
+        # A server bound to one specific address accepts only there; every
+        # other bind accepts on the loopback address.
+        bind = extra_args[extra_args.index("--host") + 1] if "--host" in extra_args else "127.0.0.1"
+        specific = re.fullmatch(r"\d+\.\d+\.\d+\.\d+", bind) and not bind.startswith(("127.", "0."))
+        self._wait_accepting(port, host=bind if specific else "127.0.0.1")
         return proc, port
 
     def _start_piped(self, home=None, timeout=15.0):
@@ -7216,12 +7220,12 @@ class TestWebInterface:
     # ====================================================================
 
     @staticmethod
-    def _req_as(port, path, host, method="GET", extra=None, timeout=5):
-        """Request a raw path over a loopback connection while naming `host`
-        in the Host field (None sends no Host field), with extra header fields
-        given as (name, value) pairs so a field can be repeated. Returns
-        (status, header list, body)."""
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    def _req_as(port, path, host, method="GET", extra=None, timeout=5, dial="127.0.0.1"):
+        """Request a raw path over a connection to `dial` (loopback by default)
+        while naming `host` in the Host field (None sends no Host field), with
+        extra header fields given as (name, value) pairs so a field can be
+        repeated. Returns (status, header list, body)."""
+        conn = http.client.HTTPConnection(dial, port, timeout=timeout)
         try:
             conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
             if host is not None:
@@ -7257,24 +7261,42 @@ class TestWebInterface:
         separate `rmp graph client` process."""
         return self._graph("MATCH (n:Intrusion) RETURN count(n)")["rows"][0][0]
 
-    def test_foreign_hosts_are_refused_on_a_loopback_bind(self):
-        """AC258: against `rmp web --host 127.0.0.1 --port 0`, the loopback
-        names with the port the startup URL reports are served, and every other
-        host -- the DNS-rebinding name, another port, no port, a trailing dot,
-        a subdomain of localhost, and an HTTP/1.0 request with no Host -- is
-        answered 403 on the index and on a WRITING graph data request, and the
-        refused writes leave the graph unchanged."""
+    @staticmethod
+    def _non_loopback_ipv4():
+        """The first IPv4 address of an interface that is up and not loopback,
+        as `ip -4 -o addr show up` reports it, or None when the machine has
+        none. It is the specific non-loopback bind the criteria drive."""
+        try:
+            out = subprocess.run(["ip", "-4", "-o", "addr", "show", "up"],
+                                 capture_output=True, text=True, timeout=5).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        for line in out.splitlines():
+            fields = line.split()
+            if len(fields) >= 4 and fields[1] != "lo":
+                addr = fields[3].split("/")[0]
+                if not addr.startswith("169.254."):
+                    return addr
+        return None
+
+    def test_without_allow_host_only_the_port_is_checked(self):
+        """AC258: against `rmp web --host 127.0.0.1 --port 0`, with no
+        --allow-host, any host part with the bound port is served -- the
+        loopback names, the DNS-rebinding name, the machine's hostname, a
+        subdomain of localhost -- and a wrong port, a missing port, and an
+        HTTP/1.0 request with no Host are answered 403, on the index and on a
+        WRITING graph data request, and the refused writes leave the graph
+        unchanged."""
         proc, port = self._start(["--port", "0"])
-        for host in (f"127.0.0.1:{port}", f"localhost:{port}", f"LOCALHOST:{port}", f"[::1]:{port}"):
+        other = port + 1 if port < 65535 else port - 1
+        for part in ("127.0.0.1", "localhost", "LOCALHOST", "[::1]", "attacker.example",
+                     socket.gethostname(), "sub.localhost"):
+            host = f"{part}:{port}"
             status, _, body = self._req_as(port, "/", host)
             assert status == 200, f"host {host!r} must be served, got {status} {body[:200]!r}"
 
-        write = self._graph_data(port, q="CREATE (:Intrusion {via:'host'})")
-        refused = (
-            f"attacker.example:{port}", f"127.0.0.1:{port + 1 if port < 65535 else port - 1}",
-            "127.0.0.1", f"localhost.:{port}", f"sub.localhost:{port}",
-        )
-        for host in refused:
+        write = self._graph_data(port, q="CREATE (:Intrusion {via:'port'})")
+        for host in (f"127.0.0.1:{other}", f"attacker.example:{other}", "127.0.0.1", "attacker.example"):
             for path in ("/", write):
                 status, _, body = self._req_as(port, path, host)
                 assert (status, body) == (403, "host not allowed\n"), (
@@ -7286,32 +7308,124 @@ class TestWebInterface:
 
         assert self._intrusions() == 0, "a refused request wrote into the knowledge graph"
 
-        # The control: the same write naming the listener's own host lands, so
-        # the unchanged graph above is an observation, not an unobservable.
-        status, _, body = self._req_as(port, write, f"127.0.0.1:{port}")
+        # The control: the same write naming the bound port lands, so the
+        # unchanged graph above is an observation, not an unobservable.
+        status, _, body = self._req_as(port, write, f"attacker.example:{port}")
         assert status == 200, f"the control write must be served; got {status} {body!r}"
         assert self._intrusions() == 1, "the control write did not land"
 
-    def test_non_loopback_bind_serves_ip_literals_and_refuses_names(self):
-        """AC259: against a server bound to 0.0.0.0, localhost and any IP
-        literal with the bound port are served, and any other name -- the
-        machine's own hostname included -- is answered 403, as is a host with
-        no port."""
-        proc, port = self._start(["--host", "0.0.0.0", "--port", "0"])
-        for host in (f"localhost:{port}", f"127.0.0.1:{port}", f"0.0.0.0:{port}",
-                     f"192.0.2.10:{port}", f"[::1]:{port}"):
-            status, _, _ = self._req_as(port, "/", host)
-            assert status == 200, f"host {host!r} must be served on a 0.0.0.0 bind, got {status}"
-        names = ["workstation.lan", "attacker.example"]
+    def test_each_bind_class_with_and_without_allow_host(self):
+        """AC259: without --allow-host, a 0.0.0.0 bind and a specific
+        non-loopback bind serve any name or IP literal with the bound port;
+        with --allow-host intranet.example each bind class keeps its base row
+        (localhost included on every class) plus the listed name, and refuses
+        every other host part. On every bind
+        a host without a port is refused."""
+        specific = self._non_loopback_ipv4()
         hostname = socket.gethostname()
-        if hostname:
-            names.append(hostname)
-        for name in names:
-            status, _, body = self._req_as(port, "/", f"{name}:{port}")
+
+        unbound = [("0.0.0.0", "127.0.0.1")] + ([(specific, specific)] if specific else [])
+        for bind, dial in unbound:
+            proc, port = self._start(["--host", bind, "--port", "0"])
+            for part in ("attacker.example", "localhost", "127.0.0.1", hostname):
+                status, _, _ = self._req_as(port, "/", f"{part}:{port}", dial=dial)
+                assert status == 200, f"no --allow-host, bind {bind}: {part!r} must be served, got {status}"
+            status, _, _ = self._req_as(port, "/", "attacker.example", dial=dial)
+            assert status == 403, f"no --allow-host, bind {bind}: a host without a port must be refused, got {status}"
+            self._kill(proc)
+
+        proc, port = self._start(["--port", "0", "--allow-host", "intranet.example"])
+        for part in ("127.0.0.1", "localhost", "LOCALHOST", "[::1]", "intranet.example"):
+            status, _, _ = self._req_as(port, "/", f"{part}:{port}")
+            assert status == 200, f"--allow-host, loopback: {part!r} must be served, got {status}"
+        write = self._graph_data(port, q="CREATE (:Intrusion {via:'allow-host'})")
+        for part in ("attacker.example", "localhost.", "sub.localhost"):
+            status, _, body = self._req_as(port, "/", f"{part}:{port}")
             assert (status, body) == (403, "host not allowed\n"), (
-                f"name {name!r} must be refused on a 0.0.0.0 bind; got {status} {body!r}")
-        status, _, _ = self._req_as(port, "/", "127.0.0.1")
-        assert status == 403, f"a host without a port must be refused on port {port}, got {status}"
+                f"--allow-host, loopback: {part!r} must be refused; got {status} {body!r}")
+        status, _, body = self._req_as(port, write, f"attacker.example:{port}")
+        assert (status, body) == (403, "host not allowed\n"), f"the refused write was served: {status} {body!r}"
+        assert self._intrusions() == 0, "a refused request wrote into the knowledge graph"
+        status, _, _ = self._req_as(port, "/", "intranet.example")
+        assert status == 403, f"--allow-host, loopback: a host without a port must be refused, got {status}"
+        self._kill(proc)
+
+        if specific:
+            proc, port = self._start(["--host", specific, "--port", "0", "--allow-host", "intranet.example"])
+            for part in (specific, "localhost", "intranet.example"):
+                status, _, _ = self._req_as(port, "/", f"{part}:{port}", dial=specific)
+                assert status == 200, f"--allow-host, bind {specific}: {part!r} must be served, got {status}"
+            for part in ("127.0.0.1", "192.0.2.11", "workstation.lan", "attacker.example"):
+                status, _, _ = self._req_as(port, "/", f"{part}:{port}", dial=specific)
+                assert status == 403, f"--allow-host, bind {specific}: {part!r} must be refused, got {status}"
+            self._kill(proc)
+
+        proc, port = self._start(["--host", "0.0.0.0", "--port", "0", "--allow-host", "intranet.example"])
+        for part in ("localhost", "127.0.0.1", "0.0.0.0", "192.0.2.10", "intranet.example"):
+            status, _, _ = self._req_as(port, "/", f"{part}:{port}")
+            assert status == 200, f"--allow-host, 0.0.0.0: {part!r} must be served, got {status}"
+        status, _, _ = self._req_as(port, "/", f"attacker.example:{port}")
+        assert status == 403, f"--allow-host, 0.0.0.0: attacker.example must be refused, got {status}"
+
+    def test_allow_host_admits_its_names_and_the_hostname(self):
+        """AC297 and AC299 against the real binary and the system resolver:
+        `--allow-host intranet.example,Wiki.Example` admits exactly the names
+        it lists, in any case, and the machine's hostname; every other name is
+        refused, and the startup line is the same single URL object. The
+        spaced list with a duplicate admits the same names."""
+        hostname = socket.gethostname()
+        for value in ("intranet.example,Wiki.Example", " intranet.example , Wiki.Example,intranet.example"):
+            proc, port = self._start(["--port", "0", "--allow-host", value])
+            proc.out_file.seek(0)
+            announced = json.loads(proc.out_file.read())
+            assert announced == {"url": f"http://127.0.0.1:{port}"}, (
+                f"--allow-host changed the startup line: {announced!r}")
+            served = ["intranet.example", "INTRANET.EXAMPLE", "wiki.example", hostname, hostname.upper()]
+            for part in served:
+                status, _, _ = self._req_as(port, "/", f"{part}:{port}")
+                assert status == 200, f"--allow-host {value!r}: {part!r} must be served, got {status}"
+            for part in ("other.example", "sub.intranet.example", "intranet.example.", f"{hostname}.",
+                         "attacker.example"):
+                status, _, body = self._req_as(port, "/", f"{part}:{port}")
+                assert (status, body) == (403, "host not allowed\n"), (
+                    f"--allow-host {value!r}: {part!r} must be refused; got {status} {body!r}")
+            self._kill(proc)
+
+    def test_allow_host_invalid_elements_and_repetition_exit_2(self):
+        """AC300: every invalid element, and a second occurrence, exits 2 with
+        nothing on stdout, the exact published line on stderr, and no listener
+        bound; the boundary values are accepted."""
+        label63 = "a" * 63
+        len253 = ".".join([label63, label63, label63, "b" * 61])
+        assert len(len253) == 253
+        cases = [
+            ("bad_name", "bad_name"), ("host:8080", "host:8080"), ("127.0.0.1", "127.0.0.1"),
+            ("[::1]", "[::1]"), ("", ""), ("intranet.example.", "intranet.example."),
+            ("intranet-.example", "intranet-.example"), ("intranet..example", "intranet..example"),
+            ("intranet.example,", ""), ("intranet.example,,wiki.example", ""),
+            ("a" * 64 + ".example", "a" * 64 + ".example"), (len253 + "b", len253 + "b"),
+            ("bad_name,host:8080", "bad_name"),
+        ]
+        port = self._occupy()
+        self._socks.pop().close()  # a port known to be free
+        for value, named in cases:
+            code, out, err = self._run(["web", "--no-open", "--port", str(port), "--allow-host", value], check=False)
+            want = f'Error: invalid input: invalid value for --allow-host: "{named}" is not a host name'
+            assert (code, out, err.split("\n", 1)[0]) == (2, "", want), (
+                f"--allow-host {value!r}: exit {code}, stdout {out!r}, stderr {err!r}; want 2, '', {want!r}")
+            self._occupy(port)  # the refused invocation bound no listener
+            self._socks.pop().close()
+        for args in (["--allow-host", "intranet.example", "--allow-host", "wiki.example"],
+                     ["--allow-host", "intranet.example", "--allow-host", "bad_name"]):
+            code, out, err = self._run(["web", "--no-open", "--port", str(port)] + args, check=False)
+            want = "Error: invalid input: repeated flag: --allow-host"
+            assert (code, out, err.split("\n", 1)[0]) == (2, "", want), (
+                f"{args}: exit {code}, stdout {out!r}, stderr {err!r}; want 2, '', {want!r}")
+        for value in (label63 + ".example", len253, "Intranet.Example"):
+            proc, served_port = self._start(["--port", "0", "--allow-host", value])
+            status, _, _ = self._req_as(served_port, "/", f"{value}:{served_port}")
+            assert status == 200, f"--allow-host {value[:40]!r}...: the accepted name must be served, got {status}"
+            self._kill(proc)
 
     def test_cross_site_requests_are_refused_and_write_nothing(self):
         """AC260: with an allowed host, a request whose Sec-Fetch-Site is
@@ -7368,8 +7482,10 @@ class TestWebInterface:
         and its one-line body (the host line when both checks fail), no body on
         HEAD, the security headers and Cache-Control: no-store on every path --
         /static/... included -- no Vary on the tasks route, and exactly one WARN
-        record per refusal carrying the published attributes and no roadmap."""
-        proc, port = self._start(["--port", "0"])
+        record per refusal carrying the published attributes and no roadmap.
+        The server is started with --allow-host, without which the host part is
+        not checked and a foreign name with the bound port is served."""
+        proc, port = self._start(["--port", "0", "--allow-host", "intranet.example"])
         own = f"127.0.0.1:{port}"
         foreign = f"attacker.example:{port}"
         cross = [("Sec-Fetch-Site", "cross-site"), ("Origin", "null")]

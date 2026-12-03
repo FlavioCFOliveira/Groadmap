@@ -432,9 +432,13 @@ Rules:
    network or any remote origin (see `WEB.md § Knowledge-Graph Visualisation
    Library`). Upgrading or replacing the vendored library or its plugin is a change
    to the committed asset and to this section, recorded in git.
-5. **No CDN and no outbound network at build or run time.** The build does not
-   download web assets, and the running server makes no outbound request to load
-   them; every asset is in the binary. No page references a content delivery
+5. **No CDN, and no asset fetched from the network, at build or run time.** The
+   build does not download web assets, and the running server makes no outbound
+   request to load them; every asset is in the binary. The one outbound traffic
+   the running server can cause is the name lookups it makes, only when
+   `--allow-host` is given, to gather the machine names its host check admits
+   (`WEB.md § Security and Constraints`, rule 13); they load no asset, and
+   without `--allow-host` the server makes no outbound request at all. No page references a content delivery
    network, a remote font host such as Google Fonts, or any other remote origin
    for a script, stylesheet, font, icon, image, or API. This covers the vendored
    Tabler CSS framework, the Tabler JavaScript, the Tabler vendors stylesheet, the

@@ -2,6 +2,7 @@ package web
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,6 +28,11 @@ const (
 type options struct {
 	// host is the bind host (default 127.0.0.1, loopback only).
 	host string
+	// allowHosts are the names --allow-host lists, validated, lower-cased under
+	// ASCII folding, and each held once; empty when the flag is not given, which
+	// leaves the host part unchecked (SPEC/WEB.md § Bind Address and Port
+	// Selection, item 7).
+	allowHosts []string
 	// port is the requested bind port (default 8787).
 	port int
 	// portExplicit reports whether --port was given. It governs the
@@ -67,7 +73,8 @@ func Run(args []string, printHelp func()) error {
 // Error sentinels are chosen to land on the SPEC exit codes
 // (SPEC/COMMANDS.md § Web Interface, Exit Codes):
 //   - utils.ErrRequired   -> exit 2 (a flag is missing its value)
-//   - utils.ErrInvalidInput -> exit 2 (unknown flag / unexpected argument)
+//   - utils.ErrInvalidInput -> exit 2 (unknown flag / unexpected argument /
+//     an --allow-host element that is not a host name)
 //   - utils.ErrValidation -> exit 6 (--port out of range or non-integer)
 func parseArgs(args []string) (opts options, showHelp bool, err error) {
 	opts = options{host: defaultHost, port: defaultPort}
@@ -124,6 +131,18 @@ func parseArgs(args []string) (opts options, showHelp bool, err error) {
 			opts.port = p
 			opts.portExplicit = true
 
+		case "--allow-host":
+			val, next, verr := flagValue(name, inlineVal, hasInline, args, i)
+			if verr != nil {
+				return options{}, false, verr
+			}
+			i = next
+			names, aerr := parseAllowHosts(val)
+			if aerr != nil {
+				return options{}, false, aerr
+			}
+			opts.allowHosts = names
+
 		default:
 			if strings.HasPrefix(arg, "-") {
 				// The line names the flag without its "=value" tail, as every
@@ -139,7 +158,8 @@ func parseArgs(args []string) (opts options, showHelp bool, err error) {
 }
 
 // refuseRepeatedFlags reads args left to right as parseArgs does and refuses
-// the second occurrence of --no-open, --host or --port, in either the separate
+// the second occurrence of --no-open, --host, --port or --allow-host, in either
+// the separate
 // or the joined form, with the repeated-flag line — unless a help token
 // follows it, because a help token is served before any flag is refused
 // (SPEC/COMMANDS.md § Repeated Flags), in which case it reports help. It
@@ -155,7 +175,7 @@ func refuseRepeatedFlags(args []string) (help bool, err error) {
 		}
 		name, _, hasInline := splitFlag(arg)
 		switch name {
-		case "--no-open", "--host", "--port":
+		case "--no-open", "--host", "--port", "--allow-host":
 		default:
 			return false, nil
 		}
@@ -173,8 +193,8 @@ func refuseRepeatedFlags(args []string) (help bool, err error) {
 }
 
 // helpTokenAhead reports whether args carries a help token in a token
-// position: every position except the value of a separately written --host or
-// --port, which is the flag's value unless it begins with "-"
+// position: every position except the value of a separately written --host,
+// --port or --allow-host, which is the flag's value unless it begins with "-"
 // (SPEC/HELP.md § Help tokens).
 func helpTokenAhead(args []string) bool {
 	for i := 0; i < len(args); i++ {
@@ -182,9 +202,83 @@ func helpTokenAhead(args []string) bool {
 		if tok == "-h" || tok == "--help" || tok == "help" {
 			return true
 		}
-		if (tok == "--host" || tok == "--port") && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+		if (tok == "--host" || tok == "--port" || tok == "--allow-host") && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
 			i++
 		}
+	}
+	return false
+}
+
+// parseAllowHosts reads the value of --allow-host as SPEC/WEB.md § Bind
+// Address and Port Selection, item 7, defines it: the value is split at every
+// comma, whitespace around each element is removed, every element must then be
+// a DNS host name (isDNSHostName), and an element equal to an earlier one,
+// ignoring ASCII case, is held once. The first invalid element in list order,
+// the empty element included, refuses the whole value with the line
+// SPEC/COMMANDS.md § Web Interface publishes (utils.ErrInvalidInput, exit 2).
+// The names are returned lower-cased under ASCII folding.
+func parseAllowHosts(value string) ([]string, error) {
+	elements := strings.Split(value, ",")
+	names := make([]string, 0, len(elements))
+	for _, element := range elements {
+		element = strings.TrimSpace(element)
+		if !isDNSHostName(element) {
+			return nil, fmt.Errorf("%w: invalid value for --allow-host: %q is not a host name", utils.ErrInvalidInput, element)
+		}
+		name := lowerASCIIString(element)
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names, nil
+}
+
+// maxHostNameLength and maxLabelLength are the length limits of a DNS host
+// name and of each of its labels (RFC 1123, Section 2.1; RFC 1035,
+// Section 2.3.4).
+const (
+	maxHostNameLength = 253
+	maxLabelLength    = 63
+)
+
+// isDNSHostName reports whether s is a DNS host name in the form SPEC/WEB.md
+// § Bind Address and Port Selection, item 7, accepts: one or more labels
+// separated by single dots, with no leading or trailing dot; each label 1 to 63
+// ASCII letters, digits, and hyphens, neither beginning nor ending with a
+// hyphen; at most 253 characters in all; and a last label that is not a
+// number, so that no value a browser reads as an IPv4 address is accepted.
+func isDNSHostName(s string) bool {
+	if s == "" || len(s) > maxHostNameLength {
+		return false
+	}
+	last := ""
+	for label := range strings.SplitSeq(s, ".") {
+		if label == "" || len(label) > maxLabelLength || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '-') {
+				return false
+			}
+		}
+		last = label
+	}
+	return !isNumericLabel(last)
+}
+
+// isNumericLabel reports whether label is a number as the WHATWG URL
+// Standard's IPv4 parser reads one: decimal digits only, or `0x` or `0X`
+// followed by hexadecimal digits only.
+func isNumericLabel(label string) bool {
+	if strings.Trim(label, "0123456789") == "" {
+		return true
+	}
+	if hex, found := strings.CutPrefix(label, "0x"); found {
+		return strings.Trim(hex, "0123456789abcdefABCDEF") == ""
+	}
+	if hex, found := strings.CutPrefix(label, "0X"); found {
+		return strings.Trim(hex, "0123456789abcdefABCDEF") == ""
 	}
 	return false
 }
@@ -254,6 +348,10 @@ Options:
                      on the network.
   --port <number>    Bind port 0-65535. Default 8787; falls back to an
                      ephemeral port if 8787 is in use and --port is not set.
+  --allow-host <names>
+                     Restrict the accepted host names to the machine's own
+                     names, the bind's base names, and these comma-separated
+                     names. Without it any host name is accepted.
   --no-open          Do not launch a browser; just print the served URL.
   -h, --help         Show this help message
 
