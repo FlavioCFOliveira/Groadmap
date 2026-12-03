@@ -1,6 +1,6 @@
 module github.com/FlavioCFOliveira/Groadmap
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/FlavioCFOliveira/GoGraph v0.17.2
