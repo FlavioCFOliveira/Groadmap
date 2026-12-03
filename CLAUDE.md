@@ -34,8 +34,8 @@ put to the user first.
 
 All work in this project MUST be based EXCLUSIVELY on verified knowledge. Never
 guess the intended answer. When your information is insufficient:
-- Consult the **Knowledge Graph** first — it is the primary source, both to
-  query and to record the relationships you discover (see Section 5).
+- Consult the project itself first — `SPEC/`, the code, the tests, and the
+  documentation.
 - Then search official or authoritative sources — specifications, RFCs,
   standards, papers, books, reference authors in the field, or reference
   open-source projects (see Open Source First) — to determine the best result.
@@ -74,7 +74,7 @@ Write — and interpret — language that is, at every moment:
 - **Concise** — so that few words describe what is intended.
 
 This applies to everything you write — to the user, to subagents, and in project
-artefacts — and to how you interpret everything you receive. Section 13 sets the
+artefacts — and to how you interpret everything you receive. Section 12 sets the
 language in which ALL documentation is written.
 
 ### Goal-Directed Action: No Volunteering
@@ -308,7 +308,7 @@ bonus; it is a defect. NEVER invent tasks: hold to the objectives and
 requirements each task states, closed and to the letter. Do no more than is
 strictly necessary to make the task succeed, and spend no time on operations
 that do not serve that success — re-running checks already green, re-reading
-what the Knowledge Graph already gives you, exploring beyond what the task
+what is already known, exploring beyond what the task
 needs.
 
 #### Test Execution: The Blast Radius Only
@@ -331,7 +331,7 @@ change, not a default to fall back on.
   fix in progress.
 - Adapt the breadth to the moment: close to development, test only the code of
   that development; at release moments, test more broadly. Reserve the FULL
-  sweep for the three moments named in Section 6, Rule 2, and for nothing else.
+  sweep for the three moments named in Section 5, Rule 2, and for nothing else.
 - **No changed code, no tests.** A change that touches no code — documentation
   only, for example — runs no tests and no code gates.
 - **ALWAYS avoid executions that are unnecessary for the purpose of the tests.**
@@ -429,9 +429,9 @@ If a change to the SPEC needs a narrative beyond the diff, write it in the commi
 │                                │ (truth)     │                  │
 │                                └─────────────┘                  │
 │                                                                 │
-│   Supporting: knowledge-authority, exhaustive-qa-engineer,      │
-│   release-manager, doc-manager, security-review, code-review,   │
-│   simplify, gitflow, tpl                                        │
+│   Supporting: exhaustive-qa-engineer, release-manager,          │
+│   doc-manager, security-review, code-review, simplify,          │
+│   gitflow, tpl                                                  │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -440,8 +440,7 @@ If a change to the SPEC needs a narrative beyond the diff, write it in the commi
 | Agent / Skill | Type | Responsibility | Key Rules |
 |---------------|------|----------------|-----------|
 | **specification-manager** | agent | SPEC/ creation and maintenance | MUST be first step. NEVER derives from code. Sole owner of `SPEC/`. |
-| **roadmap-manager** | skill | ALL coordination and management of the project's own roadmap (`groadmap`) — its tasks, sprints, and comments — via the `rmp` CLI | Sole operator of `rmp *` on `groadmap`, except `rmp graph *`; not the binary under development or test (see Mandatory Skills). Source of truth. NEVER implements code directly. |
-| **knowledge-authority** | skill | ALL knowledge of the project — structure, components, files — and the Knowledge Graph via `rmp graph *` | Exclusive manager of the KG. Query it BEFORE reading files. Never guesses. |
+| **roadmap-manager** | skill | ALL coordination and management of the project's own roadmap (`groadmap`) — its tasks, sprints, and comments — via the `rmp` CLI | Sole operator of `rmp *` on `groadmap`; not the binary under development or test (see Mandatory Skills). Source of truth. NEVER implements code directly. |
 | **go-developer** | agent | Go implementation, refactor, review, performance | ONLY after SPEC exists. Validates build/test/vet/fmt/lint. |
 | **exhaustive-qa-engineer** | agent | Testing, edge cases, security/robustness validation | Critical features, pre-release, schema changes. |
 | **release-manager** | agent | Release coordination, version bump, CHANGELOG | Triggered by release requests. Runs full validation gates. |
@@ -459,17 +458,14 @@ You MUST use these Claude Code skills for the following needs:
 - **`gitflow`** — EVERY git write command is executed through the `gitflow`
   skill, which applies the gitflow branching model to this project's git
   repository: one branch per sprint, one commit per task close, a `--no-ff` merge
-  into `develop` at sprint close, and its push policy. Section 6, Rule 3 adds the
+  into `develop` at sprint close, and its push policy. Section 5, Rule 3 adds the
   project's constraints and PREVAILS where the two differ.
 - **`roadmap-manager`** — operating the project's own roadmap (`groadmap`) goes
   through the `roadmap-manager` skill: the coordination and management of its
-  tasks, sprints, and comments, and EVERY `rmp *` operation on it, with the
-  exception of the `rmp graph *` commands. The skill does NOT cover running the
-  binary as a subject of development or testing: E2E tests, development
+  tasks, sprints, and comments, and EVERY `rmp *` operation on it. The skill does
+  NOT cover running the binary as a subject of development or testing: E2E tests, development
   subagents, and measurements MAY run `./bin/rmp` against throwaway roadmaps in
   an isolated `HOME`.
-- **`knowledge-authority`** — the project's Knowledge Graph is managed
-  EXCLUSIVELY by the `knowledge-authority` skill (Section 5).
 - **`tpl`** — EVERY operation of the `tpl` CLI goes through the `tpl` skill.
   `tpl` supports and accelerates development by generating code.
 
@@ -515,12 +511,7 @@ execution in this project — no other mechanism may be used for this purpose.
 
 **EVERY operation that coordinates or manages the Tasks, Sprints, or comments of
 the `groadmap` roadmap MUST go through the `roadmap-manager` skill**, which is
-the interface to the `rmp` CLI for every command except `rmp graph *` (Section 3,
-Mandatory Skills).
-
-Use the **Knowledge Graph** (Section 5) to understand the project, its
-components, and how they relate, so you can identify the scope and impact of
-each task.
+the interface to the `rmp` CLI for every command (Section 3, Mandatory Skills).
 
 ### Planning
 
@@ -539,8 +530,6 @@ each task.
   2. Then, sprint by sprint, define the tasks of each sprint.
 
   Always using `rmp` as the single source of truth.
-- Use the Knowledge Graph to identify the highest-leverage and foundational
-  tasks and the extent of each task's impact, to optimize the execution path.
 - Highest-leverage tasks (greatest gain or impact), tasks that unblock other
   tasks or features, and foundational tasks MUST always take priority. By
   default, always work from the highest-gain tasks down to the least essential
@@ -571,7 +560,6 @@ use `rmp` to determine:
 7. Commit the task's work on the sprint branch through the `gitflow` skill
    (Rule 3), explaining what was done; the commit's hash closes the task in
    `rmp` (`--commit-close`), and the skill pushes the sprint branch.
-8. Update the Knowledge Graph.
 
 Whenever possible, adapt the model and the model's effort level to the
 requirements of each task's individual operations.
@@ -627,57 +615,14 @@ Detailed per-task work belongs in the task's comments, never in the sprint's.
 
 ---
 
-## 5. Knowledge Graph
-
-**EVERY task concerning knowledge of the project — its structure, components,
-files, and how they relate — goes through the `knowledge-authority` skill**,
-which is equally the exclusive manager of the Knowledge Graph itself (Section 3,
-Mandatory Skills): it drives `rmp`'s Graph (Groadmap) features to create,
-maintain (update), and query a knowledge graph of the project. This graph **MUST CONTAIN EVERYTHING**
-useful to know about the project. Examples:
-- What features exist; where each is specified; where each is implemented; which
-  tests exist and what they test.
-- The components, how they relate, and the dependencies between them.
-- The git commit in which a feature was specified, the commit in which it was
-  implemented, and the commit in which it was tested.
-- `rmp` tasks, component tasks, and any other information worth mapping.
-
-This knowledge graph **MUST ALWAYS BE UPDATED** at every git commit, recording
-the changes to the graph's objects. When updating nodes and relationships,
-record which commit made the change and its date.
-
-**The graph's purpose is to provide the absolute truth about the project.** Keep
-it as up to date as possible so that, before having to read files, you can
-consult the graph and learn what you need.
-
-Create whatever nodes and edges make the most sense for the project and your
-activity. Use the graph together with tasks and sprints to coordinate the
-project's work. The Knowledge Graph is the **primary source of information** —
-both to query and to store the relationships you discover.
-
-### Knowledge Graph as Memory
-
-Use the Knowledge Graph as the memory of the project, the agents, and the
-skills. Take maximum advantage of the relational capabilities of the `rmp graph`
-graph database to optimize how you read and write your memories, and use this
-same method to avoid the token cost of reading files.
-
-**The Knowledge Graph MUST be the ONLY memory source you use.**
-
-WHENEVER the project's files change, you MUST update the Knowledge Graph so that
-your ability to understand the project is preserved.
-
----
-
-## 6. Execution Rules
+## 5. Execution Rules
 
 ### Rule 1: Agent/Skill Delegation
 
 | Task Type | Agent / Skill |
 |-----------|---------------|
 | New feature/changes | `specification-manager` FIRST |
-| ANY coordination or management of the `groadmap` roadmap (tasks, sprints, comments); ANY `rmp *` operation on it except `rmp graph *` | `roadmap-manager` — not `./bin/rmp` run for development or testing (Section 3, Mandatory Skills) |
-| ANY project knowledge (structure, components, files) or KG work (`rmp graph *`) | `knowledge-authority` (exclusive) |
+| ANY coordination or management of the `groadmap` roadmap (tasks, sprints, comments); ANY `rmp *` operation on it | `roadmap-manager` — not `./bin/rmp` run for development or testing (Section 3, Mandatory Skills) |
 | Code implementation, refactor, performance | `go-developer` |
 | Git WRITES (commit, branch, merge, tag, push) | `gitflow` skill, applying the gitflow model; Rule 3 prevails — see Rule 3 |
 | Git reads (`status`, `log`, `diff`, `show`) | Bash (`git`) directly |
@@ -710,10 +655,10 @@ the scoped gates above only. At those moments, run both:
 
 ```bash
 make check                    # every gate, whole project
-python3 tests/run_tests.py    # the E2E suite (Section 12)
+python3 tests/run_tests.py    # the E2E suite (Section 11)
 ```
 
-A failing gate is never ignored, whatever its scope (see Section 9).
+A failing gate is never ignored, whatever its scope (see Section 8).
 
 ### Rule 3: Git Standards (Commits and Branching)
 
@@ -796,7 +741,7 @@ type(scope): subject
 
 ---
 
-## 7. Project Structure
+## 6. Project Structure
 
 ```
 /data/dev/github.com/FlavioCFOliveira/Groadmap/
@@ -819,13 +764,13 @@ type(scope): subject
 
 The project-local skill set is intentionally minimal; most agents/skills used in
 this project (e.g., `specification-manager`, `roadmap-manager`,
-`knowledge-authority`, `go-developer`, `exhaustive-qa-engineer`,
+`go-developer`, `exhaustive-qa-engineer`,
 `release-manager`, `code-review`, `security-review`, `simplify`) are provided by the
 global Claude Code configuration.
 
 ---
 
-## 8. Decision Matrix
+## 7. Decision Matrix
 
 | Situation | Action |
 |-----------|--------|
@@ -834,10 +779,8 @@ global Claude Code configuration.
 | Writing or interpreting instructions, briefs, tasks, documentation | Explicit, objective, closed, concise (Section 0) |
 | New feature | `specification-manager` FIRST |
 | Code changes | Verify SPEC/ or invoke `specification-manager` |
-| ANY coordination or management of the `groadmap` roadmap (tasks, sprints, comments); ANY `rmp *` operation on it except `rmp graph *` | `roadmap-manager` (Section 3, Mandatory Skills) |
+| ANY coordination or management of the `groadmap` roadmap (tasks, sprints, comments); ANY `rmp *` operation on it | `roadmap-manager` (Section 3, Mandatory Skills) |
 | Running `./bin/rmp` as a subject of development or testing (E2E tests, development subagents, measurements) | Outside `roadmap-manager`, against throwaway roadmaps in an isolated `HOME` (Section 3, Mandatory Skills) |
-| Need a project fact (structure, components, files, where something lives) | `knowledge-authority` — query the KG BEFORE reading files |
-| ANY Knowledge Graph management (`rmp graph *`), including the update after a commit | `knowledge-authority`, EXCLUSIVELY |
 | Git WRITES (commit, branch, merge, tag, push) | `gitflow` skill; Rule 3 adds the project's constraints — confirm destructive ops with the user |
 | Git reads (`status`, `log`, `diff`, `show`) | Bash (`git`) directly |
 | Work requested outside any sprint | Record it as a task and bring it into the OPEN sprint through `roadmap-manager`, with the user's confirmation, BEFORE any work (Rule 3, Sprint Context) |
@@ -877,13 +820,13 @@ global Claude Code configuration.
 | Assess performance / completeness / correctness / effectiveness / efficiency | Gather evidence; decide empirically (Section 0, Measure to Decide) |
 | Investigating a problem's cause, or optimising a component | Choose the techniques (profiling, tracing, metrics, logs, ...) that locate it; dissect until the cause is absolutely clear (Section 0, Investigation and Optimisation) |
 | Trade-off between correctness, safety, and speed | Apply Correct → Safe → Fast; a lower criterion never overrides a higher one; if one cannot be met without compromising a higher one, ASK the user (Section 0, Decision Framework) |
-| Information insufficient | Consult Knowledge Graph first, then authoritative sources — never guess |
+| Information insufficient | Consult the project itself first (`SPEC/`, code, tests, documentation), then authoritative sources — never guess |
 | Analysis, exploration, new feature, refactoring | Look for a reference open-source project that already solves it; copy or study it as the starting point — never invent from scratch (Section 0, Open Source First, Do Not Reinvent) |
 | Code vs SPEC diverge | Follow SPEC, ask the user |
 
 ---
 
-## 9. Anti-Patterns (Zero Tolerance)
+## 8. Anti-Patterns (Zero Tolerance)
 
 ### Critical Violations
 - Implement without SPEC/
@@ -893,7 +836,7 @@ global Claude Code configuration.
 - Change scope, expected behavior, architecture, or requirements without asking the user first
 - Start any task that was not explicitly requested
 - Leave a task half-done or partially done
-- Guess instead of consulting the Knowledge Graph or authoritative sources
+- Guess instead of consulting the project's own sources (`SPEC/`, code, tests, documentation) or authoritative sources
 - Decide on performance/completeness/correctness/effectiveness/efficiency without empirical evidence
 - Trade correctness or safety for speed (the order is Correct → Safe → Fast)
 - Deliver work that is efficient but not fully effective, or let efficiency
@@ -941,12 +884,9 @@ global Claude Code configuration.
   group of close tasks in one pass is NOT parallel execution)
 - Splitting a group of close tasks across several subagents, or
   taking one subagent per task (the group goes to ONE specialist — Section 4)
-- Answering for the project's structure, components or files — or managing the
-  Knowledge Graph — outside the `knowledge-authority` skill
 - Operating the `groadmap` roadmap — coordinating or managing its tasks, sprints,
-  or comments, or running any `rmp *` operation on it other than `rmp graph *` —
-  outside the `roadmap-manager` skill
-- Committing without updating the Knowledge Graph
+  or comments, or running any `rmp *` operation on it — outside the
+  `roadmap-manager` skill
 - Developing a task outside the OPEN sprint or outside that sprint's git branch,
   or committing directly to `develop` (Rule 3, Sprint Context)
 - Creating a branch other than the sprint branch, or running a release or
@@ -967,7 +907,7 @@ global Claude Code configuration.
 
 ---
 
-## 10. Technical Constraints
+## 9. Technical Constraints
 
 ### Security
 - Input validation for all CLI arguments
@@ -985,7 +925,7 @@ global Claude Code configuration.
 
 ---
 
-## 11. Development Commands
+## 10. Development Commands
 
 ```bash
 # Build
@@ -1013,7 +953,7 @@ make check
 
 ---
 
-## 12. End-To-End (E2E) Testing
+## 11. End-To-End (E2E) Testing
 
 ### Test Location
 - All E2E tests are stored in the `/tests` directory at the repository root
@@ -1040,7 +980,7 @@ make check
 
 ---
 
-## 13. Documentation Standards
+## 12. Documentation Standards
 
 ### Language
 - **ALL documentation** — from the main README to the specification (`SPEC/`),
