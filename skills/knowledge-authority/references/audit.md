@@ -65,8 +65,9 @@ and an unlabelled `count(n)` returned 998279, then 0, in that window (on v0.17.2
 `UNWIND keys(n)` also disagreed with the committed state). Reads anchored on a
 label stayed correct.
 Never run the audit alongside a write that may exceed the budget, and re-run any
-unlabelled check taken just after a budget failure. This is an engine
-limitation, documented in Groadmap's `SPEC/GRAPH.md` § Concurrency and Recovery.
+unlabelled check taken just after a budget failure. This is a limitation of
+the graph engine `rmp` embeds, not something `rmp` guarantees or works around;
+once the rollback completes, every read again observes the committed state.
 
 A property the model gives a different meaning (for example a `Release`'s own
 `commit`) is content, not a second provenance set; judge each against the

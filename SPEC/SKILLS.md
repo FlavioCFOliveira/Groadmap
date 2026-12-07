@@ -221,8 +221,9 @@ metadata:
 ### Enforcement
 
 A Go test in the package `internal/aihelp`, the package that builds the AI Agent
-Contract, enforces every rule of this section and the structure of
-`§ Location and Identity` items 1, 2, 3, 5 and 6. `go test ./...` runs it, and
+Contract, enforces every rule of this section, the structure of
+`§ Location and Identity` items 1, 2, 3, 5 and 6, and the repository references
+that item 4 forbids, as the list below defines them. `go test ./...` runs it, and
 therefore so does `make check` and the `test` gate of `BUILD.md § Validation Gates`.
 
 1. The test reads `skills/` from the repository, located relative to the package
@@ -239,13 +240,36 @@ therefore so does `make check` and the `test` gate of `BUILD.md § Validation Ga
    - a `SKILL.md` contains no invocation of `rmp skills install` written with
      canonical names (`§ Location and Identity` item 6);
    - the declared version differs from the binary version;
+   - a file of a skill's file set refers to a file of this repository
+     (`§ Location and Identity` item 4, as the next item of this list defines
+     it);
    - any rule of `§ Rules` is violated.
-4. Each message names the skill and its file set (`skills/<skill>/`), the rule
+4. **Repository references.** The test scans the whole text of every file of
+   each skill's file set, prose included. A reference to this repository is a
+   path that begins with `SPEC/`, `DOCS/` or `cmd/rmp`:
+   - The prefix counts only where it begins a path: it is not preceded by a
+     letter, a digit, `_`, `-`, `.` or `/`. `example.com/x/SPEC/` and `MYSPEC/`
+     are not references.
+   - `cmd/rmp` counts only where the name `rmp` ends there: it is not followed
+     by a letter, a digit, `_` or `-`, nor by a `.` that is itself followed by
+     one of those. `cmd/rmp/main.go` and a sentence ending in `cmd/rmp.` are
+     references; `cmd/rmpd` and `cmd/rmp.go` are not.
+   - Paths under `internal/` and under other directories of `cmd/` are
+     deliberately not detected. The skills use such paths in illustrative
+     examples, such as `cmd/worker/process.go`, and this repository's package
+     names are generic enough to coincide with an illustration. Item 4 of
+     `§ Location and Identity` still forbids a dependency on them.
+
+   The parts of item 4 of `§ Location and Identity` that name a roadmap or refer
+   to this repository's workflow are not enforced by the test; acceptance
+   criterion 2 verifies them by reading.
+5. Each message names the skill and its file set (`skills/<skill>/`), the rule
    violated, and the missing or forbidden item: the subcommand as
    `rmp <command> <subcommand>`, the long flag, the declared and expected
-   versions, or, for a forbidden or unresolved invocation, the invocation text
-   with the file and line where it occurs.
-5. The test is not vacuous. It fails when the contract yields no command in
+   versions, for a forbidden or unresolved invocation the invocation text with
+   the file and line where it occurs, or, for a repository reference, the path
+   as written with the file and line where it occurs.
+6. The test is not vacuous. It fails when the contract yields no command in
    either skill's scope, when it cannot read the binary version, and when a
    skill's file set is empty.
 
@@ -975,3 +999,10 @@ flag or environment variable of `rmp` changes the source or a tier.
     `rmp skills install --force` each exit `2` with the unknown-flag line, before
     any request is made; a second successful run immediately after a first one
     replaces the skills again.
+31. Adding the text `see SPEC/COMMANDS.md`, in prose or in a code span, to any
+    file of either skill makes the test of `§ Enforcement` fail with a message
+    naming the skill, `Location and Identity item 4`, the path `SPEC/COMMANDS.md`,
+    and the file and line where it occurs; adding `DOCS/guide.md` or
+    `cmd/rmp/main.go` does the same. Adding `example.com/x/SPEC/`, `MYSPEC/`,
+    `cmd/rmpd`, `cmd/rmp.go`, `cmd/worker/process.go` or `internal/db/` does not
+    make the test fail.

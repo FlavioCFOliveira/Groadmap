@@ -170,8 +170,9 @@ returned 1866627; reads anchored on a label stayed correct. (On v0.17.2 the
 `labels(n)` census also under-counted a label by 6; on v0.18.0 it stayed correct
 in that run, but it scans every node, so treat it the same.) Do not trust such
 a result taken just after a budget failure: re-run it once that statement's
-rollback is over. This is an engine limitation, documented in Groadmap's
-`SPEC/GRAPH.md` § Concurrency and Recovery.
+rollback is over. This is a limitation of the graph engine `rmp` embeds, not
+something `rmp` guarantees or works around; once the rollback completes, every
+read again observes the committed state.
 
 ## Reading — answer the common questions
 
