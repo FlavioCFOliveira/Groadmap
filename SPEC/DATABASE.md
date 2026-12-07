@@ -1776,6 +1776,32 @@ ORDER BY st.task_id ASC;
 
 **Use case:** the read-only web interface's roadmap task page resolves the sprint of its one task through this statement, over a set holding that one id (see `WEB.md § Roadmap Task Page`). The web tasks page does not issue it: its list shows no task's sprint, and its sprint filter is applied by the membership predicates of the listing it reads (see `List All` above and `WEB.md § Roadmap Tasks Page`). A caller that must resolve the sprints of several tasks MUST do so with this single grouped query over the whole id set, never with one query per task.
 
+#### List the Related Tasks of One Task
+
+Returns, in one round trip, every task related to one given task: the tasks it depends on, the tasks that depend on it, and its direct subtasks.
+
+```sql
+-- The same task id is bound to all three placeholders.
+SELECT t.id, t.type, t.title, t.status, t.parent_task_id
+FROM tasks t
+WHERE t.id IN (SELECT depends_on_task_id FROM task_dependencies WHERE task_id = ?)
+   OR t.id IN (SELECT task_id FROM task_dependencies WHERE depends_on_task_id = ?)
+   OR t.parent_task_id = ?
+ORDER BY t.id ASC;
+```
+
+**What it answers.** The first predicate selects the tasks the given task depends on, the tasks of its `depends_on` field; the second selects the tasks that depend on it, the tasks of its `blocks` field; the third selects its direct subtasks, one level only (see the `task_dependencies` Table section above for the direction of a row, and `MODELS.md § Task`). A task that satisfies more than one predicate — a subtask that is also a dependency, for example — is returned once.
+
+**One fixed statement.** The statement takes the given task's `id` alone, bound three times, and builds no `IN` list from the caller's data, so it is the same statement whatever the task's relationships and is issued even when the task has none; it then returns no row. Every related task is read by this one statement: no query is issued per related task.
+
+**The caller forms the groups.** The result is one set of tasks, not three lists. The caller places each returned task in every group it belongs to: the `Depends` and `Blocks` groups follow the order of the ids in the given task's `depends_on` and `blocks` fields, already read with the task's own field set, and the subtask group is the returned rows whose `parent_task_id` is the given task's `id`, in the statement's order. Every id of the two dependency fields names a returned row, because both columns of `task_dependencies` carry a foreign key to `tasks(id)` with `ON DELETE CASCADE`.
+
+**Ordering.** `id` ascending, which is the order of the subtask group. `id` is the primary key, so the order is total and needs no tie-breaker.
+
+**Index.** No index is added for this statement. The query plan reports a multi-index OR: the dependencies are found through the primary key of `task_dependencies` (leading column `task_id`), the dependants through `idx_task_deps_depends_on`, and the subtasks through `idx_tasks_parent_task_id`; each dependency row resolves its task by the `tasks` primary key, and a temporary B-tree orders the returned rows alone.
+
+**Use case:** the read-only web interface's roadmap task page reads the tasks of its Relationships card through this statement (see `WEB.md § Roadmap Task Page`, **Relationships card** and **Read cost**).
+
 ### Audit Queries
 
 #### Log Operation

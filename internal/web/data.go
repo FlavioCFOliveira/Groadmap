@@ -895,11 +895,11 @@ func attachCommentCounts(ctx context.Context, r taskCommentCounter, sprintID int
 	return nil
 }
 
-// taskPageSource is the complete read surface of the Roadmap Task Page: the task,
-// that task's comments in full, the grouped sprint resolution over the set that
-// holds the one task id, and — only when that resolution finds a sprint — the
-// sprint itself and its member tasks in sprint_tasks position order (SPEC/WEB.md
-// § Roadmap Task Page, Read cost).
+// taskPageSource is the complete read surface of the Roadmap Task Page: the task;
+// that task's comments in full; the grouped sprint resolution over the set that
+// holds the one task id; only when that resolution finds a sprint, the sprint
+// itself and its member tasks in sprint_tasks position order; and the one fixed
+// read of the task's related tasks (SPEC/WEB.md § Roadmap Task Page, Read cost).
 //
 // The comment read is the SINGLE-parent listing, deliberately: the page renders
 // exactly one task, so there is no set of ids to group over. It is the only path
@@ -911,6 +911,7 @@ type taskPageSource interface {
 	GetTask(ctx context.Context, id int) (*models.Task, error)
 	ListTaskComments(ctx context.Context, taskID int, commentType *models.CommentType) ([]models.TaskComment, error)
 	GetSprint(ctx context.Context, id int) (*models.Sprint, error)
+	ListRelatedTasks(ctx context.Context, taskID int) ([]db.RelatedTask, error)
 	taskSprintReader
 	sprintTaskSource
 }
@@ -921,13 +922,26 @@ type taskPageSource interface {
 //
 // Sprint is nil exactly when the task belongs to no sprint, which is what selects
 // the backlog form of the Sprint card; membership, not status, decides it.
+//
+// Relationships holds the three blocks of the Relationships card, always three
+// and always in the order Blocks, Depends, Sub-tasks.
 type taskPageData struct {
-	Sprint   *taskSprintContext
-	Name     string
-	Chrome   chrome
-	Fields   []taskFieldCard
-	Comments []models.TaskComment
-	Task     models.Task
+	Sprint        *taskSprintContext
+	Name          string
+	Chrome        chrome
+	Fields        []taskFieldCard
+	Comments      []models.TaskComment
+	Relationships []taskRelationBlock
+	Task          models.Task
+}
+
+// taskRelationBlock is one block of the task page's Relationships card: its label
+// and the related tasks it lists, in the block's row order. An empty Tasks renders
+// the block's header, its count badge 0, and the None line (SPEC/WEB.md § Roadmap
+// Task Page, Relationships card).
+type taskRelationBlock struct {
+	Label string
+	Tasks []db.RelatedTask
 }
 
 // taskSprintContext is what the Sprint card of the task page shows about the
@@ -958,6 +972,14 @@ type taskFieldCard struct {
 // task itself was found, so the answer is a 500 and never the task page's 404.
 var errTaskSprintInconsistent = errors.New("the sprint of the task changed during the read")
 
+// errTaskRelationsInconsistent reports that an id of the task's depends_on or
+// blocks field was not among the related tasks read after it, which only a write
+// racing the page's reads produces: both columns of task_dependencies carry a
+// foreign key to tasks(id) with ON DELETE CASCADE (SPEC/DATABASE.md § List the
+// Related Tasks of One Task). Like errTaskSprintInconsistent it does not wrap
+// utils.ErrNotFound, so the answer is a 500 and never the task page's 404.
+var errTaskRelationsInconsistent = errors.New("the related tasks of the task changed during the read")
+
 // loadTask reads one task of a roadmap read-only for the Roadmap Task Page. It
 // opens the roadmap database, reads, and releases the handle; no row is written
 // and no audit entry is produced (SPEC/WEB.md § Tasks and Sprints from SQLite).
@@ -987,11 +1009,14 @@ func loadTask(ctx context.Context, name string, id int) (taskPageData, error) {
 //  3. the sprint the task belongs to, through the grouped resolution over the set
 //     holding the one task id;
 //  4. only when a sprint was found, that sprint and its member tasks in
-//     sprint_tasks position order.
+//     sprint_tasks position order;
+//  5. the related tasks of the Relationships card, through the one fixed
+//     statement, issued whatever the task's relationships.
 //
-// That is at most five reads, and three for a task in no sprint, whatever the
-// number of comments or of member tasks. The position and the progress are
-// computed in memory over the member tasks already read.
+// That is at most six reads, and four for a task in no sprint, whatever the
+// number of comments, of member tasks, or of related tasks. The position and the
+// progress are computed in memory over the member tasks already read, and the
+// three relationship blocks over the related tasks already read.
 func readTask(ctx context.Context, src taskPageSource, name string, id int) (taskPageData, error) {
 	task, err := src.GetTask(ctx, id)
 	if err != nil {
@@ -1016,17 +1041,81 @@ func readTask(ctx context.Context, src taskPageSource, name string, id int) (tas
 		}
 	}
 
+	related, err := src.ListRelatedTasks(ctx, id)
+	if err != nil {
+		return taskPageData{}, err
+	}
+	relationships, err := newTaskRelationBlocks(task, related)
+	if err != nil {
+		return taskPageData{}, err
+	}
+
 	fields, err := newTaskFieldCards(task)
 	if err != nil {
 		return taskPageData{}, err
 	}
 
 	return taskPageData{
-		Name:     name,
-		Task:     *task,
-		Comments: comments,
-		Sprint:   sprintContext,
-		Fields:   fields,
+		Name:          name,
+		Task:          *task,
+		Comments:      comments,
+		Sprint:        sprintContext,
+		Fields:        fields,
+		Relationships: relationships,
+	}, nil
+}
+
+// newTaskRelationBlocks forms the three blocks of the Relationships card in
+// memory from the one related-tasks read (SPEC/WEB.md § Roadmap Task Page,
+// Relationships card; SPEC/DATABASE.md § List the Related Tasks of One Task):
+//
+//   - Blocks: the tasks of the task's blocks field, in the order the field lists
+//     them;
+//   - Depends: the tasks of the task's depends_on field, in the order the field
+//     lists them;
+//   - Sub-tasks: the related rows whose parent is the task, in the read's id
+//     ascending order, so a subtask of a subtask, never returned, is never listed.
+//
+// A related task belongs to every block it qualifies for. An id of either field
+// with no related row is reported as errTaskRelationsInconsistent.
+func newTaskRelationBlocks(task *models.Task, related []db.RelatedTask) ([]taskRelationBlock, error) {
+	byID := make(map[int]int, len(related))
+	var subtasks []db.RelatedTask
+	for i := range related {
+		byID[related[i].ID] = i
+		if p := related[i].ParentTaskID; p != nil && *p == task.ID {
+			subtasks = append(subtasks, related[i])
+		}
+	}
+
+	pick := func(field string, ids []int) ([]db.RelatedTask, error) {
+		if len(ids) == 0 {
+			return nil, nil
+		}
+		tasks := make([]db.RelatedTask, len(ids))
+		for i, id := range ids {
+			at, ok := byID[id]
+			if !ok {
+				return nil, fmt.Errorf("%w: task %d of the %s field of task %d was not read", errTaskRelationsInconsistent, id, field, task.ID)
+			}
+			tasks[i] = related[at]
+		}
+		return tasks, nil
+	}
+
+	blocks, err := pick("blocks", task.Blocks)
+	if err != nil {
+		return nil, err
+	}
+	depends, err := pick("depends_on", task.DependsOn)
+	if err != nil {
+		return nil, err
+	}
+
+	return []taskRelationBlock{
+		{Label: "Blocks", Tasks: blocks},
+		{Label: "Depends", Tasks: depends},
+		{Label: "Sub-tasks", Tasks: subtasks},
 	}, nil
 }
 

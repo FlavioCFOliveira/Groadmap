@@ -143,9 +143,10 @@ The web interface exposes the following kinds of page for each roadmap:
    `DOING`, and `CLOSED` — whose cards follow the planned in-sprint execution
    order, read from that roadmap's `project.db`.
 5. A roadmap task page, served at `/roadmaps/{name}/tasks/{id}` and read from
-   that roadmap's `project.db`. It shows every field of one task, that task's
-   comments, and a compact card naming the sprint the task belongs to, or stating
-   that the task is in the backlog.
+   that roadmap's `project.db`. It shows every field of one task, the tasks
+   related to it by dependency or as its subtasks, that task's comments, and a
+   compact card naming the sprint the task belongs to, or stating that the task is
+   in the backlog.
 6. A roadmap audit log page, served at `/roadmaps/{name}/audit` and read from
    that roadmap's `project.db`. It presents the roadmap's full audit log — every
    audit entry of any operation and entity type — as a read-only table ordered by
@@ -277,7 +278,8 @@ displays all of the task's fields (see [Roadmap Task Page](#roadmap-task-page)).
    [Roadmap Audit Log Page](#roadmap-audit-log-page)).
 11. Every task of a roadmap has its own read-only page, served at
    `/roadmaps/{name}/tasks/{id}` and rendered on the server. It shows all of the
-   task's fields, the task's comments as a chronological timeline, and a compact
+   task's fields, the tasks related to it by dependency or as its subtasks, the
+   task's comments as a chronological timeline, and a compact
    card giving the context of the sprint the task belongs to — the sprint, its
    status, its progress, and the task's position in its planned execution order —
    or stating that the task is in the backlog. It returns HTTP `404 Not Found`
@@ -1021,7 +1023,7 @@ produced from embedded `html/template` templates. Page routes return HTML
 | `/roadmaps/{name}` | GET, HEAD | Roadmap dashboard page (landing; key figures, current sprint, charts, and lists; see [Roadmap Dashboard Page](#roadmap-dashboard-page)) | HTML |
 | `/roadmaps/{name}/sprints` | GET, HEAD | Roadmap sprints page (sprint tabs; see [Roadmap Sprints Page](#roadmap-sprints-page)) | HTML |
 | `/roadmaps/{name}/tasks` | GET, HEAD | Roadmap tasks page (one paginated task list; optional `q` and `sprint` filter parameters, optional repeatable `status` and `type` filter parameters, and optional `page` and `size` pagination parameters; a request carrying none of the six takes its filter state from the `rmp_tasks_filters` cookie or the defaults, and a request carrying any of them sets that cookie; see [Roadmap Tasks Page](#roadmap-tasks-page)) | HTML |
-| `/roadmaps/{name}/tasks/{id}` | GET, HEAD | Roadmap task page (one task's fields, its comments, and its sprint context; see [Roadmap Task Page](#roadmap-task-page)) | HTML |
+| `/roadmaps/{name}/tasks/{id}` | GET, HEAD | Roadmap task page (one task's fields, its related tasks, its comments, and its sprint context; see [Roadmap Task Page](#roadmap-task-page)) | HTML |
 | `/roadmaps/{name}/sprints/{id}` | GET, HEAD | Roadmap sprint page (the sprint's details and its member-tasks board) | HTML |
 | `/roadmaps/{name}/audit` | GET, HEAD | Roadmap audit log page (full audit log, paginated; optional `page` parameter; see [Roadmap Audit Log Page](#roadmap-audit-log-page)) | HTML |
 | `/roadmaps/{name}/graph` | GET, HEAD | Roadmap knowledge-graph page (interactive visualisation) | HTML |
@@ -2546,7 +2548,8 @@ how the `rmp web` process itself terminates.
   1. the **side column** (`col-12 col-lg-4`), which holds the **Sprint card** and,
      below it, the **Details card**;
   2. the **main column** (`col-12 col-lg-8`), which holds the four **Markdown
-     field cards** and, below them, the **Comments card**.
+     field cards**, below them the **Relationships card**, and, below it, the
+     **Comments card**.
 
   The side column comes first in the document. Below Tabler's `lg` breakpoint
   (`992px`) the two columns stack into one, so a reader on a narrow viewport meets
@@ -2697,7 +2700,57 @@ how the `rmp web` process itself terminates.
   [Markdown Rendering](#markdown-rendering), rule 13). The rendered
   content wraps within its card, and a wide table or code block scrolls inside its
   own box, so no forced horizontal scrolling of the page is introduced.
-- **Comments card.** The last card of the main column presents the task's
+- **Relationships card.** The main column holds, after the four Markdown field
+  cards and before the Comments card, one Tabler `card` that presents the tasks
+  related to the task, grouped by relationship, in the manner of GitLab's
+  "Linked items" widget: each group is a list of related tasks headed by its label
+  and its count. The card carries the attribute
+  `data-role="task-relationships-card"`, and its `card-header` carries a
+  `card-title` reading `Relationships`. The card is always present, whatever the
+  task's relationships.
+  - **Exactly three blocks, in this order.** The card body holds exactly these
+    three blocks, each always rendered:
+
+    | Block label | Tasks listed | Row order |
+    |---|---|---|
+    | `Blocks` | The tasks in the task's `blocks` field: the tasks that depend on this task | The order in which the field lists the ids |
+    | `Depends` | The tasks in the task's `depends_on` field: the tasks this task depends on | The order in which the field lists the ids |
+    | `Sub-tasks` | The task's direct subtasks: the tasks whose `parent_task_id` is this task's `id`, one level only, so a subtask of a subtask is not listed | `id` ascending |
+
+    The fields and their direction are defined in `MODELS.md § Task` and
+    `DATABASE.md § task_dependencies Table`; the card does not redefine them.
+  - **Block markup.** Each block is one Tabler list, a
+    `<div class="list-group list-group-flush">`, whose first child is a
+    `<div class="list-group-header">` holding the block's label followed by a
+    Tabler badge showing the number of tasks in the block, `0` included. The badge
+    is the badge of the Comments card's header count: the neutral
+    `bg-secondary-lt` variant, because a count carries no status for the colour
+    mapping to key on (see
+    [Status, Priority, and Severity Badge Colours](#status-priority-and-severity-badge-colours),
+    rule 2). The header is followed by one `<div class="list-group-item">` per
+    related task, in the block's row order.
+  - **What each row shows.** For one related task, in this order: the task
+    reference `#<id>`, as plain text; the task's `type` exactly as the `TaskType`
+    enum spells it (see `MODELS.md § Enums`), as plain text and not as a badge;
+    the task's `title`, as a link; and the task's `status` as a badge whose text is
+    the value exactly as the `TaskStatus` enum spells it and whose colour is the
+    variant the task status mapping assigns to that value in
+    [Status, Priority, and Severity Badge Colours](#status-priority-and-severity-badge-colours).
+  - **The title is a link.** The title of each row is one `<a>` element whose
+    `href` is `/roadmaps/{name}/tasks/{id}`: the page of the related task, in the
+    same roadmap, built only from the validated roadmap segment of the request path
+    and the related task's integer `id`, never from text an author wrote. The link
+    carries no `target` and no `rel`, exactly as the task-reference links of the
+    **Details card** do.
+  - **Empty block.** A block that lists no task shows, after its header, one line
+    in the secondary text colour (`text-secondary`) reading exactly `None`, in
+    place of the rows. The block, its header, and its count badge `0` are still
+    rendered.
+  - **The Details card is unchanged.** The card adds a presentation of the related
+    tasks; it does not replace the `Subtasks`, `Depends on`, and `Blocks` fields of
+    the **Details card**, which keeps its thirteen fields.
+- **Comments card.** The last card of the main column, after the
+  **Relationships card**, presents the task's
   comments — the task's work log — as a chronological timeline. The fields of a
   comment are defined for the `TaskComment` model in `MODELS.md § Task Comment`;
   the page does not redefine them. The card is the Comments card of the Roadmap
@@ -2753,15 +2806,16 @@ how the `rmp web` process itself terminates.
   every comment `body` (see [Frontend Rules](#frontend-rules), rules 1 and 7, and
   [Security and Constraints](#security-and-constraints), rule 7). A task `title`
   containing HTML markup therefore renders as visible characters, in the page
-  header and in the document title alike.
+  header, in the document title, and in a row of another task's
+  **Relationships card** alike.
 - **Read-only.** The page renders data only. It contains no form, no button, and
   no link that submits a change; there is no edit affordance of any kind, and no
   input other than the disabled checkbox of a rendered Markdown task-list item,
   which can be neither checked nor unchecked (see
   [Markdown Rendering](#markdown-rendering), rule 3). Its links — the back link,
-  the sprint link, the task-reference links of the Details card, and the links of
-  rendered Markdown — only navigate. Comments are
-  displayed, never created, edited, or deleted from the web interface, and the
+  the sprint link, the task-reference links of the Details card, the title links
+  of the Relationships card, and the links of rendered Markdown — only navigate.
+  Comments are displayed, never created, edited, or deleted from the web interface, and the
   `rmp` CLI remains the sole write path (see
   [Security and Constraints](#security-and-constraints)).
 - **Read cost.** The page issues a fixed number of read queries, whatever the task
@@ -2776,13 +2830,20 @@ how the `rmp web` process itself terminates.
   4. only when that resolution finds a sprint, the sprint itself and its member
      tasks in `sprint_tasks` position order (see
      `DATABASE.md § List Sprint Tasks Ordered by Position`), the reads the Roadmap
-     Sprint Page issues for its own sprint.
+     Sprint Page issues for its own sprint;
+  5. one for the related tasks of the **Relationships card**: the `id`, `type`,
+     `title`, and `status` of every task whose `id` is in the task's `depends_on`
+     or `blocks` field and of every task whose `parent_task_id` is the task's
+     `id`, through `DATABASE.md § List the Related Tasks of One Task`, issued
+     whatever the task's relationships.
 
-  That is at most five queries, and three for a task that belongs to no sprint.
+  That is at most six queries, and four for a task that belongs to no sprint.
   The position and the progress of the **Sprint card** are computed in memory over
-  the member tasks already read. No query is issued per comment or per member
-  task, so the number of queries does not grow with the number of comments, of
-  member tasks, or of the roadmap's tasks. The page reads the comment bodies of
+  the member tasks already read, and the three blocks of the **Relationships
+  card** are formed in memory from the related tasks already read. No query is
+  issued per comment, per member task, or per related task, so the number of
+  queries does not grow with the number of comments, of member tasks, of related
+  tasks, or of the roadmap's tasks. The page reads the comment bodies of
   this one task and of no other (see
   [Tasks and Sprints from SQLite](#tasks-and-sprints-from-sqlite)).
 - **Path parameters.** `{name}` is validated against the roadmap-name rules
@@ -5149,7 +5210,8 @@ re-presents an earlier, now-stale response in its place.
    `DOING` and `CLOSED` columns reordered by `started_at` and `closed_at`
    descending — again with no further query per column and none per card (see
    [Sprint Detail Sub-Template](#sprint-detail-sub-template)); the task page
-   reads that task, its comments, its sprint membership, and — when it belongs to
+   reads that task, its comments, the tasks related to it, its sprint membership,
+   and — when it belongs to
    a sprint — that sprint and its member tasks, a fixed number of queries (see
    [Roadmap Task Page](#roadmap-task-page), **Read cost**); the
    audit log page reads the
@@ -7116,7 +7178,8 @@ experience is the baseline that larger viewports enhance.
 11. **Usable task page on narrow screens.** The roadmap task page lays its cards
     out in two columns at Tabler's `lg` breakpoint (`992px`) and wider, and below
     it stacks them into one column: the Sprint card and the Details card first,
-    then the four Markdown field cards, then the Comments card (see
+    then the four Markdown field cards, then the Relationships card, then the
+    Comments card (see
     [Roadmap Task Page](#roadmap-task-page), **Layout**). At every viewport width
     the page produces no horizontal overflow (rule 2), including between `992px`
     and `1056px`, where the side column is narrowest: the Details card's datagrid
@@ -8497,7 +8560,7 @@ Rules:
     read-only nature of the interface and the content shown are unchanged (see
     [UI Framework](#ui-framework), rule 11).
 64. The task page renders the task's comments as a timeline in its Comments card,
-    placed after the `Completion summary` card and last in the main column. For a
+    placed after the `Relationships` card and last in the main column. For a
     task with comments, the card contains a `<ul class="timeline">` whose
     `<li class="timeline-event">` items appear oldest first, in the same order
     `rmp task comment-list` returns for that task, and every comment of the task is
@@ -10514,22 +10577,25 @@ Rules:
     `ellipsis`. The datagrid
     carries no `ID`, `Title`, or `Status` field, because the page header states
     them (see [Roadmap Task Page](#roadmap-task-page), **Details card**).
-225. **The long fields and the comments fill the main column, in order.** The
+225. **The long fields, the relationships, and the comments fill the main
+    column, in order.** The
     task page's page body holds one `row row-cards` of two columns. The first in
     the document carries `col-12 col-lg-4` and `order-lg-last` and holds the
     Sprint card followed by the Details card; the second carries `col-12 col-lg-8`
     and holds, in this order, the cards titled `Functional requirements`,
     `Technical requirements`, `Acceptance criteria`, and `Completion summary`,
-    followed by the Comments card, which is the last card of the column. Each of
+    followed by the card titled `Relationships`, followed by the Comments card,
+    which is the last card of the column. Each of
     the four field cards is present for every task, a field that is empty or null
     showing the em dash. In a browser at a viewport width of `1440px`, the side
     column's left edge lies to the right of the main column's right edge (see
     [Roadmap Task Page](#roadmap-task-page), **Layout**).
 226. **The task page's read cost is fixed.** An instrumented count of the queries
-    the task page issues is at most five for a task that belongs to a sprint and
-    three for a task that belongs to no sprint, and it is the same for a task with
-    no comment and for a task with fifty, and for a sprint of one member task and
-    a sprint of fifty. The page issues exactly one comment-listing query, for this
+    the task page issues is at most six for a task that belongs to a sprint and
+    four for a task that belongs to no sprint, and it is the same for a task with
+    no comment and for a task with fifty, for a sprint of one member task and
+    a sprint of fifty, and for a task with no related task and for a task with
+    twelve dependencies, twelve dependants, and twelve subtasks. The page issues exactly one comment-listing query, for this
     task's comments, and no comment query for any other task. Serving the page
     produces no audit-log entry (Acceptance Criterion 20 continues to hold; see
     [Roadmap Task Page](#roadmap-task-page), **Read cost**).
@@ -10538,7 +10604,8 @@ Rules:
     `acceptance_criteria` holds a table of twelve columns, whose `depends_on`
     lists twelve tasks, and which belongs to a sprint, the page produces no
     horizontal overflow of `<body>`; the two columns stack into one, so the Sprint
-    card, the Details card, the four field cards, and the Comments card appear from
+    card, the Details card, the four field cards, the Relationships card, and the
+    Comments card appear from
     top to bottom in that order, each spanning the width of the page body; the
     title wraps within the page header; and the table scrolls horizontally inside
     its own box. The `Back to tasks` link and the Sprint card's sprint link each
@@ -11629,6 +11696,34 @@ Rules:
     request for the same roadmap's graph with the default query is answered
     HTTP `200` (see [Query-Bar Error Handling](#query-bar-error-handling),
     rule 16, and `GRAPH.md § Received Result Ceiling`, rule 4).
+311. **The task page's Relationships card lists the related tasks in three
+    blocks.** In a roadmap named `payments`, task `40` depends on tasks `12`
+    and `7`, tasks `51` and `44` depend on task `40`, and tasks `63` and `58`
+    have `parent_task_id` `40`, while task `58` has a subtask of its own, task
+    `70`; task `90` depends on no task, no task depends on it, and it has no
+    subtask. The page of task `40` holds exactly one element carrying
+    `data-role="task-relationships-card"`; it is a Tabler `card`, placed after
+    the `Completion summary` card and before the Comments card, and its
+    `card-header` holds a `card-title` reading `Relationships`. The card body
+    holds exactly three `list-group` elements, whose `list-group-header`
+    elements read, in this order, `Blocks`, `Depends`, and `Sub-tasks`, each
+    followed by a badge carrying `bg-secondary-lt` whose text is `2`. The rows
+    of `Blocks` are tasks `44` and `51`, and those of `Depends` tasks `7` and
+    `12`, each in the order the task's `blocks` and `depends_on` fields list
+    them; the rows of `Sub-tasks` are tasks `58` and `63`, in `id` ascending
+    order, and task `70` appears in no block. Each row holds, in this order,
+    the text `#<id>`; the task's `type` exactly as the `TaskType` enum spells
+    it, not as a badge; the task's `title` as an `<a>` element whose `href` is
+    `/roadmaps/payments/tasks/<id>` and which carries no `target` and no `rel`;
+    and a badge whose text is the task's `status` and whose colour class is the
+    one the task status mapping assigns to that value (see
+    [Status, Priority, and Severity Badge Colours](#status-priority-and-severity-badge-colours)).
+    On the page of task `90` the card is present, each of the
+    three blocks is rendered with its header and a badge whose text is `0`, and
+    each block holds one element carrying `text-secondary` whose text is exactly
+    `None` and no row. The Details card of both pages still holds its thirteen
+    fields (see [Roadmap Task Page](#roadmap-task-page), **Relationships
+    card**).
 
 ## See Also
 
