@@ -23,10 +23,14 @@ This skill is **transversal**: it is installed at the user-profile level because
 it serves every project, not one. On each invocation it operates on the *current*
 project's graph and model.
 
-> **Contract baseline: rmp 1.22.0.** The graph command was rebuilt as a
-> server/client pair in the 1.17 line. If `rmp --version` reports older, or a
-> behaviour here disagrees with the binary, **the binary wins** — run
-> `rmp --ai-help` and correct this skill.
+> **Contract baseline: rmp 1.22.0, graph engine GoGraph v0.18.0.** The graph
+> command was rebuilt as a server/client pair in the 1.17 line. Released 1.22.0
+> binaries are built against GoGraph v0.17.2; builds from later sources are built
+> against v0.18.0, which widens the schema and Cypher surface described here.
+> `go version -m "$(command -v rmp)" | grep GoGraph` names the engine a binary is
+> built against. If `rmp --version` reports older, or a behaviour here disagrees
+> with the binary, **the binary wins** — run `rmp --ai-help` and correct this
+> skill.
 
 ## Cardinal rule: never guess
 
@@ -313,17 +317,21 @@ statement alone:
   or earlier. Hazards 2, 3 and 4 below are real on them: a write lands on the
   wrong relationship or nowhere, or a read-back misleads.
 - **rmp 1.19.0, 1.20.0, 1.21.0 and 1.22.0**, all built against GoGraph v0.17.2, and **any build
-  against GoGraph v0.16.0 or later** direct every relationship write to the relationship the
-  statement bound. Hazard 1 remains; hazards 2, 3 and 4 do not
+  against GoGraph v0.16.0 or later** — v0.18.0 included — direct every relationship write to the
+  relationship the statement bound. Hazard 1 remains; hazards 2, 3 and 4 do not
   occur.
-- **Telling them apart:** a graph directory last served by a GoGraph v0.16.0
-  or later build holds `wal.control` (`references/cli.md` § Storage & side effects), and an older build
-  refuses such a directory. When the engine is unknown, use the forms marked
-  **safe on both engines** — they are correct either way.
+- **Telling them apart:** `go version -m "$(command -v rmp)" | grep GoGraph`
+  names the engine. On disk, a graph directory last served by a GoGraph v0.16.0
+  or later build holds `wal.control` (`references/cli.md` § Storage & side
+  effects), and an older build refuses such a directory. A store a v0.18.0 build
+  has served is refused by every earlier build as well, with the misleading
+  `wal: control file is corrupt`. When the engine is unknown, use the forms
+  marked **safe on both engines** — they are correct either way.
 
 The results below were measured against a throwaway roadmap on rmp 1.19.0,
-built against GoGraph v0.17.2. The older engine's results stated beside them
-come from earlier measurements on rmp 1.18.0 and older builds, and were not
+built against GoGraph v0.17.2; hazards 1, 2 and 3 were re-measured, unchanged,
+against GoGraph v0.18.0. The older engine's results stated beside them come
+from earlier measurements on rmp 1.18.0 and older builds, and were not
 re-measured.
 
 ### 1. `MERGE` over a pattern duplicates a relationship's endpoints (both engines)
@@ -459,28 +467,33 @@ and does not advance its stamp.
 ## Schema doctrine — constraints and indexes
 
 The engine supports real schema DDL, and `./knowledge-model.md` is where this
-skill records it. Two hard limits, both measured (`references/cli.md` has the full
-matrix):
+skill records it. The limits, measured against GoGraph v0.18.0
+(`references/cli.md` has the full matrix):
 
-- **Constraints: `IS UNIQUE` and `IS NOT NULL` only**, on a single node property.
-  UNIQUE **is enforced** — a violating write is rejected with exit 1. Composite
-  `NODE KEY`, `ASSERT exists(...)`, and type constraints are all rejected (exit 1).
-- **Indexes: single-property, node-only, hash — and therefore equality-only.**
-  `SHOW INDEXES` reports `type: hash`. A range predicate (`>`, `<`) **ignores the
-  index** and falls back to a label scan. `TEXT`/`RANGE`/`POINT`/`FULLTEXT`/
-  `LOOKUP`, composite, and relationship-property indexes are all unsupported.
-  `OPTIONS {indexType:'btree'}` is accepted and reported as `type: btree`, but
-  measured at rmp 1.19.0 (GoGraph v0.17.2) the planner used it for neither an
-  equality nor a range lookup — create the default hash index.
+- **Constraints: `IS UNIQUE`, `IS NOT NULL` and `IS :: <TYPE>` (also written
+  `IS TYPED <TYPE>`)**, each on a single node property. All three **are
+  enforced** — a violating write is rejected with exit 1; a type constraint
+  does not require the property to be present. Composite `NODE KEY`,
+  `ASSERT exists(...)` and relationship constraints are rejected (exit 1).
+- **Indexes: single-property only** (composite is rejected). Three kinds,
+  chosen with `OPTIONS {indexType:…}`: `hash` (the default; equality only),
+  `btree` (equality and range; on a relationship property the planner used it
+  for equality only), and `bsi` (integer node properties; equality and range).
+  A property index may be on a node label or on a relationship type;
+  `CREATE LOOKUP INDEX FOR ()-[r]-() ON EACH type(r)` indexes relationships by
+  type. `TEXT`/`RANGE`/`POINT`/`FULLTEXT` forms, a node `LOOKUP` index and a
+  relationship `bsi` index are rejected (exit 1).
 
 **Recommend an index from the query shapes this skill actually issues** — the
 identity lookups in `references/cypher.md` — and prove the recommendation with
 `EXPLAIN`, never assert it:
 
-| Plan for an identity lookup | Meaning |
+| Plan for a lookup | Meaning |
 |---|---|
-| `NodeByLabelScan` + `Filter` | no usable index — every node of the label is read |
-| `NodeByIndexSeek` | the index is being used |
+| `NodeByLabelScan` under a filter (`Filter` or `ColumnarFilter`) | no usable index — every node of the label is read |
+| `NodeByIndexSeek` | a hash index is being used |
+| `NodeByIndexRangeScan` | a `btree` or `bsi` index is being used, for equality or range |
+| `DirectedRelationshipIndexSeek` | a relationship property index is being used |
 
 `PROFILE` adds per-operator `rows`, `timeNs` and `dbHits` when a claim needs
 measuring rather than predicting.
@@ -548,3 +561,8 @@ Maintain the graph proactively. The update triggers are:
    form. Missing `-r` is exit 3; an unknown roadmap is exit 4.
 10. **Answer from the graph first.** If you read a file to answer, you owe the
     graph an update — that is not optional.
+11. **`CALL { … } IN TRANSACTIONS` is not atomic** (GoGraph v0.18.0). Each
+    batch commits on its own; a failed batch stops the statement, the batches
+    before it stay committed, and nothing is retried. The `Error:` line says
+    `graph batched write stopped before completing and was not retried`. Read
+    the graph back before re-running it.

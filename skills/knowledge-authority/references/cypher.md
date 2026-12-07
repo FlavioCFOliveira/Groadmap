@@ -160,13 +160,15 @@ kg "MATCH (n) RETURN count(n) AS nodes"
 kg "MATCH ()-[r]->() RETURN count(r) AS rels"
 ```
 
-**Caution — an unlabelled read can be wrong during a rollback.** On rmp 1.19.0
-(GoGraph v0.17.2), a read that scans every node without a label — the node
+**Caution — an unlabelled read can be wrong during a rollback.** On GoGraph
+v0.17.2 and v0.18.0, a read that scans every node without a label — the node
 counts and the `labels(n)` census above — may observe uncommitted state while a
-write cut by the 5-second budget is rolling back. Measured over 645 committed
-nodes: `MATCH (n) RETURN count(n)` returned 1292645, then 0, then 645 again
-within about two seconds, and the `labels(n)` census under-counted a label by 6
-in the same window; reads anchored on a label stayed correct. Do not trust such
+write cut by the 5-second budget is rolling back. Re-measured on GoGraph v0.18.0
+over 600 committed nodes: `MATCH (n) RETURN count(n)` returned 998279, then 0
+for about a second, then 600, and `MATCH (n) WHERE n.i IS NULL RETURN count(n)`
+returned 1866627; reads anchored on a label stayed correct. (On v0.17.2 the
+`labels(n)` census also under-counted a label by 6; on v0.18.0 it stayed correct
+in that run, but it scans every node, so treat it the same.) Do not trust such
 a result taken just after a budget failure: re-run it once that statement's
 rollback is over. This is an engine limitation, documented in Groadmap's
 `SPEC/GRAPH.md` § Concurrency and Recovery.
@@ -228,13 +230,18 @@ discarded**. Support is narrow — see `references/cli.md` for the measured matr
 kg "SHOW INDEXES"        # exactly one space; SHOW  INDEXES is a parse error
 kg "SHOW CONSTRAINTS"
 
-# Index: single-property, node-only, hash -> EQUALITY ONLY
+# Index: single-property; hash (default) -> EQUALITY ONLY
 kg "CREATE INDEX spec_path IF NOT EXISTS FOR (n:Spec) ON (n.path)"
 kg "DROP INDEX spec_path IF EXISTS"      # indexesRemoved: 1 when one was dropped; no counters when none existed
+# btree -> equality AND range; relationship property; relationship-type lookup
+kg "CREATE INDEX commit_date IF NOT EXISTS FOR (n:Commit) ON (n.date) OPTIONS {indexType:'btree'}"
+kg "CREATE INDEX dep_kind IF NOT EXISTS FOR ()-[r:DEPENDS_ON]-() ON (r.kind)"
+kg "CREATE LOOKUP INDEX rel_type_lookup IF NOT EXISTS FOR ()-[r]-() ON EACH type(r)"
 
-# Constraint: IS UNIQUE and IS NOT NULL are the only two kinds
+# Constraint: IS UNIQUE, IS NOT NULL and IS :: <TYPE> are the only three kinds
 kg "CREATE CONSTRAINT spec_path_uniq IF NOT EXISTS FOR (n:Spec) REQUIRE n.path IS UNIQUE"
 kg "CREATE CONSTRAINT task_id_present IF NOT EXISTS FOR (n:Task) REQUIRE n.id IS NOT NULL"
+kg "CREATE CONSTRAINT task_id_int IF NOT EXISTS FOR (n:Task) REQUIRE n.id IS :: INTEGER"
 kg "DROP CONSTRAINT spec_path_uniq IF EXISTS"
 ```
 
@@ -257,9 +264,10 @@ kg "MATCH (n:Spec) WHERE n.path IS NULL RETURN count(n) AS null_identity"
 kg "EXPLAIN MATCH (n:Spec {path:'docs/cypher.md'}) RETURN n.title"
 ```
 
-`NodeByLabelScan` + `Filter` means no usable index; `NodeByIndexSeek` means it is
-used. A range predicate (`>`, `<`) will show a label scan **even with an index**,
-because the index is a hash. When a claim needs measuring rather than predicting,
+`NodeByLabelScan` under a filter means no usable index; `NodeByIndexSeek` (hash)
+or `NodeByIndexRangeScan` (`btree`, `bsi`) means one is used. A range predicate
+(`>`, `<`) shows a label scan **even with a hash index**; it needs a `btree`
+index. When a claim needs measuring rather than predicting,
 use `PROFILE` and read `rows`, `timeNs`, `dbHits`.
 
 ## Sync after a commit — outline
@@ -291,5 +299,12 @@ carry the new commit stamp (`$PC`).
   `UNWIND` a literal list.
 - `MATCH … MATCH …` as two clauses is accepted, and is the prescribed way to bind
   two existing nodes.
+- `CALL { WITH x … }`, `COLLECT { … }`, `COUNT { … }` and `EXISTS { … }`
+  subqueries work; `CALL (x) { … }` is a parse error.
+- `CALL { … } IN TRANSACTIONS` commits batch by batch and is **not atomic**: a
+  failure leaves the earlier batches committed and is never retried
+  (`references/cli.md` § `client`).
+- Dynamic keys `SET n[k] = v` / `REMOVE n[k]` and the hints `USING INDEX` /
+  `USING SCAN` work.
 - `coalesce()` is available and useful where a label's identity key has drifted
   (e.g. `coalesce(l.name, l.id)`).

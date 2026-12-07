@@ -88,17 +88,22 @@ is not re-verification and does not advance it.
 
 ## Constraints — what the engine can enforce
 
-**The engine supports exactly two kinds, on a single node property:**
+**The engine supports exactly three kinds, on a single node property**
+(GoGraph v0.18.0; builds on an earlier engine support only the first two):
 
 | Kind | DDL | Reported type |
 |---|---|---|
 | Uniqueness | `CREATE CONSTRAINT <n> FOR (x:L) REQUIRE x.p IS UNIQUE` | `UNIQUE` |
 | Presence | `CREATE CONSTRAINT <n> FOR (x:L) REQUIRE x.p IS NOT NULL` | `NOT_NULL` |
+| Property type | `CREATE CONSTRAINT <n> FOR (x:L) REQUIRE x.p IS :: INTEGER` (or `IS TYPED INTEGER`) | `PROPERTY_TYPE`, with the type in `SHOW CONSTRAINTS`' `propertyType` column |
 
-Composite `NODE KEY`, `ASSERT exists(...)` and type constraints (`IS :: STRING`)
-are all rejected with exit 1. **UNIQUE is genuinely enforced** — a
-violating write is rejected — which makes it the strongest defence available
-against the pattern-`MERGE` duplication trap.
+Composite `NODE KEY`, `ASSERT exists(...)` and relationship constraints are all
+rejected with exit 1. **Every kind is genuinely enforced** — a violating write is
+rejected. UNIQUE is the strongest defence available against the pattern-`MERGE`
+duplication trap; a property-type constraint on an identity property is the
+defence against its other source, the same key written as `2494` and `'2494'`
+(§ The dictionaries). A property-type constraint does not require the property
+to be present; pair it with `IS NOT NULL` where presence is part of the rule.
 
 ### How to record a constraint in the model
 
@@ -134,13 +139,17 @@ say so on the entry, before proposing `IS NOT NULL`.
 
 ## Recommended indexes — derived from usage, proven by EXPLAIN
 
-**The engine's index is single-property, node-only, and hash — therefore
-equality-only.** A range predicate (`>`, `<`) ignores it and falls back to a label
-scan. A `btree` index can be declared (`OPTIONS {indexType:'btree'}`), but
-measured at rmp 1.19.0 (GoGraph v0.17.2) the planner used it for neither an equality nor a range
-lookup, so recommend the default hash index. So an index is worth recommending exactly where the skill issues an
-**equality lookup on one property**, which is what every identity lookup in
-`references/cypher.md` is.
+**Every index is single-property.** The default `hash` index serves equality
+only; a range predicate (`>`, `<`) ignores it and falls back to a label scan. A
+`btree` index (`OPTIONS {indexType:'btree'}`) serves equality and range on a node
+property, and a `bsi` index the same on an integer node property (GoGraph
+v0.18.0; on GoGraph v0.17.2 the planner used a `btree` index for neither).
+Relationship properties take a `hash` or `btree` index, and
+`CREATE LOOKUP INDEX FOR ()-[r]-() ON EACH type(r)` turns a relationship-type
+match from an all-nodes scan into a type scan (`references/cli.md`). Recommend
+the default hash index wherever the skill issues an **equality lookup on one
+property**, which is what every identity lookup in `references/cypher.md` is;
+recommend `btree` only for a range predicate the skill actually issues.
 
 ### The method — three steps, in this order
 
@@ -158,8 +167,9 @@ lookup, so recommend the default hash index. So an index is worth recommending e
    into a seek. High selectivity means the seek returns few rows. A label of 80
    nodes does not need an index however selective it is — the scan is already
    cheap.
-3. **Prove it with `EXPLAIN`**, before and after. `NodeByLabelScan` + `Filter`
-   → no usable index; `NodeByIndexSeek` → in use. Never assert a benefit that a
+3. **Prove it with `EXPLAIN`**, before and after. `NodeByLabelScan` under a
+   filter → no usable index; `NodeByIndexSeek` or `NodeByIndexRangeScan` → in
+   use. Never assert a benefit that a
    plan has not shown.
 
 **What lands in `./knowledge-model.md` is the recommendation, not the
