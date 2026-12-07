@@ -295,8 +295,8 @@ func TestSend_RetriesASerialisationConflictAndDoesNotSurfaceIt(t *testing.T) {
 			case *proto.Run:
 				if count == 1 {
 					return exchange{responses: []any{&proto.Failure{
-						Code:    conflictCode,
-						Message: "transaction has seen state which has been invalidated by applied updates",
+						Code:    outdatedCode,
+						Message: engineConflictMessage(t),
 					}}}
 				}
 				return runSuccess("s.status")
@@ -339,12 +339,12 @@ func TestSend_RetriesASerialisationConflictAndDoesNotSurfaceIt(t *testing.T) {
 // them; what changed is that no surface has to read them to find out what
 // happened.
 func TestSend_AnExhaustedRetryPolicyReportsTheConflictAsItself(t *testing.T) {
-	const diagnostic = "transaction has seen state which has been invalidated by applied updates"
+	diagnostic := engineConflictMessage(t)
 
 	server := startScriptedServer(t, func(request any, runCount int64) exchange {
 		return defaultSession(request, func(request any, _ int64) exchange {
 			if _, isRun := request.(*proto.Run); isRun {
-				return exchange{responses: []any{&proto.Failure{Code: conflictCode, Message: diagnostic}}}
+				return exchange{responses: []any{&proto.Failure{Code: outdatedCode, Message: diagnostic}}}
 			}
 			return ok()
 		}, runCount)
@@ -369,8 +369,8 @@ func TestSend_AnExhaustedRetryPolicyReportsTheConflictAsItself(t *testing.T) {
 			"says a statement failed to parse or execute, and a caller reading it would correct " +
 			"a statement that was right")
 	}
-	if sendErr.Code != conflictCode {
-		t.Errorf("code = %q, want the engine's own %q", sendErr.Code, conflictCode)
+	if sendErr.Code != outdatedCode {
+		t.Errorf("code = %q, want the engine's own %q", sendErr.Code, outdatedCode)
 	}
 	if sendErr.Diagnostic != diagnostic {
 		t.Errorf("diagnostic = %q, want the engine's own %q", sendErr.Diagnostic, diagnostic)
@@ -1323,8 +1323,10 @@ func TestIsRetriable_OnlyASerialisationConflict(t *testing.T) {
 		err  error
 		want bool
 	}{
-		{"a serialisation conflict", &SendError{Kind: FailureConflict, Code: conflictCode, retriable: true}, true},
-		{"an exhausted serialisation conflict", &SendError{Kind: FailureConflict, Code: conflictCode}, false},
+		{"a serialisation conflict", &SendError{Kind: FailureConflict, Code: outdatedCode, retriable: true}, true},
+		{"an exhausted serialisation conflict", &SendError{Kind: FailureConflict, Code: outdatedCode}, false},
+		{"a revoked snapshot", &SendError{Kind: FailureRevoked, Code: outdatedCode, retriable: true}, true},
+		{"an exhausted revoked snapshot", &SendError{Kind: FailureRevoked, Code: outdatedCode}, false},
 		{"a statement failure", &SendError{Kind: FailureStatement, Code: "Neo.ClientError.Statement.SyntaxError"}, false},
 		{"a budget failure", &SendError{Kind: FailureBudget, Code: timeoutCode}, false},
 		{"a lost connection", &SendError{Kind: FailureLost}, false},

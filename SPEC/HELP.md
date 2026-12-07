@@ -802,7 +802,9 @@ structure template as every other family but MUST additionally make several
 graph-specific behaviours explicit, because an agent cannot infer them from
 the generic template. Items 1 to 4 govern `client`, the subcommand that runs
 a statement; items 5 to 10 add the behaviours the client/server pair
-introduces.
+introduces; item 11 adds the statement that commits in batches, item 12 the
+retry exhausted on revoked snapshots, item 13 the received result ceiling,
+and item 14 the single row larger than the client accepts in one message.
 
 1. **Query input.** State that the Cypher statement comes from the `-q` /
    `--query` flag or, when the flag is absent, from standard input, and that
@@ -898,9 +900,10 @@ introduces.
     about contention does not discharge this obligation, because the
     exit-codes block is where a caller goes to learn why a command exited 1.
 
-    **It is the one cause of exit code 1 whose remedy is to run the SAME
-    statement again**, and the help MUST state that, because it is what
-    separates this cause from every other one in the block: a parse or
+    **It is one of the two causes of exit code 1 whose remedy is to run the
+    SAME statement again, item 12's being the other**, and the help MUST state
+    that, because it is what separates this cause from every other one in the
+    block but item 12's: a parse or
     execution error asks the caller to correct a broken statement, the
     statement time budget of item 4 asks it to rewrite a working one, and this
     cause asks it to change nothing. The help states the second half of the
@@ -930,6 +933,114 @@ introduces.
     `GRAPH.md § Concurrency Inside the Server`, canonical for the mechanism and
     for the remedy, and `IMPLEMENTATION.md § Retry Logic`, canonical
     for the policy whose exhaustion this reports.
+11. **The batched statement that stops before completing, for item 10's reason
+    and with the opposite remedy.** It is a further cause of exit code 1 that a
+    caller cannot infer from "a Cypher parse or execution error": a statement
+    written with `CALL { ... } IN TRANSACTIONS` commits batch by batch, so when
+    it fails the batches committed before the failure remain committed, and it
+    is the one cause of exit code 1 after which the graph is not as the
+    statement found it. The exit-code-1 line of the `client` help MUST
+    therefore name it, stating that the statement committed in batches, that it
+    stopped before completing, and that batches committed before the failure
+    remain committed. It MUST NOT claim that nothing was written, and MUST NOT
+    state a number of batches: the number belongs to the error line, which
+    carries it when the engine transmits it.
+
+    **Its remedy is to read the graph back before running the statement
+    again**, and the help MUST state it in the same terms as the published
+    error lines, because it is what separates this cause from item 10's: there
+    the caller runs the same statement again unchanged, here a re-run would
+    apply the committed batches a second time. The help states too that `rmp`
+    does not retry the statement.
+
+    It introduces no new exit code, so no line is added to either block — the
+    exit-code-1 line gains a clause, as items 4 and 10 do. The command contract
+    states the cause in a clause of the single exit-code-1 row in
+    `COMMANDS.md § Client Exit Codes`, and in two rows of
+    `COMMANDS.md § Client Error Cases`. See
+    `GRAPH.md § Error Handling and Exit Codes`, rule 13, canonical for the
+    behaviour.
+12. **The retry exhausted on revoked snapshots, for item 10's reason and with
+    a remedy of its own.** It is a further cause of exit code 1 that a caller
+    cannot infer from "a Cypher parse or execution error": the statement was
+    valid, it was read-only, and concurrent writes outpaced it until the
+    server revoked its snapshot on every attempt of the retry policy. The
+    exit-code-1 line of the `client` help MUST therefore name it, stating that
+    every attempt met a revoked snapshot and that nothing was written. It MUST
+    NOT present it as contention between writers, because the statement that
+    meets it writes nothing.
+
+    **Its remedy is to run the statement again, to narrow the read, or to run
+    it when writes are quieter**, and the help MUST state it in the same terms
+    as the published error line, because it is what separates this cause from
+    item 10's: spreading concurrent writes across distinct nodes is no remedy
+    for a statement that wrote nothing. Item 10's prohibition holds here
+    unchanged: the help MUST NOT write the retry budget's figure into its own
+    text.
+
+    It introduces no new exit code, so no line is added to either block — the
+    exit-code-1 line gains a clause, as items 4, 10 and 11 do. The command
+    contract states the cause in a clause of the single exit-code-1 row in
+    `COMMANDS.md § Client Exit Codes`, and in a row of its own in
+    `COMMANDS.md § Client Error Cases`. See
+    `GRAPH.md § Concurrency Inside the Server`, rules 3, 4 and 9, canonical
+    for the behaviour.
+13. **The received result ceiling, for item 4's reason and with a remedy that
+    bounds the result.** It is a further cause of exit code 1 that a caller
+    cannot infer from "a Cypher parse or execution error": the statement was
+    valid and it ran, and its result was larger than the client receives. The
+    exit-code-1 line of the `client` help MUST therefore name it, stating that
+    the result exceeded the received result ceiling and that nothing was
+    printed. It MUST NOT claim that nothing was written: a statement that
+    writes has committed its changes before its first row is returned, so the
+    help states, as the published line does, that any change the statement
+    made was committed.
+
+    **Its remedy is to add a `LIMIT`, or to narrow the `RETURN` to fewer or
+    smaller values**, and the help MUST state it in the same terms as the
+    published error line, because it is what separates this cause from item
+    4's: the budget asks the caller to reduce the work a statement does, and
+    this cause asks it to reduce what the statement returns. Item 10's
+    prohibition applies to this figure as it applies to the retry budget's:
+    the help MUST NOT write the ceiling's figure into its own text, and where
+    it names the figure at all it MUST render it from the declaration the
+    client and the error line read.
+
+    It introduces no new exit code, so no line is added to either block — the
+    exit-code-1 line gains a clause, as items 4, 10, 11 and 12 do. The command
+    contract states the cause in a clause of the single exit-code-1 row in
+    `COMMANDS.md § Client Exit Codes`, and in a row of its own in
+    `COMMANDS.md § Client Error Cases`. See
+    `GRAPH.md § Received Result Ceiling`, canonical for the behaviour.
+14. **The single row larger than the client accepts in one message, for item
+    13's reason and with a remedy that narrows the row.** It is a further cause
+    of exit code 1 that a caller cannot infer from "a Cypher parse or execution
+    error": the statement was valid and it ran, and one row of its result was
+    larger than the client accepts in one message. The exit-code-1 line of the
+    `client` help MUST therefore name it, stating that a single row was larger
+    than the client accepts in one message and that nothing was printed. It
+    MUST NOT claim that nothing was written, for item 13's reason: the help
+    states, as the published line does, that any change the statement made was
+    committed. It MUST NOT present the failure as a lost connection or as an
+    unknown outcome, because the client closed the connection itself and the
+    outcome is known.
+
+    **Its remedy is to narrow the `RETURN` to fewer or smaller values**, and the
+    help MUST state it in the same terms as the published error line, because
+    it is what separates this cause from item 13's: a `LIMIT` bounds the number
+    of rows, and here one row is at fault, so the help MUST NOT offer a `LIMIT`
+    as the remedy. Item 10's prohibition applies to these limits too: the help
+    MUST NOT write a figure for either per-message limit into its own text. The
+    limits belong to the engine's protocol library, and the error line carries
+    the library's own account of which limit was met and by how much at the
+    moment it is relevant.
+
+    It introduces no new exit code, so no line is added to either block — the
+    exit-code-1 line gains a clause, as items 4, 10, 11, 12 and 13 do. The
+    command contract states the cause in a clause of the single exit-code-1 row
+    in `COMMANDS.md § Client Exit Codes`, and in a row of its own in
+    `COMMANDS.md § Client Error Cases`. See
+    `GRAPH.md § Received Result Ceiling`, rule 4, canonical for the behaviour.
 
 The `graph serve` and `graph client` helps carry an `Exit codes:` block like
 every other subcommand help, listing only the codes each can emit;
@@ -1380,9 +1491,9 @@ rendered shape below fixes where they break, and the gate checks that shape apar
 from agreement.
 
 **One entry states remedies after its conditions.** `§ Graph family help
-specifics`, items 4 and 10, require the exit-code-1 entry of the `graph client`
-help to state the remedy for two of its causes. The contract carries no remedy,
-so the remedies are the help's own text: the entry is rendered from the
+specifics`, items 4, 10, 11, 12 and 13, require the exit-code-1 entry of the
+`graph client` help to state the remedy for five of its causes. The contract
+carries no remedy, so the remedies are the help's own text: the entry is rendered from the
 registry's conditions like every other entry, and the remedies follow its last
 condition in the rendered shape below. Its text is therefore its conditions, then
 one space, then the remedies, and it agrees when its normalised text begins

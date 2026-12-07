@@ -85,7 +85,7 @@ transactions, or locks. The graph layer is specified in `GRAPH.md`.
 4. Each roadmap has its own **home directory** at `~/.roadmaps/<name>/`. The directory name is the roadmap name. This directory is the container for every file the `rmp` application uses for that roadmap.
 5. Each roadmap home directory is created if absent, is owned by the user only, and uses the same `0700` permissions as the data directory; its permissions are verified on access.
 6. The roadmap's SQLite database lives inside the roadmap home directory at `~/.roadmaps/<name>/project.db` with `0600` permissions, applied and verified every time `rmp` opens the database and not only when it creates it (see `ARCHITECTURE.md § Open-Time Permission Enforcement`). Its SQLite sidecars (`project.db-wal`, `project.db-shm`) live alongside it.
-7. A roadmap home directory holds the SQLite database and its sidecars, and, once the knowledge graph is used, the `graph/` subdirectory. While a dedicated graph server is running for the roadmap it also holds that server's socket, `graph.sock` (see rule 11). It can also hold `graph-backup-<T>/` directories, mode `0700` with every file in them `0600`: `rmp graph serve` copies the graph store there before the engine converts a store in the single-file write-ahead-log format, and removes the copy once the conversion has succeeded, so one remains only after a conversion or an open that failed, or a removal that failed or never ran. `<T>` is the UTC instant of the copy in the form `YYYYMMDDTHHMMSSZ`, and a backup is not part of the store (see `GRAPH.md § Graph Store Format Migration`). The directory is the designated location for per-roadmap artefacts; additional file types may be added without changing this layout.
+7. A roadmap home directory holds the SQLite database and its sidecars, and, once the knowledge graph is used, the `graph/` subdirectory. While a dedicated graph server is running for the roadmap it also holds that server's socket, `graph.sock` (see rule 11). It can also hold `graph-backup-<T>/` directories, mode `0700` with every file in them `0600`: `rmp graph serve` copies the graph store there before the engine converts a store in an earlier on-disk format, and removes the copy once the conversion has succeeded, so one remains only after a conversion or an open that failed, or a removal that failed or never ran. `<T>` is the UTC instant of the copy in the form `YYYYMMDDTHHMMSSZ`, and a backup is not part of the store (see `GRAPH.md § Graph Store Format Migration`). The directory is the designated location for per-roadmap artefacts; additional file types may be added without changing this layout.
 8. The knowledge graph for a roadmap is stored in the subdirectory `~/.roadmaps/<name>/graph/` (mode `0700`; every directory below it is `0700` and every file below it `0600`, see `GRAPH.md § Persistence Layout`, rule 4), created by `rmp graph serve` when it starts for a roadmap that has none, and by nothing else (see `GRAPH.md § Server Startup`, step 1). It is a directory because the GoGraph backing store persists through an on-disk snapshot plus a write-ahead log; after the first fold of the write-ahead log, the directory also contains a `snapshot/` subdirectory (see `GRAPH.md § Synchronous Checkpoint on Write`). The directory also holds `write.lock`, the advisory lock file Groadmap itself maintains to serialise access to the store (see `GRAPH.md § Concurrency and Recovery`). Apart from that lock file, the internal layout is owned by GoGraph and is opaque to Groadmap. The graph store is the canonical subject of `GRAPH.md`; see `GRAPH.md § Persistence Layout`.
 9. Roadmap enumeration considers the immediate **subdirectories** of `~/.roadmaps/` (one directory per roadmap), not files at the top level. A roadmap is identified by the presence of `project.db`; neither the optional `graph/` subdirectory nor the optional `graph.sock` socket constitutes a roadmap on its own. Enumeration considers only a subdirectory whose name satisfies every rule of `COMMANDS.md § Roadmap Name Validation`; a subdirectory whose name breaks any of them is not a roadmap, whether or not it holds a `project.db`, and enumeration skips it silently, without a warning, without reading it, and without changing it. `rmp roadmap list` and the roadmap index of `rmp web` enumerate under this one rule (`COMMANDS.md § List Roadmaps`, `WEB.md § Roadmap Index Page`).
 10. **No symbolic links for the data directory or a roadmap home directory.** Neither the data directory `~/.roadmaps/` nor any roadmap home directory `~/.roadmaps/<name>/` may be a symbolic link. When creating, opening, or migrating a roadmap directory, `rmp` MUST refuse to follow a symbolic link: if `~/.roadmaps/` is a symlink, or if the resolved `~/.roadmaps/<name>/` path is a symlink (rather than a real directory), the operation fails with an error (`utils.ErrDatabase`, exit code 1) instead of following the link. This prevents an attacker from redirecting `project.db` writes outside the data directory and prevents `rmp` from applying its `0700`/`0600` permission changes to a directory or file outside `~/.roadmaps/` reached through a link (CWE-59, link following). The startup layout-migration sweep applies the same rule: a `.db`-named top-level symbolic link is never a migration candidate and is left untouched (see `ARCHITECTURE.md § Filesystem Layout Migration`, Edge Cases).
@@ -595,9 +595,9 @@ version is written. The risk analysis and required mitigations are in
 ### 8. internal/graphstore/ and the graph store's lifecycle
 
 - Owns the lifecycle of a roadmap's GoGraph store, and only that: taking the
-  directory's exclusive advisory lock, backing up a store still in the
-  single-file write-ahead-log format before it is opened, opening the store
-  through recovery, opening
+  directory's exclusive advisory lock, backing up a store still in an earlier
+  on-disk format before it is opened, opening the store through recovery, which
+  converts such a store before it returns, opening
   the write-ahead-log writer, wrapping both in the transactional store,
   constructing the Cypher engine over it, taking the synchronous checkpoint, and
   releasing everything in the one safe order. The behaviour is specified in
@@ -881,7 +881,7 @@ The canonical set of sentinel errors is defined exclusively in `internal/utils/e
 | `utils.ErrNoRoadmap` | 3 | No roadmap selected and none provided via `-r` |
 | `utils.ErrDatabase` | 1 | A failure of a roadmap's SQLite database: its content, its schema, a statement against it, or the `project.db` file itself |
 | `utils.ErrIO` | 1 | A stream, socket, file, or directory the CLI reads or writes that is not a roadmap's database |
-| `utils.ErrGraphEngine` | 1 | A statement reached the graph engine and did not complete there |
+| `utils.ErrGraphEngine` | 1 | A statement reached the graph engine and did not complete there, or returned a result larger than the client receives |
 | `utils.ErrGraphStore` | 1 | The roadmap's graph store, its directory, or its exclusive access lock |
 | `utils.ErrGraphServer` | 1 | The graph server, its socket, or the connection to it |
 | `utils.ErrValidation` | 6 | Value out of allowed range or invalid enum value |
@@ -917,9 +917,15 @@ do not settle on their own, so the specification fixes them here.
    carries exactly one of them:
 
    - `utils.ErrGraphEngine` — the statement reached the graph engine and did not
-     complete there. The engine refused it, the statement time budget cut it, or
-     every attempt of its retry policy lost a serialisation conflict. What the
-     reader must act on is the statement: correct it, narrow it, or run it again.
+     complete there, or completed with a result larger than the client receives.
+     The engine refused it, the statement time budget cut it, every attempt of
+     its retry policy lost a serialisation conflict, every attempt met a snapshot
+     the engine revoked under concurrent writes, the result it returned
+     exceeded the received result ceiling, or a single row of that result was
+     larger than the client accepts in one message
+     (`GRAPH.md § Received Result Ceiling`).
+     What the reader must act on is the statement: correct it, narrow it, or run
+     it again.
    - `utils.ErrGraphStore` — the roadmap's graph store, the directory it lives
      in, or the exclusive advisory lock over it. The store could not be opened,
      recovered, read or written; or the lock could not be taken within the
@@ -1050,8 +1056,8 @@ Each layer of the stack has a designated wrapping responsibility:
 | `internal/web/` | A listener that cannot be bound, or that stops accepting once the server is serving | `utils.ErrIO` |
 | `internal/commands/`, `internal/models/` | A failed read of standard input | `utils.ErrIO` |
 | `internal/graphstore/`, `internal/graphlock/` | Any graph store, graph directory or store-lock failure | `utils.ErrGraphStore` |
-| `internal/graphserve/`, `internal/graphclient/` | Any graph server, socket or connection failure | `utils.ErrGraphServer` |
-| `internal/commands/` | A statement the graph engine refused, cut, or lost to a conflict | `utils.ErrGraphEngine` |
+| `internal/graphserve/`, `internal/graphclient/` | Any graph server, socket or connection failure, except the two closes the client makes itself — on the received result ceiling and on a single message larger than it accepts — which carry `utils.ErrGraphEngine` (`GRAPH.md § Received Result Ceiling`; `GRAPH.md § Error Handling and Exit Codes`, rules 14 and 15) | `utils.ErrGraphServer` |
+| `internal/commands/` | A statement the graph engine refused, cut, lost to a conflict, or whose snapshot it revoked, or whose result exceeded the received result ceiling or carried a single row larger than the client accepts in one message | `utils.ErrGraphEngine` |
 | `internal/commands/` | Field length exceeded | `utils.ErrFieldTooLarge` |
 | `internal/commands/` | Missing required flag | `utils.ErrRequired` |
 | `internal/commands/` | Invalid flag value / enum | `utils.ErrValidation` or `utils.ErrInvalidInput` |
@@ -1160,7 +1166,7 @@ These two subcommands are the whole of the `graph` command, so this section is t
 | Exit Code | Sentinel | Cause |
 |-----------|----------|-------|
 | `0` | — | The server started, served, and was stopped by `SIGINT` or `SIGTERM`. The drain completed or its bound expired; in both cases every acknowledged commit is durable. |
-| `1` | `utils.ErrGraphStore` | The store could not be opened or recovered; or its recovery returned no error but did not replay the log cleanly, so the write-ahead log was left unchanged and the store was not served; or, found in the single-file write-ahead-log format, it could not be backed up before its conversion, and was neither opened nor converted; or its exclusive advisory lock could not be taken within the bounded wait, which is what refuses a second server against the same roadmap. |
+| `1` | `utils.ErrGraphStore` | The store could not be opened or recovered; or its recovery returned no error but did not replay the log cleanly, so the write-ahead log was left unchanged and the store was not served; or, found in an earlier on-disk format, it could not be backed up before its conversion, and was neither opened nor converted; or its exclusive advisory lock could not be taken within the bounded wait, which is what refuses a second server against the same roadmap. |
 | `1` | `utils.ErrGraphServer` | The resolved socket path is longer than the platform allows, whether it was derived from the roadmap or supplied through `--socket`; or the socket could not be bound; or a live server already answers on the resolved socket; or, while serving, a statement was refused with the engine's fail-stop error, and the server shut down without a shutdown checkpoint. |
 | `2` | `utils.ErrInvalidInput` | An unknown flag, or a positional argument: the subcommand accepts none. |
 | `2` | `utils.ErrRequired` | `--socket` was supplied with an empty value. |
@@ -1174,7 +1180,7 @@ These two subcommands are the whole of the `graph` command, so this section is t
 |-----------|----------|-------|
 | `0` | — | The statement was sent to a server, ran, and its result was written to stdout. |
 | `1` | `utils.ErrGraphServer` | The resolved socket path is longer than the platform allows, so no server can be listening there; or no server is listening for the roadmap; or a server could not be reached through the socket; or the connection was lost, or went unanswered, after the statement was sent; or a value the server returned could not be mapped onto the published result shape. |
-| `1` | `utils.ErrGraphEngine` | The statement failed to parse or execute in the engine; or it exhausted the statement time budget; or every attempt of its retry policy lost a serialisation conflict. |
+| `1` | `utils.ErrGraphEngine` | The statement failed to parse or execute in the engine; or it exhausted the statement time budget; or every attempt of its retry policy lost a serialisation conflict; or every attempt of its retry policy met a revoked snapshot; or it committed in batches and stopped before completing, with the batches committed before the failure remaining committed; or the result it returned exceeded the 256 MiB received result ceiling, so nothing was printed; or a single row of the result it returned was larger than the client accepts in one message, so nothing was printed. |
 | `2` | `utils.ErrRequired` | No statement supplied, or `--socket` supplied with an empty value. |
 | `2` | `utils.ErrInvalidInput` | An unknown flag, or a positional argument: the subcommand accepts none. |
 | `3` | `utils.ErrNoRoadmap` | No roadmap selected and none provided via `-r`. |

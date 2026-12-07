@@ -66,6 +66,7 @@ Three consequences follow, and they hold for every table and every code block in
 | `<sentinel>` | The sentinel text of the failure class the surface reports, in the one published string whose sentinel varies by surface, resolved by `§ Entity Identifier Range (All Positional Ids and --entity-id)`. |
 | `<detail>` | Text at the end of a line whose wording the line does not fix. It is usually the diagnostic of a component other than `rmp` — the operating system, or the SQLite driver — and it may carry context `rmp` writes ahead of that diagnostic, or be a description `rmp` composes where one line stands for more than one message. A section that publishes a line carrying `<detail>` may state what it carries in that line. Nothing follows it. |
 | `<engine diagnostic>` | The Cypher engine's own diagnostic text. Not specified here. |
+| `<protocol diagnostic>` | The text of the error the Bolt protocol library of the engine's module returns when a message the client reads exceeds that library's limit on one message or its decoder's budget for one message. Not specified here. `GRAPH.md § Received Result Ceiling`, rule 4, names the two limits. |
 | `<socket>` | The filesystem path of a graph server's Unix domain socket, as the invocation resolved it: the default derived from the roadmap, or the value of `--socket`. Resolved by `GRAPH.md § Socket Path and Permissions`. |
 | `<path>` | The absolute path at which `rmp` addresses the file a message names. The section that publishes the line names the file. |
 | `<version>` | The target schema version of the migration a message names, in its dotted form, such as `1.13.0`. |
@@ -4338,7 +4339,7 @@ client sends fails or succeeds inside a session and never changes them.
 | Exit Code | Cause |
 |-----------|-------|
 | 0 | The server started, served, and was stopped by `SIGINT` or `SIGTERM`. It drained, checkpointed, released the store lock, and removed its socket. |
-| 1 | The graph store could not be opened or recovered, or, found in the single-file write-ahead-log format, could not be backed up before its conversion, or its exclusive lock could not be taken within the bounded wait, which is what refuses a second server against the same roadmap (`utils.ErrGraphStore`); or the socket could not be bound, or a live server already answers on the resolved socket (`utils.ErrGraphServer`). |
+| 1 | The graph store could not be opened or recovered, or, found in an earlier on-disk format, could not be backed up before its conversion, or its exclusive lock could not be taken within the bounded wait, which is what refuses a second server against the same roadmap (`utils.ErrGraphStore`); or the socket could not be bound, or a live server already answers on the resolved socket (`utils.ErrGraphServer`). |
 | 2 | Unknown flag, or an unexpected positional argument (`utils.ErrInvalidInput`); or `--socket` supplied with an empty value (`utils.ErrRequired`). |
 | 3 | No roadmap selected and none provided via `-r` (`utils.ErrNoRoadmap`). |
 | 4 | Selected roadmap does not exist (`utils.ErrNotFound`). |
@@ -4371,15 +4372,20 @@ server already owns is refused by the socket probe instead.
 `GRAPH.md § Server Startup` fixes the order in which the two checks run and why
 that order is the one that keeps the incumbent's socket safe.
 
-**A store in the earlier on-disk format is backed up before it is converted.**
-When the roadmap's graph store still keeps its write-ahead log in the single-file
-format, the server copies the store to `~/.roadmaps/<name>/graph-backup-<T>/`,
-`<T>` being the UTC instant of the copy in the form `YYYYMMDDTHHMMSSZ`, before it
-opens the store, and the engine converts the store one way during that open.
+**A store in an earlier on-disk format is backed up before it is converted.**
+When the roadmap's graph store is still in an earlier on-disk format — the
+single-file write-ahead-log format, or the earlier relationship-property format —
+the server copies the store to `~/.roadmaps/<name>/graph-backup-<T>/`, `<T>` being
+the UTC instant of the copy in the form `YYYYMMDDTHHMMSSZ`, before it opens the
+store, and the engine converts the store one way during that open, folding its
+history before the open returns.
 Once the conversion has succeeded and the store is open, the server removes that
 backup and reports the removal on stderr; a failure to remove it is reported and
 does not stop the server. A build pinned to an earlier engine cannot open the
-converted store, and after a successful conversion there is no way back to one.
+converted store, and after a successful conversion there is no way back to one;
+such a build reports the refusal with the open-or-recovery line below, whose
+detail can name a corrupt write-ahead-log control file although nothing is
+damaged.
 When the conversion or the open fails, the backup is kept, its path is reported,
 and restoring it by hand is the way back, losing every write made after the copy.
 `GRAPH.md § Graph Store Format Migration` is canonical for the detection, the
@@ -4406,7 +4412,7 @@ several servers, one per roadmap, each on its own socket.
 | Socket could not be bound | 1 | The bind line of `§ Graph Server Socket Error Lines` |
 | Graph store open/recovery failure | 1 | "Error: graph store error: graph store unavailable: <detail>" |
 | The recovery returned no error but did not replay the log cleanly; the write-ahead log was left unchanged and the store was not served (`GRAPH.md § Concurrency and Recovery`) | 1 | "Error: graph store error: graph store recovery was not clean; the write-ahead log was left unchanged and the store was not served: <detail>" |
-| The store is in the single-file write-ahead-log format and its backup could not be completed; the store was neither opened nor converted (`GRAPH.md § Graph Store Format Migration`, rule 7) | 1 | "Error: graph store error: graph store backup failed; the store was not migrated: <detail>" |
+| The store is in an earlier on-disk format and its backup could not be completed; the store was neither opened nor converted (`GRAPH.md § Graph Store Format Migration`, rule 7) | 1 | "Error: graph store error: graph store backup failed; the store was not migrated: <detail>" |
 | While serving, a statement is refused with the engine's fail-stop error; the server shut down without a shutdown checkpoint (`GRAPH.md § Server Diagnostics on Stderr`) | 1 | "Error: graph server error: the graph engine fail-stopped and refuses every statement; the server has shut down. Restart rmp graph serve to rebuild the indexes from the store." |
 
 ### Client Options
@@ -4483,7 +4489,7 @@ This section does not restate them.
 | Exit Code | Cause |
 |-----------|-------|
 | 0 | The statement was sent to a server, ran, and its result was written to stdout. |
-| 1 | No server is listening for the roadmap; or a server could not be reached through the socket; or the connection was lost, or went unanswered, after the statement was sent; or a value the server returned could not be mapped onto the published result shape (`utils.ErrGraphServer`, see `DATA_FORMATS.md § Graph Client Result`, rule 3). Or the statement failed to parse or execute in the engine, or wrote a field the engine refused as too long for its durable format, or exhausted the 5-second statement time budget, or every attempt of the retry policy lost a serialisation conflict (`utils.ErrGraphEngine`). |
+| 1 | No server is listening for the roadmap; or a server could not be reached through the socket; or the connection was lost, or went unanswered, after the statement was sent; or a value the server returned could not be mapped onto the published result shape (`utils.ErrGraphServer`, see `DATA_FORMATS.md § Graph Client Result`, rule 3). Or the statement failed to parse or execute in the engine, or wrote a field the engine refused as too long for its durable format, or exhausted the 5-second statement time budget, or every attempt of the retry policy lost a serialisation conflict, or every attempt of the retry policy met a revoked snapshot, or committed in batches and stopped before completing, leaving the batches committed before the failure committed, or returned a result larger than the 256 MiB received result ceiling, so nothing was printed, or returned a single row larger than the client accepts in one message, so nothing was printed (`utils.ErrGraphEngine`). |
 | 2 | No statement supplied: `--query` absent and standard input empty, whitespace only, or a terminal; or `--query` present with an empty, whitespace-only, or absent value; or `--socket` supplied with an empty value (`utils.ErrRequired`). |
 | 2 | A positional argument was supplied. `graph client` accepts none: a bare Cypher statement on the command line, or any other token that is neither a flag nor a flag's value, is refused (`utils.ErrInvalidInput`). See `GRAPH.md § No Positional Query: A Stray Token Is Refused`. |
 | 3 | No roadmap selected and none provided via `-r` (`utils.ErrNoRoadmap`). |
@@ -4528,6 +4534,18 @@ the statement again, and to spread concurrent writes across distinct nodes, whic
 is what removes the collisions rather than moving the point at which they start
 (`GRAPH.md § Concurrency Inside the Server`, rule 8).
 
+**A revoked snapshot is retried too, and its exhaustion has a line of its own.**
+A read-only statement that concurrent writes outpace can have its snapshot
+revoked by the server, which reports that under the same failure code as a lost
+conflict. The client re-sends it under the same retry policy, because it wrote
+nothing and a retry takes a fresh snapshot, and tells the two conditions apart by
+the message the server forwards
+(`GRAPH.md § Concurrency Inside the Server`, rules 3 and 4). When every attempt
+meets a revoked snapshot, the client writes the revoked-snapshot line
+`§ Client Error Cases` publishes, not the conflict line: spreading writes is no
+remedy for a statement that wrote nothing. The remedy that line names is to run
+the statement again, to narrow the read, or to run it when writes are quieter.
+
 **The statement runs under a 5-second time budget.** The server is the end that
 enforces it, and the client keeps a later deadline of its own purely as a backstop
 against a server that answers nothing, so that a statement which committed just
@@ -4536,6 +4554,18 @@ the budget genuinely cut fails with exit code 1 and the budget line
 `§ Client Error Cases` publishes;
 `GRAPH.md § Server Resolution`, rule 7, is canonical for the two deadlines and for
 why they differ.
+
+**The result is received in batches of 1000 rows, and at most 256 MiB of it.**
+The client pulls the result from the server a batch at a time and counts the
+bytes of the records it receives. A result that exceeds 256 MiB is not printed
+in part: the client stops receiving it, writes nothing to stdout, and fails with
+exit code 1 and the ceiling line `§ Client Error Cases` publishes. The remedy is
+to bound the result — add a `LIMIT`, or narrow the `RETURN` to fewer or smaller
+values. A statement that writes and returns rows is bound by the ceiling too, and
+its changes are already committed when the ceiling is reached, which the line
+says. The ceiling is fixed and no flag changes it.
+`GRAPH.md § Received Result Ceiling` is canonical for what is counted and for
+how the reception ends.
 
 ### Client Error Cases
 
@@ -4558,6 +4588,11 @@ why they differ.
 | The engine refuses a field the statement writes as too long for its durable format: see the note below | 1 | "Error: graph engine error: graph field too long; nothing was written. Shorten the field the engine names: <engine diagnostic>" |
 | Statement cancelled for exhausting the 5-second statement time budget | 1 | "Error: graph engine error: graph query exceeded the 5s statement time budget; nothing was written. Narrow the statement — add a label, an indexed property filter, or a LIMIT — or split it into smaller statements." |
 | Every attempt of the retry policy lost a serialisation conflict | 1 | "Error: graph engine error: graph write conflict: another writer committed first on every attempt within the 2.5s retry budget; nothing was written. The statement is valid — run it again, and spread concurrent writes across distinct nodes." |
+| Every attempt of the retry policy met a revoked snapshot: concurrent writes outpaced the read-only statement | 1 | "Error: graph engine error: graph read snapshot revoked: concurrent writes outpaced the read and its snapshot was revoked on every attempt within the 2.5s retry budget; nothing was written. The statement is valid — run it again, narrow the read, or run it when writes are quieter." |
+| A statement that commits in batches (`CALL { ... } IN TRANSACTIONS`) stopped before completing, and the engine's diagnostic states how many batches remain committed | 1 | "Error: graph engine error: graph batched write stopped before completing and was not retried; N batch(es) committed before the failure remain committed. Read the graph back before running the statement again: <engine diagnostic>" |
+| A statement that commits in batches stopped before completing, and the engine's diagnostic does not state how many batches remain committed | 1 | "Error: graph engine error: graph batched write stopped before completing and was not retried; some batches may have been committed before the failure, and their number is unknown. Read the graph back before running the statement again: <engine diagnostic>" |
+| The result the statement returns exceeds the 256 MiB received result ceiling, so the client stops receiving it | 1 | "Error: graph engine error: graph result exceeded the 256 MiB received result ceiling; nothing was printed, and any change the statement made was committed. Add a LIMIT, or narrow the RETURN to fewer or smaller values." |
+| A single message of the statement's answer, in practice one row of its result, exceeds the protocol library's limit on one message or its decoder's budget for one message, so the client closes the connection | 1 | "Error: graph engine error: graph result has a single row larger than the client accepts in one message; nothing was printed, and any change the statement made was committed. Narrow the RETURN to fewer or smaller values: <protocol diagnostic>" |
 
 The parse/execution row carries the engine's own diagnostic after
 `graph query failed: `. The part `rmp` fixes is everything up to and including
@@ -4585,20 +4620,80 @@ nothing else.** Every statement crosses a server, and the pinned engine's server
 gives this refusal a code of its own — one for an over-long label, relationship
 type or property key, and one for any other field a durable format cannot
 carry — and forwards the engine's diagnostic unchanged. `rmp` selects this line
-by those two codes, as it selects the budget and the conflict lines by theirs,
-and never by the diagnostic's text. An earlier pinned engine gave the refusal the
+by those two codes, as it selects the budget line by its code, and never by the
+diagnostic's text. The conflict and revoked-snapshot lines are the one exception:
+the server gives both conditions one code, so the client selects between them by
+whether the forwarded message contains `mvcc: serialization conflict`
+(`GRAPH.md § Concurrency Inside the Server`, rule 4). An earlier pinned engine gave the refusal the
 code it gave every other refused argument, so against that engine — and against a
 store restored for it — the condition arrives through the parse/execution row
 above instead; the sentinel, `utils.ErrGraphEngine`, and the exit code, 1, are
 the same either way. `GRAPH.md § Field Length Limits`, rules 3 and 13, is
 canonical for the two codes and for why no wider match is allowed.
 
+**The two batched-statement lines are hybrid lines, reached by one code.** The
+part `rmp` fixes is everything up to and including
+`Read the graph back before running the statement again: `, and the engine's
+diagnostic ends the line, because for most causes it is a generic message whose
+only content is the server session to look up in the server's diagnostics. Both
+lines are selected by the failure code the engine's server gives a batched
+statement that stopped, and by nothing else. Which of the two is written depends
+only on whether that diagnostic states the number of batches that remain
+committed: the engine's server forwards that statement for some causes, a lost
+serialisation conflict among them, and replaces it with the generic message for
+the others. `N` is that number, read from the diagnostic; where the diagnostic
+does not state it, the second line is written, so the first line never carries a
+number the engine did not report. A statement that commits in batches meets
+neither the budget line, the conflict line nor the field-length line: each of
+those conditions, met inside a batch, arrives under the batched code.
+`GRAPH.md § Error Handling and Exit Codes`, rule 13, is canonical for the
+behaviour.
+
+**The ceiling row is `rmp`'s own text from end to end, and it is one of the two
+failure lines that speak of what was printed rather than of what was written; the
+single-row line below is the other.** No engine
+produced the failure: the client stopped receiving the result once its records
+exceeded 256 MiB, so there is no engine diagnostic to carry, and the line is
+compared in full. Its figure is rendered from the one declaration the client
+reads. "Nothing was printed" is true of every statement the line is written for:
+stdout holds zero bytes, and no notification diagnostic precedes the line. The
+line does not say that nothing was written, because it cannot: a statement that
+writes is committed whole before its first row is returned, so by the time its
+rows reach the ceiling its changes are durable, and "any change the statement
+made was committed" is what the line says instead. A read made no change, and
+the clause claims none for it. The remedy the line names bounds the result, which
+is the only thing that clears the failure: the same statement over the same graph
+returns the same result. `GRAPH.md § Received Result Ceiling` is canonical for
+the behaviour, and `GRAPH.md § Error Handling and Exit Codes`, rule 14, for the
+sentinel.
+
+**The single-row row is a hybrid line, and it is not the lost-connection line.**
+The part `rmp` fixes is everything up to and including
+`Narrow the RETURN to fewer or smaller values: `, and the protocol library's
+error text ends the line, because that text states which of the library's two
+per-message limits was met — the chunk reader's limit on one message or the
+decoder's budget for one message — and by how much. The line is selected by
+matching the library's error against the two sentinels of those limits, and never
+by its text. The client closed the connection itself, so the lost-connection line
+of `§ Graph Server Socket Error Lines`, which says that the outcome is unknown,
+would be false: the statement ran, and any change it made was committed before
+its first row was returned, which is what this line says, together with the fact
+that nothing was printed. The statement is not retried. The remedy names no
+`LIMIT`, because one row is at fault and a `LIMIT` bounds the number of rows, and
+the ceiling row's figure does not apply, because the result was stopped on one
+message and not on the bytes received. No flag raises either limit.
+`GRAPH.md § Received Result Ceiling`, rule 4, is canonical for the behaviour, and
+`GRAPH.md § Error Handling and Exit Codes`, rule 15, for the sentinel.
+
 **"Nothing was written" speaks of the graph's content.** The budget line, the
-conflict line and the field-length line each say that nothing was written, which
+conflict line, the revoked-snapshot line and the field-length line each say that
+nothing was written, which
 is what the engine's transaction guarantees: a failed statement leaves every node,
 relationship, property, label, index and constraint as it found them, including
 one that had created a relationship between two nodes already joined in the same
-direction. What a failed or cut statement that had created nodes can leave behind
+direction. A statement that commits in batches is the exception, and it is
+reported by neither of those lines: its committed batches remain after its
+failure, which is what the two batched-statement lines say. What a failed or cut statement that had created nodes can leave behind
 is the engine's reservations of node identifiers in the write-ahead log, which
 change none of those. `GRAPH.md § Error Handling and Exit Codes`, rule 9, is
 canonical for both.

@@ -4,6 +4,11 @@
 // Groadmap's own open path, read back by the three published measures, written
 // to, folded, and reopened.
 //
+// The fixture also predates the engine that holds each relationship property
+// once (risk 2, the fourth format change), so the pinned engine now converts it
+// during the open, and `rmp graph serve` backs it up first. This package's open
+// takes no backup of its own; the server's is covered in internal/graphserve.
+//
 // # The fixture
 //
 // testdata/multigraph-v016-store is a real store written by `rmp graph serve`
@@ -173,8 +178,9 @@ func manifestVersion(t *testing.T, graphDir string) int {
 // multigraph: the store the previous engine wrote reads back the content recorded
 // when it was written, a write against it is read back, the fold rewrites the
 // snapshot manifest at the adopted engine's version, the store reopens with the
-// same content, and no backup is taken at any point (risk 2: this format change
-// is not one Groadmap backs up).
+// same content. The store is in the earlier relationship-property format, so it
+// owes a backup before a server opens it (risk 2, the fourth format change); the
+// open this package performs takes none, which is the server's step.
 func TestOpen_ReadsAndRewritesAStoreThePreviousEngineWrote(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "groadmap")
 	graphDir := filepath.Join(home, "graph")
@@ -188,9 +194,9 @@ func TestOpen_ReadsAndRewritesAStoreThePreviousEngineWrote(t *testing.T) {
 		t.Fatalf("the adopted engine stamps manifest version %d, want one above %d",
 			snapshot.ManifestVersion, previousManifestVersion)
 	}
-	if due, err := NeedsBackup(graphDir); err != nil || due {
-		t.Fatalf("NeedsBackup = %v, %v over the fixture, want false, nil: a segmented store owes no backup",
-			due, err)
+	if due, err := NeedsBackup(graphDir); err != nil || !due {
+		t.Fatalf("NeedsBackup = %v, %v over the fixture, want true, nil: its manifest predates the pinned "+
+			"engine's relationship-property format", due, err)
 	}
 
 	st, err := Open(graphDir)
@@ -235,6 +241,6 @@ func TestOpen_ReadsAndRewritesAStoreThePreviousEngineWrote(t *testing.T) {
 	}
 
 	if got := homeEntries(t, home); len(got) != 0 {
-		t.Errorf("the roadmap home holds %v; no backup is taken for this format change", got)
+		t.Errorf("the roadmap home holds %v; the store lifecycle's own open takes no backup", got)
 	}
 }

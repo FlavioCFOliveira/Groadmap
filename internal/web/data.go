@@ -50,7 +50,9 @@ var allowedGraphLimits = map[int]struct{}{
 // Endpoint, node-limit injection). The check runs on the literal-masked query
 // (maskLiterals), so a LIMIT keyword that appears only inside a string literal,
 // comment, or backtick identifier does not count as an existing LIMIT and does
-// not suppress injection.
+// not suppress injection. It runs on the TOP LEVEL of that text only
+// (topLevelOnly), so a LIMIT inside the body of a subquery — which bounds that
+// body's rows and not the statement's result — does not suppress it either.
 var reTopLevelLimit = regexp.MustCompile(`(?i)\bLIMIT\b`)
 
 // reTopLevelReturn detects the RETURN that makes a statement LIMITABLE. It is
@@ -88,12 +90,13 @@ var reTopLevelLimit = regexp.MustCompile(`(?i)\bLIMIT\b`)
 //
 // It runs on the masked normalization (maskLiterals), so a RETURN keyword that
 // appears only inside a string literal, a comment, or a backtick identifier does
-// not make a non-projecting statement look limitable. It is a
+// not make a non-projecting statement look limitable; and on the top level of
+// that text only (topLevelOnly), so a RETURN inside the body of a subquery —
+// which projects that body's rows into the enclosing statement and is not the
+// statement's projection — does not make one look limitable either. It is a
 // presence check rather than a full parse, and it errs towards judging a
-// statement limitable: a statement wrongly judged limitable keeps the node cap
-// it would otherwise escape, and fails in the parser only if it also turns out
-// to carry no top-level projection — the exotic case being a RETURN buried in a
-// subquery.
+// statement limitable: erring the other way would silently withdraw the cap
+// from ordinary queries.
 var reTopLevelReturn = regexp.MustCompile(`(?i)\bRETURN\b`)
 
 // reIntrospect recognises the one form that admits no LIMIT clause even when it
@@ -1574,7 +1577,9 @@ func refusePlanPrefix(statement string) error {
 // (maskLiterals), so a LIMIT, SHOW, CALL, or RETURN keyword that appears only
 // inside a string literal, a comment, or a backtick identifier does not affect
 // the decision, and both forms of Suppression 2 are anchored to the
-// start of the statement. A suppressed query is not bounded by the node limit;
+// start of the statement. A LIMIT or a RETURN decides either suppression only at
+// the statement's top level, outside the body of every subquery (topLevelOnly):
+// a subquery body never decides. A suppressed query is not bounded by the node limit;
 // it remains bounded by the per-request query time budget, which applies to
 // every query the endpoint executes (SPEC/WEB.md § Graph Query Time Budget).
 //
@@ -1589,21 +1594,63 @@ func refusePlanPrefix(statement string) error {
 // whitespace, so every query that worked before is unaffected.
 func applyGraphLimit(query string, limit int) string {
 	masked := maskLiterals(query)
+	top := topLevelOnly(masked)
 
 	// Suppression 1: the caller wrote their own top-level LIMIT.
-	if reTopLevelLimit.MatchString(masked) {
+	if reTopLevelLimit.MatchString(top) {
 		return query
 	}
 	// Suppression 2: a statement form that cannot carry a LIMIT clause.
-	if !admitsLimitClause(masked) {
+	if !admitsLimitClause(masked, top) {
 		return query
 	}
 	return query + "\nLIMIT " + strconv.Itoa(limit)
 }
 
+// topLevelOnly returns masked with every byte that lies inside a brace pair
+// replaced by a space, braces included, so that what remains is the statement's
+// TOP LEVEL: the text outside the body of every subquery (SPEC/WEB.md § Graph
+// Data Endpoint, "The decision reads the top level only"). masked MUST be
+// maskLiterals(query), so a brace inside a string literal, a comment or a
+// backtick-quoted identifier has already been masked and is not counted.
+//
+// Every subquery form the engine accepts — CALL { ... }, with or without
+// IN TRANSACTIONS, and the EXISTS { ... }, COUNT { ... } and COLLECT { ... }
+// expressions — delimits its body with braces, so a keyword is at the top level
+// exactly when every opening brace before it has been closed before it. The
+// other constructs Cypher writes with braces — a map literal, an inline property
+// map, a map projection, a quantifier, an OPTIONS map — carry no clause, so
+// blanking their contents never moves a clause keyword in or out of the top
+// level.
+//
+// It parses nothing and refuses nothing. A closing brace with no opening one is
+// left at depth zero rather than driving the depth negative, and an opening
+// brace that is never closed blanks the rest of the statement; both are
+// statements the engine's parser refuses whatever is appended to them. The
+// replacement is byte for byte, so the result has the input's length and every
+// multi-byte character outside a body is kept intact.
+func topLevelOnly(masked string) string {
+	out := []byte(masked)
+	depth := 0
+	for i, c := range out {
+		switch {
+		case c == '{':
+			depth++
+			out[i] = ' '
+		case c == '}' && depth > 0:
+			depth--
+			out[i] = ' '
+		case depth > 0:
+			out[i] = ' '
+		}
+	}
+	return string(out)
+}
+
 // admitsLimitClause reports whether a statement is a form that can carry a
-// top-level LIMIT clause. masked MUST be maskLiterals(query); it is
-// passed in rather than recomputed because the caller already holds it.
+// top-level LIMIT clause. masked MUST be maskLiterals(query) and top MUST be
+// topLevelOnly(masked); both are passed in rather than recomputed because the
+// caller already holds them.
 //
 // This is a SYNTAX question — "can this statement carry a LIMIT?" — and it is
 // one of the two questions this endpoint asks about a statement; the other,
@@ -1621,7 +1668,9 @@ func applyGraphLimit(query string, limit int) string {
 //     covers the standalone procedure call the specification enumerates, and it
 //     covers the write with no RETURN — a CREATE, a SET, a DETACH DELETE, a
 //     schema DDL statement — which the endpoint could not execute at all while
-//     it injected into one. See reTopLevelReturn for the grammar this rests on
+//     it injected into one. A RETURN inside the body of a subquery is not the
+//     statement's projection and does not count, so it is read on top, the
+//     statement's top level. See reTopLevelReturn for the grammar this rests on
 //     and for why suppressing such a statement costs nothing.
 //
 //  2. A schema-introspection command — the SHOW INDEXES / SHOW INDEX /
@@ -1631,6 +1680,9 @@ func applyGraphLimit(query string, limit int) string {
 //     injectable and rule 1 alone would not catch it. Recognition is
 //     reIntrospect's and is exactly this class and nothing wider: every other
 //     SHOW (SHOW DATABASES, SHOW FUNCTIONS, SHOW PROCEDURES, ...) is outside it.
+//     It is anchored to the start of the statement and read on masked, which
+//     agrees with top there: a statement that opens with SHOW opens outside
+//     every brace.
 //
 // Each matcher is applied to the masked text AND to its upper-cased copy, which
 // is the transformation the engine itself falls back to when a non-ASCII byte
@@ -1640,15 +1692,14 @@ func applyGraphLimit(query string, limit int) string {
 // consequence of missing it is no longer a security one — nothing is refused
 // here — but it would be an injection into a statement that cannot carry the
 // clause, which is the outcome this function exists to prevent.
-func admitsLimitClause(masked string) bool {
-	upper := strings.ToUpper(masked)
-	matches := func(re *regexp.Regexp) bool {
-		return re.MatchString(masked) || re.MatchString(upper)
+func admitsLimitClause(masked, top string) bool {
+	matches := func(re *regexp.Regexp, text string) bool {
+		return re.MatchString(text) || re.MatchString(strings.ToUpper(text))
 	}
-	if !matches(reTopLevelReturn) {
+	if !matches(reTopLevelReturn, top) {
 		return false
 	}
-	return !matches(reIntrospect)
+	return !matches(reIntrospect, masked)
 }
 
 // loadGraphView sends the caller's statement to the roadmap's graph server and
@@ -1985,13 +2036,118 @@ func servedGraphError(ctx context.Context, socket string, err error) error {
 				"every attempt within the "+backoff.Total().String()+" retry budget; nothing was "+
 				"written. The statement is valid — run it again, and spread concurrent writes "+
 				"across distinct nodes.")
+	case graphclient.FailureRevoked:
+		// A read-only statement whose snapshot the server revoked on every
+		// attempt, because concurrent writes outpaced it. It arrives under the
+		// conflict's code, and the client this endpoint shares with the CLI told
+		// the two apart by the message; the `error` is the line of the condition
+		// the last attempt met, exactly as the CLI's is (SPEC/WEB.md § Query-Bar
+		// Error Handling, rule 14).
+		//
+		// It is a 400 with the execution kind for rule 11's reasons: the server
+		// was reached, ran the statement, and went on serving. Its `error` is
+		// `rmp`'s own revoked-snapshot line rather than the engine's diagnostic,
+		// because the only diagnostic the engine's server forwards for it is a
+		// generic message naming a server session (rule 7), and it is not the
+		// contention line, whose remedy of spreading writes does not apply to a
+		// statement that wrote nothing. The statement is NOT re-sent outside the
+		// retry policy.
+		return newGraphQueryError(graphErrExecution,
+			"query failed to execute: graph read snapshot revoked: concurrent writes outpaced the "+
+				"read and its snapshot was revoked on every attempt within the "+
+				backoff.Total().String()+" retry budget; nothing was written. The statement is "+
+				"valid — run it again, narrow the read, or run it when writes are quieter.")
 	case graphclient.FailureBudget:
 		// The budget line, produced by the one function that owns it, so the two
 		// paths report an exhausted budget in the same words.
 		return graphExecutionError(graphlock.StatementBudget, context.DeadlineExceeded)
+	case graphclient.FailureBatched:
+		// A batched statement that stopped before completing: its committed
+		// batches remain committed, so the page's user must learn that the graph
+		// shown may no longer be the graph stored, which an engine diagnostic
+		// naming only a server session would not tell them. The `error` is the
+		// batched-statement line `rmp` prints for the same condition, selected
+		// between its two forms exactly as the client selects, because it is the
+		// same client's reading of the same failure (SPEC/WEB.md § Query-Bar
+		// Error Handling, rule 13). It is an execution failure, 400, like every
+		// failure that surfaced once the statement was running (rule 6).
+		//
+		// It is NOT re-sent, under the retry policy or otherwise: a re-send would
+		// apply the committed batches a second time. The client never retries
+		// this code, and this function returns rather than re-sending.
+		return newGraphQueryError(graphErrExecution, "query failed to execute: "+
+			graphBatchedWriteLine(sendErr.Committed, sendErr.Diagnostic))
+	case graphclient.FailureResultCeiling:
+		// The result exceeded the received result ceiling of the client this
+		// endpoint shares with the CLI, which stopped receiving it and returned
+		// nothing of it, so no node and no edge is rendered: a partial graph
+		// would be presented as the answer to the statement, which it is not.
+		// It is an execution failure, 400, like every failure that surfaced once
+		// the statement was running (rule 6), and its `error` is the ceiling line
+		// the CLI prints for the same condition (SPEC/WEB.md § Query-Bar Error
+		// Handling, rule 15).
+		//
+		// It is NOT re-sent: the same statement over the same graph returns the
+		// same result. The client never retries it, and this function returns
+		// rather than re-sending.
+		return newGraphQueryError(graphErrExecution, "query failed to execute: "+graphResultCeilingLine())
+	case graphclient.FailureMessageTooLarge:
+		// A message of the answer — one row, in practice — that the protocol
+		// library of the client this endpoint shares with the CLI refused for
+		// its size. The client closed the connection and returned nothing of
+		// the result, so no node and no edge is rendered, for the ceiling's
+		// reason. It is an execution failure, 400 (rule 6), and its `error` is
+		// the single-row line the CLI prints for the same condition, ending with
+		// the library's own error text. It is not the lost-connection text: the
+		// client closed the connection itself and the outcome is known
+		// (SPEC/WEB.md § Query-Bar Error Handling, rule 16).
+		//
+		// It is NOT re-sent: the client never retries it, and this function
+		// returns rather than re-sending.
+		return newGraphQueryError(graphErrExecution, "query failed to execute: "+
+			graphSingleRowTooLargeLine(sendErr.Diagnostic))
 	default:
 		return newGraphQueryError(graphErrExecution, "query failed to execute: "+sendErr.Diagnostic)
 	}
+}
+
+// graphBatchedWriteLine is the batched-statement line of SPEC/COMMANDS.md
+// § Client Error Cases after its `Error: graph engine error: ` head, in the form
+// committed selects: the number of batches the engine's diagnostic states remain
+// committed, or a negative value when it does not state one. The CLI words the
+// same two lines in internal/commands (graphBatchedWrite), which this package
+// cannot import; the two are held to the same text by their tests.
+func graphBatchedWriteLine(committed int64, diagnostic string) string {
+	if committed < 0 {
+		return "graph batched write stopped before completing and was not retried; some batches " +
+			"may have been committed before the failure, and their number is unknown. Read the " +
+			"graph back before running the statement again: " + diagnostic
+	}
+	return "graph batched write stopped before completing and was not retried; " +
+		strconv.FormatInt(committed, 10) + " batch(es) committed before the failure remain " +
+		"committed. Read the graph back before running the statement again: " + diagnostic
+}
+
+// graphResultCeilingLine is the ceiling line of SPEC/COMMANDS.md § Client Error
+// Cases after its `Error: graph engine error: ` head, its figure rendered from
+// graphclient.ReceivedResultCeiling, the one declaration the client reads. The
+// CLI words the same line in internal/commands (graphResultCeiling), which this
+// package cannot import; the two are held to the same text by their tests.
+func graphResultCeilingLine() string {
+	return "graph result exceeded the " + graphclient.ReceivedResultCeilingFigure() + " received result " +
+		"ceiling; nothing was printed, and any change the statement made was committed. Add a LIMIT, " +
+		"or narrow the RETURN to fewer or smaller values."
+}
+
+// graphSingleRowTooLargeLine is the single-row line of SPEC/COMMANDS.md § Client
+// Error Cases after its `Error: graph engine error: ` head, ending with
+// diagnostic, the protocol library's own error text. The CLI words the same line
+// in internal/commands (graphSingleRowTooLarge), which this package cannot
+// import; the two are held to the same text by their tests.
+func graphSingleRowTooLargeLine(diagnostic string) string {
+	return "graph result has a single row larger than the client accepts in one message; nothing " +
+		"was printed, and any change the statement made was committed. Narrow the RETURN to fewer or " +
+		"smaller values: " + diagnostic
 }
 
 // graphExecutionError words a statement the time budget cut as the single

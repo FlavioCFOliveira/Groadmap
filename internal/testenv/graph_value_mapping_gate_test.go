@@ -280,6 +280,10 @@ func TestEveryEngineValueKindHasOneHome(t *testing.T) {
 
 	// The declared exceptions, asserted in both directions before they are used
 	// to excuse anything.
+	doubled := make(map[string]bool, len(kindsOwnedElsewhere))
+	for _, kind := range doubledKinds(shared, kindsOwnedElsewhere) {
+		doubled[kind] = true
+	}
 	owners := make(map[string]map[string]bool, len(kindsOwnedElsewhere))
 	for kind, dir := range kindsOwnedElsewhere {
 		if !kinds[kind] {
@@ -288,7 +292,7 @@ func TestEveryEngineValueKindHasOneHome(t *testing.T) {
 				"the kind was renamed", kind, dir, goGraphVersion(t))
 			continue
 		}
-		if shared[kind] {
+		if doubled[kind] {
 			t.Errorf("%q is declared as owned by %s, but %s carries a row for it too. Two homes for "+
 				"one kind is the duplication this file exists against; delete whichever row is not "+
 				"the published one, and correct this entry", kind, dir, graphJSONPkgDir)
@@ -304,18 +308,7 @@ func TestEveryEngineValueKindHasOneHome(t *testing.T) {
 		}
 	}
 
-	homeless := make([]string, 0, len(kinds))
-	for kind := range kinds {
-		if shared[kind] {
-			continue
-		}
-		if _, declared := kindsOwnedElsewhere[kind]; declared {
-			continue
-		}
-		homeless = append(homeless, kind)
-	}
-	sort.Strings(homeless)
-	for _, kind := range homeless {
+	for _, kind := range homelessKinds(kinds, shared, kindsOwnedElsewhere) {
 		t.Errorf("GoGraph %s declares expr.%s and nothing maps it.\n"+
 			"  A value of that kind reaches the shared realisation's fallback and is published as the "+
 			"engine's own String form, on all three surfaces at once, in a shape SPEC/DATA_FORMATS.md "+
@@ -323,6 +316,88 @@ func TestEveryEngineValueKindHasOneHome(t *testing.T) {
 			"  Add a row for it in %s, or — if only one surface can publish it, as is true of a path — "+
 			"give it an owner there and declare that here.",
 			goGraphVersion(t), kind, graphJSONPkgDir)
+	}
+}
+
+// homelessKinds returns, sorted, every kind in kinds that has no rendering: no
+// row in the shared realisation (shared) and no declared owner elsewhere
+// (ownedElsewhere). It is the verdict of the coverage rule, kept pure so that
+// TestEveryEngineValueKindHasOneHome_Bites can show it fails on a kind it cannot
+// map (SPEC/GRAPH.md § Acceptance Criteria, criterion 102).
+func homelessKinds(kinds, shared map[string]bool, ownedElsewhere map[string]string) []string {
+	homeless := make([]string, 0, len(kinds))
+	for kind := range kinds {
+		if shared[kind] {
+			continue
+		}
+		if _, declared := ownedElsewhere[kind]; declared {
+			continue
+		}
+		homeless = append(homeless, kind)
+	}
+	sort.Strings(homeless)
+	return homeless
+}
+
+// doubledKinds returns, sorted, every kind that has more than one rendering: a
+// row in the shared realisation AND a declared owner elsewhere. Two homes for one
+// kind is the duplication the single realisation of the mapping forbids, and it
+// is the other half of SPEC/GRAPH.md criterion 102: a kind with more than one
+// rendering fails the gate as surely as a kind with none.
+func doubledKinds(shared map[string]bool, ownedElsewhere map[string]string) []string {
+	doubled := make([]string, 0, len(ownedElsewhere))
+	for kind := range ownedElsewhere {
+		if shared[kind] {
+			doubled = append(doubled, kind)
+		}
+	}
+	sort.Strings(doubled)
+	return doubled
+}
+
+// TestEveryEngineValueKindHasOneHome_Bites shows the coverage rule fails, naming
+// the kind, in both directions criterion 102 names (SPEC/GRAPH.md § Acceptance
+// Criteria): a kind the engine declares and nothing maps, and a kind mapped in
+// two places. A gate that has only ever been seen passing proves nothing about
+// the day a dependency bump adds a kind — which is how a point once failed the
+// client after the statement's write had committed (SPEC/DATA_FORMATS.md § One
+// Realisation of the Mapping).
+//
+// The real kinds and the real shared rows are the inputs; only the extra kind,
+// and the extra declared owner, are synthetic.
+func TestEveryEngineValueKindHasOneHome_Bites(t *testing.T) {
+	kinds := engineValueKinds(t)
+	shared := kindsSwitchedOn(t, filepath.Join(repoRoot(t), filepath.FromSlash(graphJSONPkgDir)))
+
+	if got := homelessKinds(kinds, shared, kindsOwnedElsewhere); len(got) != 0 {
+		t.Fatalf("the pinned engine already has unmapped kinds %v; TestEveryEngineValueKindHasOneHome "+
+			"reports them, and this test cannot show the rule biting until they are mapped", got)
+	}
+
+	const synthetic = "KindHologram"
+	withSynthetic := make(map[string]bool, len(kinds)+1)
+	for kind := range kinds {
+		withSynthetic[kind] = true
+	}
+	withSynthetic[synthetic] = true
+	if got := homelessKinds(withSynthetic, shared, kindsOwnedElsewhere); !reflect.DeepEqual(got, []string{synthetic}) {
+		t.Errorf("given an engine that declares %s, which nothing maps, the rule reports %v; want "+
+			"exactly [%s]. A rule that does not name the unmapped kind lets a dependency bump publish "+
+			"it as the engine's String form", synthetic, got, synthetic)
+	}
+
+	if !shared["KindPoint"] {
+		t.Fatalf("%s carries no row for KindPoint, so the doubled-home case below has nothing to "+
+			"double", graphJSONPkgDir)
+	}
+	owned := map[string]string{"KindPath": pathRowPkgDir, "KindPoint": "internal/web"}
+	if got := doubledKinds(shared, owned); !reflect.DeepEqual(got, []string{"KindPoint"}) {
+		t.Errorf("given KindPoint declared as owned elsewhere while %s carries a row for it, the rule "+
+			"reports %v as doubled; want exactly [KindPoint]", graphJSONPkgDir, got)
+	}
+	if got := doubledKinds(shared, kindsOwnedElsewhere); len(got) != 0 {
+		t.Errorf("the declared owners %v double kinds %v that the shared realisation also maps",
+			kindsOwnedElsewhere, got)
 	}
 }
 

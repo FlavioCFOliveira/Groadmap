@@ -1,21 +1,24 @@
-// Tests of the backup taken before the engine converts a store from the
-// single-file write-ahead-log format (SPEC/GRAPH.md § Graph Store Format
-// Migration).
+// Tests of the backup taken before the engine converts a store from an earlier
+// on-disk format (SPEC/GRAPH.md § Graph Store Format Migration).
 //
 // The fixture under testdata/singlefile-store is a real store written by
-// `rmp graph serve` built against the previously pinned engine, which kept the
-// log in the single-file format: nodes of four labels, relationships of three
-// types, an index, a snapshot taken by that server's shutdown fold, and one
-// acknowledged write in the single-file log that no snapshot covers — the second
-// server that took it was killed before it could fold. It is copied for every
-// test, so no test changes it.
+// `rmp graph serve` built against an engine that kept the log in the single-file
+// format: nodes of four labels, relationships of three types, an index, a
+// snapshot taken by that server's shutdown fold, and one acknowledged write in
+// the single-file log that no snapshot covers — the second server that took it
+// was killed before it could fold. The fixture under testdata/relprop-v0172-store
+// is a store in the earlier relationship-property format, written by GoGraph
+// v0.17.2 (see relprop_upgrade_test.go). Each is copied for every test, so no
+// test changes it.
 package graphstore
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -25,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/FlavioCFOliveira/GoGraph/store/wal"
 	"github.com/FlavioCFOliveira/Groadmap/internal/graphlock"
 	"github.com/FlavioCFOliveira/Groadmap/internal/testenv"
 	"github.com/FlavioCFOliveira/Groadmap/internal/utils"
@@ -38,6 +42,48 @@ var backupName = regexp.MustCompile(`^graph-backup-\d{8}T\d{6}Z$`)
 // singleFileFixture is the store written by the previously pinned engine, as
 // this package's tests reach it.
 var singleFileFixture = filepath.Join("testdata", "singlefile-store")
+
+// relPropFixture is the store in the earlier relationship-property format,
+// written by GoGraph v0.17.2, as this package's tests reach it.
+var relPropFixture = filepath.Join("..", "..", testenv.RelPropStoreFixture)
+
+// setControlVersion rewrites the version of the write-ahead-log control file
+// under graphDir, keeping every other field and a valid checksum, so that a test
+// can lay out a state the engine leaves only when it is interrupted: the 64-byte
+// control file carries its version at bytes 4 to 6 and the CRC32C of bytes 0 to
+// 56 at bytes 56 to 60.
+func setControlVersion(t *testing.T, graphDir string, version uint16) {
+	t.Helper()
+
+	path := filepath.Join(graphDir, "wal.control")
+	b, err := os.ReadFile(path) //nolint:gosec // a path inside this test's temporary directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) != 64 {
+		t.Fatalf("the control file holds %d bytes, want 64", len(b))
+	}
+	binary.LittleEndian.PutUint16(b[4:6], version)
+	binary.LittleEndian.PutUint32(b[56:60], crc32.Checksum(b[0:56], crc32.MakeTable(crc32.Castagnoli)))
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ctl, ok, err := InspectLog(graphDir); err != nil || !ok || ctl.Version != version {
+		t.Fatalf("after the rewrite the inspection reports control=%v version=%d err=%v, want version %d",
+			ok, ctl.Version, err, version)
+	}
+}
+
+// newRelPropHome lays out a roadmap home holding the relationship-property
+// fixture as its graph/, and returns the home and the graph directory.
+func newRelPropHome(t *testing.T) (home, graphDir string) {
+	t.Helper()
+
+	home = filepath.Join(t.TempDir(), "groadmap")
+	graphDir = filepath.Join(home, "graph")
+	testenv.CopyTree(t, relPropFixture, graphDir)
+	return home, graphDir
+}
 
 // copySingleFileFixture copies the single-file fixture into graphDir, which must
 // not exist yet, at the modes a real store carries.
@@ -151,9 +197,10 @@ func newFixtureHome(t *testing.T) (home, graphDir string) {
 	return home, graphDir
 }
 
-// TestNeedsBackup_DetectsTheSingleFileFormat drives every branch of rule 2: what
-// counts as the single-file format, what does not, and an inspection that fails.
-func TestNeedsBackup_DetectsTheSingleFileFormat(t *testing.T) {
+// TestNeedsBackup_DetectsAnEarlierFormat drives every branch of rule 2: what
+// counts as the single-file format and as the earlier relationship-property
+// format, what does not, and an inspection or a manifest reading that fails.
+func TestNeedsBackup_DetectsAnEarlierFormat(t *testing.T) {
 	t.Run("the single-file fixture owes a backup", func(t *testing.T) {
 		_, graphDir := newFixtureHome(t)
 		if due, err := NeedsBackup(graphDir); err != nil || !due {
@@ -205,6 +252,80 @@ func TestNeedsBackup_DetectsTheSingleFileFormat(t *testing.T) {
 		}
 		if due, err := NeedsBackup(graphDir); err != nil || due {
 			t.Fatalf("NeedsBackup = %v, %v over a converted store, want false, nil", due, err)
+		}
+	})
+
+	t.Run("a store in the earlier relationship-property format owes a backup", func(t *testing.T) {
+		_, graphDir := newRelPropHome(t)
+		if due, err := NeedsBackup(graphDir); err != nil || !due {
+			t.Fatalf("NeedsBackup = %v, %v over a store whose manifest predates the pinned engine's, "+
+				"want true, nil", due, err)
+		}
+	})
+
+	t.Run("the manifest an interrupted checkpoint left is the one read", func(t *testing.T) {
+		_, graphDir := newRelPropHome(t)
+		if err := os.Rename(filepath.Join(graphDir, "snapshot"), filepath.Join(graphDir, "snapshot.bak")); err != nil {
+			t.Fatal(err)
+		}
+		if due, err := NeedsBackup(graphDir); err != nil || !due {
+			t.Fatalf("NeedsBackup = %v, %v over a store whose only manifest, in snapshot.bak/, predates the "+
+				"pinned engine's, want true, nil", due, err)
+		}
+	})
+
+	t.Run("a converted store with an earlier control file owes none", func(t *testing.T) {
+		// A conversion interrupted after it published its snapshot and before it
+		// rewrote the control file: the earlier engine already refuses it, and the
+		// open completes it.
+		_, graphDir := newRelPropHome(t)
+		st, err := Open(graphDir)
+		if err != nil {
+			t.Fatalf("opening the fixture: %v", err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatalf("closing the converted store: %v", err)
+		}
+		setControlVersion(t, graphDir, wal.ControlVersionLegacy)
+		if due, err := NeedsBackup(graphDir); err != nil || due {
+			t.Fatalf("NeedsBackup = %v, %v over a current manifest beside an earlier control file, "+
+				"want false, nil", due, err)
+		}
+	})
+
+	t.Run("with no manifest the control file's version decides", func(t *testing.T) {
+		graphDir := filepath.Join(t.TempDir(), "graph")
+		if err := os.MkdirAll(graphDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		st, err := Open(graphDir)
+		if err != nil {
+			t.Fatalf("opening a new store: %v", err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatalf("closing the new store: %v", err)
+		}
+		if due, err := NeedsBackup(graphDir); err != nil || due {
+			t.Fatalf("NeedsBackup = %v, %v over a store with a current control file and no manifest, "+
+				"want false, nil", due, err)
+		}
+		setControlVersion(t, graphDir, wal.ControlVersionLegacy)
+		if due, err := NeedsBackup(graphDir); err != nil || !due {
+			t.Fatalf("NeedsBackup = %v, %v over a store with no manifest and a control file at the version "+
+				"of earlier history, want true, nil", due, err)
+		}
+	})
+
+	t.Run("a manifest the engine refuses fails as a store that cannot be opened", func(t *testing.T) {
+		_, graphDir := newRelPropHome(t)
+		if err := os.WriteFile(filepath.Join(graphDir, "snapshot", "manifest.json"), []byte("{\"version\":"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		due, err := NeedsBackup(graphDir)
+		if due || !errors.Is(err, utils.ErrGraphStore) || errors.Is(err, ErrBackupFailed) ||
+			!strings.Contains(err.Error(), "graph store unavailable: ") {
+			t.Fatalf("NeedsBackup = %v, %v; want the open-or-recovery failure, not a backup failure "+
+				"and not a backup", due, err)
 		}
 	})
 

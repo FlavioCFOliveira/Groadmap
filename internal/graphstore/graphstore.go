@@ -329,19 +329,14 @@ func (h *Hold) Open() (*Store, error) {
 		return nil, err
 	}
 
-	// The mark the gate starts from is read only now, once the log is open: the
-	// open is what converts a store still in the single-file format, and the
-	// conversion is what records whether that format's history is still
-	// unfolded.
-	ctl, _, err := InspectLog(graphDir)
+	// The mark the gate starts from is read only now, after recovery: a clean
+	// recovery of a store in an earlier on-disk format folds that history into
+	// a new snapshot before it returns, and that snapshot is the one the mark is
+	// taken from, so the conversion leaves no fold owed (SPEC/GRAPH.md § Graph
+	// Store Format Migration, rule 11).
+	mark, err := openingMark(graphDir)
 	if err != nil {
-		_ = w.Close() //nolint:errcheck // the open is being abandoned; the inspection's failure is the one reported
-		release()
-		return nil, fmt.Errorf("%w: graph store unavailable: %v", utils.ErrGraphStore, err)
-	}
-	mark, err := openingMark(graphDir, ctl.Flags&wal.ControlLegacyV1Pending != 0)
-	if err != nil {
-		_ = w.Close() //nolint:errcheck // idem
+		_ = w.Close() //nolint:errcheck // the open is being abandoned; the manifest's failure is the one reported
 		release()
 		return nil, err
 	}
@@ -520,17 +515,12 @@ func (s *Store) CheckpointIfAppended(fold func() error) (bool, error) {
 // no position — the form an engine that kept the single-file log wrote — starts
 // at the beginning of the log, position zero.
 //
-// legacyPending reports that the log's control file still marks the single-file
-// log's history as unfolded, which is the state the engine's one-way conversion
-// leaves a store whose single-file log held history (SPEC/GRAPH.md § Graph Store
-// Format Migration, rule 11). That history lies outside the segmented log's
-// positions, so no durable end can stand for it; the mark is set below every
-// position instead, so that the first gated fold is owed whatever the durable end
-// reads, and the fold that pays it replaces the single-file log with its stub.
-func openingMark(graphDir string, legacyPending bool) (int64, error) {
-	if legacyPending {
-		return -1, nil
-	}
+// History a store held in an earlier on-disk format is not such a tail: the
+// engine folds it while it converts the store, before recovery returns, and the
+// snapshot that conversion wrote is the one read here, so the mark starts at or
+// beyond the end of that history (SPEC/GRAPH.md § Graph Store Format Migration,
+// rule 11).
+func openingMark(graphDir string) (int64, error) {
 	m, err := snapshot.ReadManifestFile(filepath.Join(graphDir, snapshotDirName, manifestFileName))
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil

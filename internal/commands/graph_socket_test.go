@@ -464,6 +464,32 @@ func TestGraphServerFailure_MapsEveryClientFailureOntoAPublishedLine(t *testing.
 			want: errorLine(graphWriteConflict()),
 		},
 		{
+			name:     "a retry exhausted on revoked snapshots carries a line of its own",
+			sentinel: utils.ErrGraphEngine,
+			err: &graphclient.SendError{
+				Kind: graphclient.FailureRevoked, Socket: socket,
+				Code:       "Neo.TransientError.Transaction.Outdated",
+				Diagnostic: "An internal error occurred. See server logs for details (session: 7c1e0a94b2d35f68).",
+			},
+			want: errorLine(graphReadSnapshotRevoked()),
+		},
+		{
+			name:     "a result over the received result ceiling carries a line of its own",
+			sentinel: utils.ErrGraphEngine,
+			err:      &graphclient.SendError{Kind: graphclient.FailureResultCeiling, Socket: socket},
+			want:     errorLine(graphResultCeiling()),
+		},
+		{
+			name:     "a single row larger than the client accepts carries a line of its own, not the lost-connection line",
+			sentinel: utils.ErrGraphEngine,
+			err: &graphclient.SendError{
+				Kind: graphclient.FailureMessageTooLarge, Socket: socket,
+				Diagnostic: "bolt chunk: cumulative message size exceeds MaxMessageBytes: cap=16777216, attempted=16777220",
+			},
+			want: errorLine(graphSingleRowTooLarge(
+				"bolt chunk: cumulative message size exceeds MaxMessageBytes: cap=16777216, attempted=16777220")),
+		},
+		{
 			name:     "a field too long for a durable format carries a line of its own",
 			sentinel: utils.ErrGraphEngine,
 			err: &graphclient.SendError{
@@ -559,6 +585,104 @@ func TestGraphWriteConflict_MatchesThePublishedLineAndIsNotTheStatementLine(t *t
 		t.Errorf("backoff.Total() renders %q, but SPEC/COMMANDS.md publishes %q inside the "+
 			"contention line. Either the policy moved and the specification must follow, or the "+
 			"line has stopped naming the policy", got, want)
+	}
+}
+
+// TestGraphReadSnapshotRevoked_MatchesThePublishedLineAndIsNotTheConflictLine
+// pins the revoked-snapshot line character for character against
+// SPEC/COMMANDS.md § Client Error Cases, and pins what separates it from its
+// two neighbours: it is not the conflict line, whose remedy of spreading writes
+// is no remedy for a statement that wrote nothing, and it is not the
+// parse/execution line (SPEC/GRAPH.md § Concurrency Inside the Server, rule 9;
+// § Acceptance Criteria, criterion 107).
+func TestGraphReadSnapshotRevoked_MatchesThePublishedLineAndIsNotTheConflictLine(t *testing.T) {
+	const published = "Error: graph engine error: graph read snapshot revoked: concurrent writes outpaced " +
+		"the read and its snapshot was revoked on every attempt within the 2.5s retry budget; nothing " +
+		"was written. The statement is valid — run it again, narrow the read, or run it when writes " +
+		"are quieter."
+
+	err := graphReadSnapshotRevoked()
+
+	if got := errorLine(err); got != published {
+		t.Errorf("the revoked-snapshot line does not match SPEC/COMMANDS.md § Client Error Cases "+
+			"character for character:\n got %q\nwant %q", got, published)
+	}
+	if !errors.Is(err, utils.ErrGraphEngine) {
+		t.Errorf("error = %v, want it to wrap utils.ErrGraphEngine (exit code 1)", err)
+	}
+	if errorLine(err) == errorLine(graphWriteConflict()) || strings.Contains(err.Error(), "spread concurrent writes") {
+		t.Error("the revoked-snapshot line reads as the conflict line, or names its remedy. A " +
+			"read-only statement wrote nothing to spread")
+	}
+	if strings.Contains(err.Error(), "graph query failed: ") {
+		t.Error("the revoked-snapshot line carries the parse/execution prefix")
+	}
+}
+
+// TestGraphResultCeiling_MatchesThePublishedLineAndRendersTheDeclaredFigure pins
+// the ceiling line character for character against SPEC/COMMANDS.md § Client
+// Error Cases, its sentinel, and the source of its figure: the declaration the
+// client reads (SPEC/GRAPH.md § Received Result Ceiling, rules 2 and 6;
+// § Error Handling and Exit Codes, rule 14; § Acceptance Criteria, criterion
+// 111).
+func TestGraphResultCeiling_MatchesThePublishedLineAndRendersTheDeclaredFigure(t *testing.T) {
+	const published = "Error: graph engine error: graph result exceeded the 256 MiB received result " +
+		"ceiling; nothing was printed, and any change the statement made was committed. Add a LIMIT, " +
+		"or narrow the RETURN to fewer or smaller values."
+
+	err := graphResultCeiling()
+
+	if got := errorLine(err); got != published {
+		t.Errorf("the ceiling line does not match SPEC/COMMANDS.md § Client Error Cases character "+
+			"for character:\n got %q\nwant %q", got, published)
+	}
+	if !errors.Is(err, utils.ErrGraphEngine) {
+		t.Errorf("error = %v, want it to wrap utils.ErrGraphEngine (exit code 1)", err)
+	}
+	if !strings.Contains(err.Error(), " "+graphclient.ReceivedResultCeilingFigure()+" ") {
+		t.Errorf("the line does not carry the figure rendered from graphclient.ReceivedResultCeiling "+
+			"(%q): %q", graphclient.ReceivedResultCeilingFigure(), err.Error())
+	}
+	if conflictNothingWritten.MatchString(err.Error()) {
+		t.Error("the ceiling line says that nothing was written; a writing statement has committed " +
+			"before its first row is returned (SPEC/GRAPH.md § Received Result Ceiling, rule 7)")
+	}
+}
+
+// TestGraphSingleRowTooLarge_MatchesThePublishedLineAndIsNotTheLostConnection
+// pins the single-row line against SPEC/COMMANDS.md § Client Error Cases: its
+// fixed part character for character, the protocol library's error text ending
+// it, its sentinel, and what it must not be — the lost-connection line, or a
+// remedy offering a LIMIT (SPEC/GRAPH.md § Received Result Ceiling, rule 4;
+// § Error Handling and Exit Codes, rule 15; criteria 117 and 118).
+func TestGraphSingleRowTooLarge_MatchesThePublishedLineAndIsNotTheLostConnection(t *testing.T) {
+	const fixed = "Error: graph engine error: graph result has a single row larger than the client " +
+		"accepts in one message; nothing was printed, and any change the statement made was " +
+		"committed. Narrow the RETURN to fewer or smaller values: "
+	const diagnostic = "packstream: decoded collection size exceeds memory budget: List count 8388608 " +
+		"at 48 bytes per decoded element, 134217728 budget bytes remaining"
+
+	err := graphSingleRowTooLarge(diagnostic)
+
+	if got := errorLine(err); got != fixed+diagnostic {
+		t.Errorf("the single-row line does not match SPEC/COMMANDS.md § Client Error Cases:\n got %q\nwant %q",
+			got, fixed+diagnostic)
+	}
+	if !errors.Is(err, utils.ErrGraphEngine) {
+		t.Errorf("error = %v, want it to wrap utils.ErrGraphEngine (exit code 1)", err)
+	}
+	if errors.Is(err, utils.ErrGraphServer) {
+		t.Errorf("error = %v wraps utils.ErrGraphServer; the client closed the connection itself", err)
+	}
+	head := strings.TrimSuffix(err.Error(), diagnostic)
+	for _, forbidden := range []string{"LIMIT", "lost", "unknown"} {
+		if strings.Contains(head, forbidden) {
+			t.Errorf("the single-row line's own text carries %q: %q", forbidden, head)
+		}
+	}
+	if conflictNothingWritten.MatchString(err.Error()) {
+		t.Error("the single-row line says that nothing was written; a writing statement has committed " +
+			"before its first row is returned (SPEC/GRAPH.md § Received Result Ceiling, rule 7)")
 	}
 }
 
