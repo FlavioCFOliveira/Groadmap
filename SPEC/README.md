@@ -115,7 +115,7 @@ The SPEC is unversioned. Git is the source of truth for its evolution — recove
 | File and directory permissions (`0700`, `0600`, enforcement, failure mode) | `ARCHITECTURE.md § Open-Time Permission Enforcement`; for the graph store's entries, `GRAPH.md § Persistence Layout`, rule 4 |
 | Filesystem safety (no symlink following, CWE-59) | `ARCHITECTURE.md § Security Guarantees` |
 | Filesystem layout migration (per-roadmap directories) | `ARCHITECTURE.md § Filesystem Layout Migration` |
-| Knowledge-graph store format migration (detection of the single-file write-ahead-log format, the backup taken before the engine's one-way conversion, its location, name, modes and failure, its removal once the conversion succeeds, and the manual restore available only while a backup is kept) | `GRAPH.md § Graph Store Format Migration` |
+| Knowledge-graph store format migration (detection of an earlier on-disk format — the single-file write-ahead-log format or the earlier relationship-property format — the backup taken before the engine's one-way conversion during the open, the refusal of a converted store by older builds, its location, name, modes and failure, its removal once the conversion succeeds, and the manual restore available only while a backup is kept) | `GRAPH.md § Graph Store Format Migration` |
 | Error handling / sentinel errors | `ARCHITECTURE.md § Error Handling` |
 | Which SQLite driver failures the CLI classifies, the line each prints instead of the driver's text, and how a write that loses a race is refused | `ARCHITECTURE.md § Classification of Database Driver Failures` |
 | A flag supplied more than once in one invocation (exit code `2`, the published line, no flag is repeatable) | `COMMANDS.md § Repeated Flags` |

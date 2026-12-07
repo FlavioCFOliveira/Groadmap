@@ -604,7 +604,39 @@ GoGraph property values are typed. Each type maps to JSON as follows:
 | `bool` | JSON boolean | `true` / `false`. |
 | A temporal value | JSON string | One of six kinds, each written in the ISO 8601 form of **its own type** rather than as an instant in UTC. The six do not share one shape, and none of them is the timestamp format of [Dates - ISO 8601 with UTC](#dates---iso-8601-with-utc). See **Temporal values** below. |
 | `[]byte` | JSON string | Base64-standard-encoded (RFC 4648) so arbitrary bytes survive JSON transport. |
+| A point | JSON object | `{"srid": <int>, "x": <float>, "y": <float>}` for a two-dimensional point, and the same object with a fourth member, `"z": <float>`, for a three-dimensional one. See **Point values** below. |
 | absent / null property | JSON `null` | A returned expression that has no value is `null`. |
+
+**Point values.** A point is a location in a coordinate reference system, and
+the engine's value model carries it as the system's identifier and two or three
+coordinates. It is written as one JSON object, whose members are, in this order:
+
+| Member | Type | Value |
+|--------|------|-------|
+| `srid` | JSON number (integer) | The identifier of the point's coordinate reference system, as the engine carries it. |
+| `x` | JSON number | The first coordinate: the x coordinate of a Cartesian point, the longitude of a geographic one. |
+| `y` | JSON number | The second coordinate: the y coordinate, or the latitude. |
+| `z` | JSON number, present only for a three-dimensional point | The third coordinate: the z coordinate, or the height. A two-dimensional point carries no `z` member at all, never `"z": null` and never `"z": 0`. |
+
+```json
+{"srid": 7203, "x": 1.5, "y": -2}
+{"srid": 4979, "x": 12.5, "y": 55.25, "z": 30}
+```
+
+Three consequences bind a consumer:
+
+1. **The coordinates are floats, written as the `float64` row writes one**, so a
+   whole-number coordinate carries no decimal point (`-2` above), and a
+   coordinate the engine reports as not finite is written as JSON `null`.
+2. **The dimension is read from the presence of `z`.** The identifier also fixes
+   the dimension, but a consumer is not required to know the identifiers to tell
+   the two shapes apart.
+3. **A top-level point and a top-level map holding the same members are written
+   identically.** A result cell holding the map `{srid: 7203, x: 1.5, y: -2}`
+   produces the same JSON as a cell holding that point, and nothing in the JSON
+   separates them. Inside a `properties` object the two cannot meet, because a
+   stored property is never a map ([Graph element mapping](#graph-element-mapping),
+   rule 1), so an object found there is a point.
 
 **Temporal values.** The engine's value model has six temporal kinds, and each is
 written in the ISO 8601 form of its own type. These are the renderings:
@@ -664,8 +696,8 @@ a caller's value carried through the engine and published as the kind it is. The
 two formats coincide only for a date and time whose fractional second happens to
 have exactly three significant digits.
 
-The renderings above govern every surface that publishes a graph value: the
-`{columns, rows}` shape of this section, the identical shape
+The renderings above, the point object included, govern every surface that
+publishes a graph value: the `{columns, rows}` shape of this section, the identical shape
 [Graph Client Result](#graph-client-result) requires of `rmp graph client`, and
 the node and edge properties of [Graph View Data](#graph-view-data).
 
@@ -687,15 +719,16 @@ Rules:
 
 1. `properties` is a JSON object whose values follow
    [Property-Type Mapping](#property-type-mapping). A stored property value is a
-   string, an integer, a float, a boolean, a temporal value, a byte array, or a
-   list of values of those kinds. A property value is never a map, a node, a
+   string, an integer, a float, a boolean, a temporal value, a point, a byte
+   array, or a list of values of those kinds. A property value is never a map, a node, a
    relationship, or a path, and a list never holds a list, a map, a node, a
    relationship, or a path: the engine refuses to store any of them (see
    [One Realisation of the Mapping](#one-realisation-of-the-mapping)). A stored
    list never holds `null` either: the engine refuses a list written with a
    `null` element in the same way (`GRAPH.md § What Groadmap Does Not Check`,
    item 9). A `properties` object
-   therefore holds only scalar renderings and JSON arrays of scalar renderings.
+   therefore holds only scalar renderings, point objects, and JSON arrays of
+   those.
 2. A node's `labels` array preserves the order GoGraph reports and may be empty
    (`[]`) when the node carries no labels.
 3. Within a single result, a relationship's `startId` and `endId` reference the
@@ -749,6 +782,16 @@ project, and it is the right instrument here rather than a test that compares tw
 implementations and asserts they agree: once the second copy is gone there is
 nothing left to compare, and what remains to be prevented is a third copy
 appearing later.
+
+**Every value kind has exactly one mapping, and that is enforced too.** The
+engine's value model declares a closed set of value kinds, and a kind the engine
+adds reaches Groadmap's surfaces before anything in Groadmap names it: a point
+returned by a statement once failed the client after the statement's write had
+committed. The single realisation MUST map every kind the pinned engine declares,
+each to exactly one rendering of the sections above, and a regression test MUST
+enumerate the kinds from the engine itself rather than from a list kept in
+Groadmap, failing when a kind has no rendering or has more than one. A dependency
+bump that adds a kind therefore fails that test before it can fail a caller.
 
 **What each surface still owns.** The rule binds the mapping from a value to its
 JSON. It does not bind the document that JSON is placed in, and the two documents
@@ -1396,6 +1439,7 @@ state the JSON once; the client's obligation is to land on them:
 | A string, an integer, a floating-point number, a boolean, or a null | The representation [Property-Type Mapping](#property-type-mapping) gives it, including that representation's treatment of a non-finite floating-point value as JSON `null` |
 | A byte string | A base64-standard-encoded JSON string, as [Property-Type Mapping](#property-type-mapping) requires |
 | A temporal value | The string [Property-Type Mapping](#property-type-mapping) gives that temporal kind, under **Temporal values** — which is per kind, is not an instant in UTC, and has no fixed-width fractional second |
+| A two-dimensional point or a three-dimensional point | The object [Property-Type Mapping](#property-type-mapping) gives it under **Point values**: `srid`, `x` and `y`, and `z` for a three-dimensional point only |
 | A node | `{"id": <int>, "labels": [<string>, ...], "properties": {<object>}}` |
 | A relationship | `{"id": <int>, "type": "<string>", "startId": <int>, "endId": <int>, "properties": {<object>}}` |
 | A path | `{"nodes": [<node>, ...], "relationships": [<relationship>, ...]}` |
@@ -1517,7 +1561,9 @@ Rules:
 2. Each node object follows the Node mapping and each edge object follows the
    Relationship mapping in [Graph element mapping](#graph-element-mapping),
    including the `properties` object, whose values follow the
-   [Property-Type Mapping](#property-type-mapping) recursively.
+   [Property-Type Mapping](#property-type-mapping) recursively. A point a node or a
+   relationship holds is therefore published as the point object of
+   **Point values**, identical to the object `rmp graph client` publishes for it.
 3. Every `startId` and `endId` in `edges` references the `id` of a node present
    in the same `nodes` array, so the visualisation can resolve every edge's
    endpoints from the one response. The endpoint builds the response by collecting

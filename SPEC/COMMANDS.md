@@ -4338,7 +4338,7 @@ client sends fails or succeeds inside a session and never changes them.
 | Exit Code | Cause |
 |-----------|-------|
 | 0 | The server started, served, and was stopped by `SIGINT` or `SIGTERM`. It drained, checkpointed, released the store lock, and removed its socket. |
-| 1 | The graph store could not be opened or recovered, or, found in the single-file write-ahead-log format, could not be backed up before its conversion, or its exclusive lock could not be taken within the bounded wait, which is what refuses a second server against the same roadmap (`utils.ErrGraphStore`); or the socket could not be bound, or a live server already answers on the resolved socket (`utils.ErrGraphServer`). |
+| 1 | The graph store could not be opened or recovered, or, found in an earlier on-disk format, could not be backed up before its conversion, or its exclusive lock could not be taken within the bounded wait, which is what refuses a second server against the same roadmap (`utils.ErrGraphStore`); or the socket could not be bound, or a live server already answers on the resolved socket (`utils.ErrGraphServer`). |
 | 2 | Unknown flag, or an unexpected positional argument (`utils.ErrInvalidInput`); or `--socket` supplied with an empty value (`utils.ErrRequired`). |
 | 3 | No roadmap selected and none provided via `-r` (`utils.ErrNoRoadmap`). |
 | 4 | Selected roadmap does not exist (`utils.ErrNotFound`). |
@@ -4371,15 +4371,20 @@ server already owns is refused by the socket probe instead.
 `GRAPH.md § Server Startup` fixes the order in which the two checks run and why
 that order is the one that keeps the incumbent's socket safe.
 
-**A store in the earlier on-disk format is backed up before it is converted.**
-When the roadmap's graph store still keeps its write-ahead log in the single-file
-format, the server copies the store to `~/.roadmaps/<name>/graph-backup-<T>/`,
-`<T>` being the UTC instant of the copy in the form `YYYYMMDDTHHMMSSZ`, before it
-opens the store, and the engine converts the store one way during that open.
+**A store in an earlier on-disk format is backed up before it is converted.**
+When the roadmap's graph store is still in an earlier on-disk format — the
+single-file write-ahead-log format, or the earlier relationship-property format —
+the server copies the store to `~/.roadmaps/<name>/graph-backup-<T>/`, `<T>` being
+the UTC instant of the copy in the form `YYYYMMDDTHHMMSSZ`, before it opens the
+store, and the engine converts the store one way during that open, folding its
+history before the open returns.
 Once the conversion has succeeded and the store is open, the server removes that
 backup and reports the removal on stderr; a failure to remove it is reported and
 does not stop the server. A build pinned to an earlier engine cannot open the
-converted store, and after a successful conversion there is no way back to one.
+converted store, and after a successful conversion there is no way back to one;
+such a build reports the refusal with the open-or-recovery line below, whose
+detail can name a corrupt write-ahead-log control file although nothing is
+damaged.
 When the conversion or the open fails, the backup is kept, its path is reported,
 and restoring it by hand is the way back, losing every write made after the copy.
 `GRAPH.md § Graph Store Format Migration` is canonical for the detection, the
@@ -4406,7 +4411,7 @@ several servers, one per roadmap, each on its own socket.
 | Socket could not be bound | 1 | The bind line of `§ Graph Server Socket Error Lines` |
 | Graph store open/recovery failure | 1 | "Error: graph store error: graph store unavailable: <detail>" |
 | The recovery returned no error but did not replay the log cleanly; the write-ahead log was left unchanged and the store was not served (`GRAPH.md § Concurrency and Recovery`) | 1 | "Error: graph store error: graph store recovery was not clean; the write-ahead log was left unchanged and the store was not served: <detail>" |
-| The store is in the single-file write-ahead-log format and its backup could not be completed; the store was neither opened nor converted (`GRAPH.md § Graph Store Format Migration`, rule 7) | 1 | "Error: graph store error: graph store backup failed; the store was not migrated: <detail>" |
+| The store is in an earlier on-disk format and its backup could not be completed; the store was neither opened nor converted (`GRAPH.md § Graph Store Format Migration`, rule 7) | 1 | "Error: graph store error: graph store backup failed; the store was not migrated: <detail>" |
 | While serving, a statement is refused with the engine's fail-stop error; the server shut down without a shutdown checkpoint (`GRAPH.md § Server Diagnostics on Stderr`) | 1 | "Error: graph server error: the graph engine fail-stopped and refuses every statement; the server has shut down. Restart rmp graph serve to rebuild the indexes from the store." |
 
 ### Client Options
@@ -4483,7 +4488,7 @@ This section does not restate them.
 | Exit Code | Cause |
 |-----------|-------|
 | 0 | The statement was sent to a server, ran, and its result was written to stdout. |
-| 1 | No server is listening for the roadmap; or a server could not be reached through the socket; or the connection was lost, or went unanswered, after the statement was sent; or a value the server returned could not be mapped onto the published result shape (`utils.ErrGraphServer`, see `DATA_FORMATS.md § Graph Client Result`, rule 3). Or the statement failed to parse or execute in the engine, or wrote a field the engine refused as too long for its durable format, or exhausted the 5-second statement time budget, or every attempt of the retry policy lost a serialisation conflict (`utils.ErrGraphEngine`). |
+| 1 | No server is listening for the roadmap; or a server could not be reached through the socket; or the connection was lost, or went unanswered, after the statement was sent; or a value the server returned could not be mapped onto the published result shape (`utils.ErrGraphServer`, see `DATA_FORMATS.md § Graph Client Result`, rule 3). Or the statement failed to parse or execute in the engine, or wrote a field the engine refused as too long for its durable format, or exhausted the 5-second statement time budget, or every attempt of the retry policy lost a serialisation conflict, or committed in batches and stopped before completing, leaving the batches committed before the failure committed (`utils.ErrGraphEngine`). |
 | 2 | No statement supplied: `--query` absent and standard input empty, whitespace only, or a terminal; or `--query` present with an empty, whitespace-only, or absent value; or `--socket` supplied with an empty value (`utils.ErrRequired`). |
 | 2 | A positional argument was supplied. `graph client` accepts none: a bare Cypher statement on the command line, or any other token that is neither a flag nor a flag's value, is refused (`utils.ErrInvalidInput`). See `GRAPH.md § No Positional Query: A Stray Token Is Refused`. |
 | 3 | No roadmap selected and none provided via `-r` (`utils.ErrNoRoadmap`). |
@@ -4558,6 +4563,8 @@ why they differ.
 | The engine refuses a field the statement writes as too long for its durable format: see the note below | 1 | "Error: graph engine error: graph field too long; nothing was written. Shorten the field the engine names: <engine diagnostic>" |
 | Statement cancelled for exhausting the 5-second statement time budget | 1 | "Error: graph engine error: graph query exceeded the 5s statement time budget; nothing was written. Narrow the statement — add a label, an indexed property filter, or a LIMIT — or split it into smaller statements." |
 | Every attempt of the retry policy lost a serialisation conflict | 1 | "Error: graph engine error: graph write conflict: another writer committed first on every attempt within the 2.5s retry budget; nothing was written. The statement is valid — run it again, and spread concurrent writes across distinct nodes." |
+| A statement that commits in batches (`CALL { ... } IN TRANSACTIONS`) stopped before completing, and the engine's diagnostic states how many batches remain committed | 1 | "Error: graph engine error: graph batched write stopped before completing and was not retried; N batch(es) committed before the failure remain committed. Read the graph back before running the statement again: <engine diagnostic>" |
+| A statement that commits in batches stopped before completing, and the engine's diagnostic does not state how many batches remain committed | 1 | "Error: graph engine error: graph batched write stopped before completing and was not retried; some batches may have been committed before the failure, and their number is unknown. Read the graph back before running the statement again: <engine diagnostic>" |
 
 The parse/execution row carries the engine's own diagnostic after
 `graph query failed: `. The part `rmp` fixes is everything up to and including
@@ -4593,12 +4600,32 @@ above instead; the sentinel, `utils.ErrGraphEngine`, and the exit code, 1, are
 the same either way. `GRAPH.md § Field Length Limits`, rules 3 and 13, is
 canonical for the two codes and for why no wider match is allowed.
 
+**The two batched-statement lines are hybrid lines, reached by one code.** The
+part `rmp` fixes is everything up to and including
+`Read the graph back before running the statement again: `, and the engine's
+diagnostic ends the line, because for most causes it is a generic message whose
+only content is the server session to look up in the server's diagnostics. Both
+lines are selected by the failure code the engine's server gives a batched
+statement that stopped, and by nothing else. Which of the two is written depends
+only on whether that diagnostic states the number of batches that remain
+committed: the engine's server forwards that statement for some causes, a lost
+serialisation conflict among them, and replaces it with the generic message for
+the others. `N` is that number, read from the diagnostic; where the diagnostic
+does not state it, the second line is written, so the first line never carries a
+number the engine did not report. A statement that commits in batches meets
+neither the budget line, the conflict line nor the field-length line: each of
+those conditions, met inside a batch, arrives under the batched code.
+`GRAPH.md § Error Handling and Exit Codes`, rule 13, is canonical for the
+behaviour.
+
 **"Nothing was written" speaks of the graph's content.** The budget line, the
 conflict line and the field-length line each say that nothing was written, which
 is what the engine's transaction guarantees: a failed statement leaves every node,
 relationship, property, label, index and constraint as it found them, including
 one that had created a relationship between two nodes already joined in the same
-direction. What a failed or cut statement that had created nodes can leave behind
+direction. A statement that commits in batches is the exception, and it is
+reported by neither of those lines: its committed batches remain after its
+failure, which is what the two batched-statement lines say. What a failed or cut statement that had created nodes can leave behind
 is the engine's reservations of node identifiers in the write-ahead log, which
 change none of those. `GRAPH.md § Error Handling and Exit Codes`, rule 9, is
 canonical for both.

@@ -4503,6 +4503,26 @@ of an internal read error, and what the body carries.
     surfaces the `error` in place as rule 3 requires, and the refusal is recorded
     as every other query-bar failure is (see [What Is Logged](#what-is-logged)).
 
+13. **A batched statement that stops before completing is an execution failure,
+    and its `error` says what remains committed.** A statement written with
+    `CALL { ... } IN TRANSACTIONS` commits each batch as a transaction of its own,
+    so when one batch fails, the batches committed before it remain committed
+    (`GRAPH.md § Error Handling and Exit Codes`, rule 13). The endpoint sends such
+    a statement like any other, and its failure is answered as an execution
+    failure, HTTP `400` with `kind` `execution` — the status rule 4 settles —
+    carrying as its `error` the same batched-statement line `rmp` prints for the
+    same condition (`COMMANDS.md § Client Error Cases`). That line states the
+    number of batches that remain committed when the engine transmits it, and
+    states that some batches may have been committed and that their number is
+    unknown when it does not; the endpoint selects between the two exactly as the
+    client does, because it reads the failure through the same client. The
+    endpoint MUST NOT re-send the statement, under the retry policy or otherwise:
+    a re-send would apply the committed batches a second time. A caller who reads
+    the page's message therefore learns that the graph shown may no longer be the
+    graph stored, which an engine diagnostic naming only a server session would
+    not tell it. This is the fifth reason the `execution` kind arises, and it
+    changes neither the status nor the kind set rule 4 enumerates.
+
 ### Graph Labels Sidebar
 
 The labels sidebar is a column rendered inside the graph card, to the left of the
@@ -4767,7 +4787,10 @@ write.
     performed on the **masked normalization** of the query (see
     `GRAPH.md § Literal-Aware Normalization`), so a `LIMIT` keyword that appears
     only inside a string literal, a comment, or a backtick-quoted identifier does
-    not count as an existing top-level `LIMIT` and does not suppress injection.
+    not count as an existing top-level `LIMIT` and does not suppress injection. A
+    `LIMIT` inside the body of a subquery is not a top-level `LIMIT` either, and
+    does not suppress injection: it bounds the rows of that body and not the
+    statement's result (see **The decision reads the top level only** below).
   - **Suppression 2: the statement admits no `LIMIT` clause.** Not every statement
     the engine accepts can carry a `LIMIT` clause, and which ones can is decided by
     the grammar rather than by a list. **A `LIMIT` attaches only to a top-level
@@ -4825,13 +4848,51 @@ write.
     backtick-quoted identifier does not affect it: a write whose only `RETURN` sits
     inside a property value is still a write with no projection.
 
-    The general rule is decided by the **presence** of a `RETURN`, not by a parse,
-    and it errs deliberately towards judging a statement limitable. A statement
-    wrongly judged limitable keeps the node cap it would otherwise escape, and
-    fails in the parser only in the exotic case where the `RETURN` it carries is
-    confined to a subquery and the statement has no top-level projection of its
-    own. Erring the other way would silently withdraw the cap from ordinary
-    queries, which is the outcome the cap exists to prevent.
+    The general rule is decided by the **presence** of a top-level `RETURN`, not by
+    a parse, and it errs deliberately towards judging a statement limitable.
+    Erring the other way would silently withdraw the cap from ordinary queries,
+    which is the outcome the cap exists to prevent.
+  - **The decision reads the top level only.** A `RETURN` or a `LIMIT` decides
+    either suppression only when it lies at the statement's top level, outside the
+    body of every subquery; a subquery body never decides. Four subquery forms
+    carry a body that may hold a `RETURN` or a `LIMIT` of its own: the `CALL { ... }`
+    clause, with or without `IN TRANSACTIONS`, and the `EXISTS { ... }`,
+    `COUNT { ... }` and `COLLECT { ... }` expressions. A `RETURN` in such a body
+    projects that body's rows into the enclosing statement and is not the
+    statement's projection, and a `LIMIT` there bounds those rows and not the
+    statement's result. A statement whose only `RETURN` is in a subquery body
+    therefore admits no `LIMIT` and is not injected into, and a statement whose
+    only `LIMIT` is in a subquery body is injected into when its own top level
+    carries a `RETURN`.
+
+    **The top level is recognised by braces.** Every subquery form delimits its
+    body with braces, so a keyword lies at the top level exactly when, in the
+    masked normalization, every opening brace before it has been closed before it.
+    The other constructs Cypher writes with braces — a map literal, an inline
+    property map, a map projection, a quantifier, an `OPTIONS` map — carry no
+    clause, so counting their braces never moves a clause keyword in or out of the
+    top level; and a brace inside a string literal, a comment, or a backtick-quoted
+    identifier is masked and is not counted. The recognition parses nothing and
+    refuses nothing, as before.
+
+    The forms the rule decides, and how it decides each, are these, and the
+    regression test of `GRAPH.md § Dependency Maturity Risk`, mitigation 5,
+    asserts every row in both directions:
+
+    | Statement | Top-level `RETURN` | Top-level `LIMIT` | The endpoint |
+    |-----------|--------------------|-------------------|--------------|
+    | `MATCH (n) RETURN n` | Yes | No | Injects |
+    | `MATCH (n) RETURN n LIMIT 5` | Yes | Yes | Does not inject |
+    | `MATCH (t) CALL { WITH t RETURN t.n AS d } SET t.d = d` | No | No | Does not inject |
+    | `MATCH (b:Bulk) CALL { WITH b MATCH (b)-[:HAS]->(c) RETURN c AS child LIMIT 1 } RETURN b` | Yes | No | Injects |
+    | `UNWIND [1, 2, 3] AS i CALL { WITH i CREATE (:Probe {v: i}) } IN TRANSACTIONS OF 1 ROWS` | No | No | Does not inject |
+    | `MATCH (n) WHERE COUNT { MATCH (n)-->(m) RETURN m } > 1 SET n.busy = true` | No | No | Does not inject |
+    | `MATCH (n) WHERE COUNT { MATCH (n)-->(m) RETURN m } > 1 RETURN n` | Yes | No | Injects |
+    | `MATCH (n) WHERE EXISTS { MATCH (n)-->(m) RETURN m LIMIT 1 } SET n.linked = true` | No | No | Does not inject |
+    | `MATCH (n) WHERE EXISTS { MATCH (n)-->(m) RETURN m LIMIT 1 } RETURN n` | Yes | No | Injects |
+    | `MATCH (n) SET n.names = COLLECT { MATCH (n)-->(m) RETURN m.name }` | No | No | Does not inject |
+    | `MATCH (n) RETURN n, COLLECT { MATCH (n)-->(m) RETURN m.name LIMIT 3 } AS names` | Yes | No | Injects |
+    | `SHOW INDEXES YIELD name RETURN name` | Yes | No | Does not inject (schema introspection) |
 
     The schema-introspection class is recognised **anchored to the start of the
     statement**, so a `SHOW` appearing inside a larger statement, and an
@@ -11326,6 +11387,51 @@ Rules:
     criterion 301. The hostname is still read once, for the document titles (see
     [Security and Constraints](#security-and-constraints), rule 13, and
     [Document Title](#document-title), rule 4).
+304. **A point a node holds is published by the graph data endpoint as the
+    point object, in two and in three dimensions.** On a graph holding one node
+    `(:Place {key: 'office', at: point({x: 1.5, y: -2})})` and one node
+    `(:Place {key: 'summit', at: point({longitude: 12.5, latitude: 55.25, height: 30})})`,
+    a `GET` of `/roadmaps/<roadmap>/graph/data` whose `q` is
+    `MATCH (p:Place) RETURN p` is answered HTTP `200`, and the `at` property of
+    the two nodes is exactly `{"srid": 7203, "x": 1.5, "y": -2}`, with no `z`
+    member, and exactly `{"srid": 4979, "x": 12.5, "y": 55.25, "z": 30}`. Each
+    object is member for member the one `rmp graph client` publishes for the same
+    property, which the criterion MUST assert by comparing the two surfaces'
+    values for the same node (see `DATA_FORMATS.md § Graph View Data`, rule 2,
+    and `GRAPH.md § Acceptance Criteria`, criterion 101).
+305. **The node-limit decision reads the statement's top level only, form by
+    form.** For every row of the form table under **The decision reads the top
+    level only** in [Graph Data Endpoint](#graph-data-endpoint), the endpoint
+    injects or does not inject exactly as the row states, and the criterion MUST
+    assert both halves. On a graph holding 120 `Bulk` nodes, each joined by a
+    `HAS` relationship to one other node, a request carrying `limit=50` and
+    `MATCH (b:Bulk) CALL { WITH b MATCH (b)-[:HAS]->(c) RETURN c AS child LIMIT 1 } RETURN b`
+    returns exactly 50 `Bulk` nodes, not 120. A request carrying
+    `MATCH (t) CALL { WITH t RETURN t.n AS d } SET t.d = d` is answered HTTP
+    `200`, not `400`, and on a read-back every node that carries `n` carries a `d`
+    equal to it. The
+    `COUNT { ... }`, `EXISTS { ... }` and `COLLECT { ... }` rows that carry no
+    top-level `RETURN` are each answered `200` and carry out their write; the
+    rows of each that do carry one return no more nodes than the limit. The
+    batched `CALL { ... } IN TRANSACTIONS` row is answered `200` and its nodes
+    are present on a read-back (see `GRAPH.md § Dependency Maturity Risk`,
+    mitigation 5).
+306. **A batched statement that stops before completing is answered with what
+    remains committed, and is not re-sent.** On a graph holding no `Probe` node, a
+    `GET` of `/roadmaps/<roadmap>/graph/data` whose `q` is
+    `UNWIND [1, 2, 3, 0, 5] AS i CALL { WITH i CREATE (:Probe {v: 10 / i}) } IN TRANSACTIONS OF 1 ROWS`
+    is answered HTTP `400` with `kind` `execution`, and its `error` is the
+    batched-statement line stating that some batches may have been committed and
+    that their number is unknown. A read-back through `rmp graph client` finds
+    exactly three `Probe` nodes, carrying `v` values `10`, `5` and `3`, which
+    establishes that the endpoint did not re-send the statement. With a batched
+    statement whose third batch loses a serialisation conflict against a
+    concurrent writer, produced deterministically by a fixture under the test's
+    control, the request is answered HTTP `400` with `kind` `execution`, its
+    `error` is the batched-statement line stating that `2` batches remain
+    committed, and a read-back finds the nodes of the two committed batches
+    exactly once each (see [Query-Bar Error Handling](#query-bar-error-handling),
+    rule 13, and `GRAPH.md § Acceptance Criteria`, criteria 103 and 104).
 
 ## See Also
 

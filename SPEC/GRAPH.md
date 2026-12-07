@@ -282,8 +282,8 @@ changes can land without a major-version bump. The following residual risks rema
    change that the newer engine does not read would make an existing graph
    unreadable, and nothing in Groadmap could repair it.
 
-   Three format changes of this kind have occurred, and the engine absorbed all
-   three. In the first, the snapshot's `labels.bin` component moved from format
+   Four format changes of this kind have occurred, and the engine absorbed all
+   four. In the first, the snapshot's `labels.bin` component moved from format
    version 1 to format version 2: the edge record gained a slot field, so that a
    relationship type on parallel edges survives a checkpoint. The engine kept reading format version 1
    as the deliberate upgrade path, and the first fold after the upgrade rewrote the
@@ -298,13 +298,15 @@ changes can land without a major-version bump. The following residual risks rema
    single-file log with a record the older release cannot decode — or, where that
    file held no history, replaces it with a stub of that one record — and continues
    in segments; a sealed file that held history is replaced by the stub at the first
-   fold afterwards. From that first open on, the older release refuses the
+   fold afterwards, which the pinned engine takes during that same open (the
+   fourth change below). From that first open on, the older release refuses the
    directory, even when no statement has been run against it. This is
-   the one format change for which Groadmap takes a backup before the conversion,
-   so that a conversion that fails leaves the store as it was, restorable by hand
-   for the earlier engine; a conversion that succeeds removes the backup, and
-   [Graph Store Format Migration](#graph-store-format-migration) is canonical for
-   the backup, the detection that triggers it, its removal, and the restore.
+   the first of the two format changes for which Groadmap takes a backup before
+   the conversion, so that a conversion that fails leaves the store as it was,
+   restorable by hand for the earlier engine; a conversion that succeeds removes
+   the backup, and [Graph Store Format Migration](#graph-store-format-migration)
+   is canonical for the backup, the detection that triggers it, its removal, and
+   the restore.
 
    In the third, the engine dropped undirected and simple graphs: every graph is a
    directed multigraph, and the snapshot manifest moved to a new version, stamped
@@ -323,7 +325,26 @@ changes can land without a major-version bump. The following residual risks rema
    are unchanged, and a store still in the single-file format is backed up by them
    before the conversion this engine still performs.
 
-   All three migrations are **one-way**. Reverting to an earlier pinned engine after a
+   In the fourth, the engine stores each relationship property once, in the
+   relationship's own slot, where it had kept it in two places; the snapshot
+   manifest and the write-ahead log's control file each moved to a new version,
+   and the log's frames gained new versions. A store written before this change —
+   its snapshot manifest older than the new version, or, with no manifest, a
+   control file at the earlier version or a single-file log that holds a record —
+   is migrated by the engine during the open itself, before the open returns: the
+   earlier history is replayed and folded into a snapshot written in the new
+   manifest version, the log is converted to segments if it was a single file and
+   the folded part of it is reclaimed, and the control file is rewritten at the
+   new version. Unlike the third change, this one does not wait for a fold, and it
+   rewrites how every stored relationship property is held. From that open on,
+   the older release refuses the directory, even when no statement has been run
+   against it, and it reports the refusal as a corrupt write-ahead-log control
+   file although nothing is damaged. This is the second format change for which
+   Groadmap takes a backup before the conversion, under the same rules as the
+   first: [Graph Store Format Migration](#graph-store-format-migration) is
+   canonical for both, and for the misleading refusal (rule 11).
+
+   All four migrations are **one-way**. Reverting to an earlier pinned engine after a
    successful conversion is not an available recovery step at all. Naming
    these components records the evidence behind mitigation 4 below; the internal
    layout of the graph directory remains owned by GoGraph and is not specified by
@@ -343,8 +364,12 @@ changes can land without a major-version bump. The following residual risks rema
    statement it is given unless the statement admits no `LIMIT` clause, which it
    decides from the statement's own grammar: a statement with no top-level `RETURN`
    carries no projection for a `LIMIT` to attach to (see
-   `WEB.md § Graph Data Endpoint`, Suppression 2). That rule is general, so a new
-   statement form is covered by it without having to be foreseen. What the widening
+   `WEB.md § Graph Data Endpoint`, Suppression 2). The decision reads the
+   statement's top level only, and never the body of a subquery, so a `RETURN` or
+   a `LIMIT` that a subquery body carries decides nothing. That rule is general,
+   so a new statement form is covered by it without having to be foreseen. A new
+   subquery form is covered too, provided it delimits its body with braces, which
+   is how the endpoint tells a body from the top level. What the widening
    can still introduce is a form that **does** carry a top-level projection and yet
    admits no `LIMIT` — a new sibling of the schema-introspection class, which is the
    one class the general rule does not reach and which the endpoint therefore
@@ -401,10 +426,16 @@ Mitigations required by this specification:
    this MUST be demonstrated empirically rather than assumed.** Before an upgrade is
    released, a graph directory written under the previously pinned version MUST be
    opened with the new version and verified to read back the same content: the same
-   node count, the same relationship count, and the same distribution of relationship
-   types. A write MUST then be executed against that same directory and the
-   verification repeated, so that the check covers both reading the old format and
-   rewriting the directory in the new one. Backward compatibility MUST NOT be inferred
+   node count, the same relationship count, the same distribution of relationship
+   types, and the same total number of properties carried by relationships; and
+   every index the directory declared MUST still be declared. A write MUST then be
+   executed against that same directory and the verification repeated, so that the
+   check covers both reading the old format and rewriting the directory in the new
+   one. The directory MUST hold relationships of more than one type that carry
+   properties, at least one declared index, and an acknowledged write that no
+   snapshot covers, because a format change can rewrite how relationship
+   properties are stored and can migrate the log's history during the open, and a
+   directory without them passes a check that proves nothing about either. Backward compatibility MUST NOT be inferred
    from release notes alone, because Groadmap has no migration path of its own for a
    graph it can no longer open. An upgrade that fails this check MUST NOT be released.
 
@@ -418,7 +449,7 @@ Mitigations required by this specification:
    conversion: with the open made to fail after the backup is taken, the backup
    that is kept, restored in place of the graph directory as that section
    describes, MUST be opened by `rmp graph serve` built against the previously
-   pinned version and verified to read back the same content by the same three
+   pinned version and verified to read back the same content by the same
    measures. A backup that the earlier engine cannot open is not the way back that
    section promises, and an upgrade whose backup fails this check MUST NOT be
    released either.
@@ -433,10 +464,16 @@ Mitigations required by this specification:
    the schema-introspection class MUST still be the only form that carries a
    projection and admits no `LIMIT`, and any new form of that kind the engine
    accepts MUST be added there deliberately rather than left to fail in the parser
-   once the endpoint injects into it. A regression test MUST assert, form by form,
-   which statements the endpoint injects into and which it leaves alone, and MUST
-   cover the injecting half as well: a test that only checks suppression is
-   satisfied by an endpoint that injects nothing at all. Symbol-level compatibility
+   once the endpoint injects into it. The top-level reading MUST be re-checked
+   as well: every subquery form the engine accepts MUST still delimit its body
+   with braces, and a subquery form the engine adds MUST be added to the form
+   table of `WEB.md § Graph Data Endpoint` deliberately. A regression test MUST
+   assert, form by form, which statements the endpoint injects into and which it
+   leaves alone — every row of that table, in which a `RETURN` or a `LIMIT` inside
+   each of the `CALL { ... }`, `EXISTS { ... }`, `COUNT { ... }` and
+   `COLLECT { ... }` bodies is shown to decide nothing — and MUST cover the
+   injecting half as well: a test that only checks suppression is satisfied by an
+   endpoint that injects nothing at all. Symbol-level compatibility
    is NOT sufficient evidence here: the surface can widen with no symbol change at
    all.
 
@@ -451,8 +488,8 @@ implementation:
    holds it until step 6 has completed (see
    [Concurrency and Recovery](#concurrency-and-recovery)).
 3. Opens the GoGraph store rooted at that directory, recovering any committed
-   state from the snapshot and write-ahead log. When the store is still in the
-   single-file write-ahead-log format, it first copies the store to a backup, and
+   state from the snapshot and write-ahead log. When the store is still in an
+   earlier on-disk format the engine converts, it first copies the store to a backup, and
    opens it only once the backup is complete and durable (see
    [Graph Store Format Migration](#graph-store-format-migration)). When the
    recovery reports that it did not complete cleanly, the sequence stops here:
@@ -869,7 +906,7 @@ roadmap's home directory:
     ├── write.lock        # Groadmap's store access lock (see Concurrency and Recovery)
     ├── wal.control       # Write-ahead-log control file: store identity, retained-from position (GoGraph-owned)
     ├── wal.d/            # Write-ahead-log segments (GoGraph-owned)
-    ├── wal               # One-record seal stub, or a sealed single-file log awaiting its first fold (GoGraph-owned)
+    ├── wal               # One-record seal stub that makes an engine predating the segmented log refuse the directory; a sealed log still holding history only after an interrupted conversion, which the next open completes (GoGraph-owned)
     └── snapshot/         # On-disk snapshot, present after the first write
         ├── manifest.json   # Snapshot manifest (GoGraph-owned)
         ├── tombstones.bin  # Deleted-node tombstone set (present only when the graph has tombstoned nodes; GoGraph-owned)
@@ -1060,23 +1097,26 @@ Rules:
 
 ## Graph Store Format Migration
 
-The pinned engine keeps the write-ahead log in the **segmented** format, and it
-converts a store written in the earlier **single-file** format one way, the first
-time it opens that store for writing ([Dependency Maturity Risk](#dependency-maturity-risk),
-risk 2). A build of `rmp` pinned to an engine that predates the segmented format
-refuses a converted store. Groadmap converts nothing itself. What it adds is a
-backup: before the engine first opens a store in the single-file format,
-`rmp graph serve` copies the store beside it, so that the store as it was before
-the conversion remains available to such a build.
+The pinned engine reads and writes one on-disk format, and it converts a store
+written in an **earlier format** one way, the first time it opens that store
+([Dependency Maturity Risk](#dependency-maturity-risk), risk 2). Two earlier
+formats are converted: the **single-file** write-ahead-log format, which the
+engine converts to the segmented log, and the **earlier relationship-property
+format**, in which each relationship property was held in two places, which the
+engine converts to one. A store in the single-file format is in both, and one
+open converts it from both. A build of `rmp` pinned to an engine that predates the
+format a store was converted to refuses the converted store. Groadmap converts
+nothing itself. What it adds is a backup: before the engine first opens a store
+in an earlier format, `rmp graph serve` copies the store beside it, so that the
+store as it was before the conversion remains available to such a build.
 
 **The policy is automatic migration with a prior backup.** There is no prompt, no
-flag and no way to decline: a server that finds a store in the single-file format
+flag and no way to decline: a server that finds a store in an earlier format
 backs it up, lets the engine convert it, and removes the backup once the
 conversion has succeeded (rule 9). The backup protects the conversion, not the
 choice of engine: while one exists, because a conversion failed, the store can be
 restored by hand for an earlier engine (rule 12); once a conversion has
-succeeded, there is no way back to an engine that reads the single-file
-format.
+succeeded, there is no way back to an engine that reads the earlier format.
 
 Rules:
 
@@ -1086,28 +1126,45 @@ Rules:
    [Server Startup](#server-startup): after the exclusive lock of step 2, after
    the socket is bound, and before the store is opened — that is, before the
    engine reads, repairs or converts anything inside `graph/`. A start that finds
-   the store in the single-file format takes exactly one backup, and a start that
+   the store in an earlier format takes exactly one backup, and a start that
    does not takes none.
-2. **What counts as the single-file format.** A store is in the single-file
-   format when both of the following hold:
-   - its write-ahead log has **no control file**, as the engine's own read-only
-     inspection of the log reports it; Groadmap reads no file of the log to decide
-     this, and the inspection changes nothing on disk; and
-   - `graph/` holds the single-file log `wal`, or a snapshot directory —
-     `snapshot/`, or `snapshot.bak/`, the form an interrupted checkpoint leaves.
+2. **What counts as an earlier format.** The detection uses only the engine's own
+   read-only inspection of the write-ahead log and the engine's own reading of the
+   snapshot manifest; Groadmap parses no file of the store itself, and neither
+   reading changes anything on disk. A store is in an earlier format when it is in
+   either of the following:
+   - **The single-file format**, when both of the following hold:
+     - its write-ahead log has **no control file**, as the inspection reports it;
+       and
+     - `graph/` holds the single-file log `wal`, or a snapshot directory —
+       `snapshot/`, or `snapshot.bak/`, the form an interrupted checkpoint leaves.
+   - **The earlier relationship-property format**, when its write-ahead log has a
+     control file and either of the following holds:
+     - its snapshot manifest declares a version older than the one the pinned
+       engine writes, the manifest read being the one recovery loads:
+       `snapshot/manifest.json`, or `snapshot.bak/manifest.json` when the first
+       does not exist; or
+     - it has no manifest in either place, and its control file declares the
+       version the engine gives to history written in the earlier
+       relationship-property format.
 
-   A directory whose log has a control file has already been converted and is
-   opened without a backup. A directory that meets the first condition and not the
-   second holds no store yet — a graph directory created at step 1 of
+   A directory whose log has a control file and that is in neither format has
+   already been converted and is opened without a backup. That includes a store
+   whose manifest is current but whose control file still declares the earlier
+   version: a conversion interrupted after it published its snapshot, which an
+   earlier engine already refuses because of that snapshot, and which the open
+   completes. A directory that meets the first condition of the single-file format
+   and not the second holds no store yet — a graph directory created at step 1 of
    [Server Startup](#server-startup) and never opened — and is opened without a
    backup: the engine creates the segmented log in it directly. An inspection that
    fails, because the directory holds segments without a control file or a
-   control file the engine reports as damaged, takes no backup and fails the start
-   as a store that cannot be opened (`utils.ErrGraphStore`, exit code 1, the
-   open-or-recovery line of `COMMANDS.md § Serve Error Cases`), since the open
-   would refuse the same directory. A single-file log that holds no record is
-   still the single-file format: the conversion replaces it, and the earlier
-   engine then refuses the directory although nothing was ever written to it.
+   control file the engine reports as damaged, and a manifest the engine's reading
+   refuses, take no backup and fail the start as a store that cannot be opened
+   (`utils.ErrGraphStore`, exit code 1, the open-or-recovery line of
+   `COMMANDS.md § Serve Error Cases`), since the open would refuse the same
+   directory. A single-file log that holds no record is still the single-file
+   format: the conversion replaces it, and the earlier engine then refuses the
+   directory although nothing was ever written to it.
 3. **The backup's location and name.** The backup is the directory
    `~/.roadmaps/<name>/graph-backup-<T>/`, beside `graph/` in the roadmap home,
    where `<T>` is the UTC instant at which the backup starts, to the second, in
@@ -1148,7 +1205,7 @@ Rules:
    of any type already exists at the staging name or at the final name, the
    backup fails (rule 7) and nothing at either name is touched. A backup taken by
    an earlier start, under another instant, is left exactly as it is and is not
-   consulted: every start that finds the store in the single-file format takes a
+   consulted: every start that finds the store in an earlier format takes a
    new one. That is what gives a store restored from a backup, and written to
    again by an earlier engine, a backup of its newer state before it is converted
    a second time. The one backup `rmp` ever removes is the one the same start
@@ -1179,10 +1236,11 @@ Rules:
    and releases no lock of its own.
 9. **A backup whose conversion succeeded is removed by the start that took it.**
    The conversion has succeeded when both of the following hold, in this order:
-   the store open of step 6 of [Server Startup](#server-startup) — recovery, the
-   write-ahead-log open that converts the store, and the engine's construction —
-   has returned without an error; and the engine's read-only inspection of the
-   log, made after that open, reports that the log now has a control file. Only
+   the store open of step 6 of [Server Startup](#server-startup) — recovery,
+   which converts a store in an earlier format that holds history, the
+   write-ahead-log open, which converts a single-file store that holds none, and
+   the engine's construction — has returned without an error; and the readings of
+   rule 2, made again after that open, find the store in neither earlier format. Only
    then, and still inside step 6, before the socket is announced, does the server
    remove the backup it took in this start, and no other: it first renames
    `graph-backup-<T>/` to `graph-backup-<T>.partial/`, so that no moment of the
@@ -1202,7 +1260,7 @@ Rules:
      intact is a diagnostic for the operator, not an end to the process.
    - **When the conversion does not succeed, the backup is kept, and its path is
      reported.** A store open that fails after the backup was taken, and an open
-     after which the log still has no control file, both end the start as a store
+     after which the store is still in an earlier format, both end the start as a store
      that cannot be opened (`utils.ErrGraphStore`, exit code 1, the
      open-or-recovery line of `COMMANDS.md § Serve Error Cases`, or the
      not-clean-recovery line when the recovery returned no error and reported
@@ -1226,37 +1284,77 @@ Rules:
     reaches stdout, or before the error line of a start that fails. A start that
     takes no backup writes none of these records. What each record must convey is
     fixed here; its wording is not.
-11. **The conversion is the engine's, and it is completed by the first fold.**
+11. **The conversion is the engine's, and it is complete when the open returns.**
     Once the backup is durable, the store is opened as on every start, and the
-    engine converts it during the open: it writes the log's control file and its
-    first segment and seals or replaces `wal`, and, for a store opened from a
-    snapshot that stands alone, records beside the log that the log's history
-    requires that snapshot. The first fold after the conversion rewrites the
-    snapshot in the manifest version the earlier engine refuses, and replaces a
-    sealed `wal` that still held history with its one-record stub. History the
-    single-file log held when the store was converted is history no fold in the
-    segmented format has covered, so it counts as unfolded and is folded at the
-    first due instant of the cadence or at shutdown, whichever comes first
+    engine converts it during the open. A store in an earlier format that holds
+    history — a single-file log that holds a record, or any store in the earlier
+    relationship-property format — is converted by recovery, before recovery
+    returns and only when recovery is clean: the earlier history is replayed and
+    folded into a snapshot written in the manifest version the pinned engine
+    writes; a single-file log gains the control file and the first segment, and is
+    sealed and then replaced by its one-record stub; the folded part of the log is
+    reclaimed; and the control file is rewritten at the version the pinned engine
+    writes. For a single-file store opened from a snapshot that stands alone,
+    recovery also records beside the log that the log's history requires that
+    snapshot. A single-file store whose log holds no record and that has no
+    snapshot holds no history; it is converted when the write-ahead log is opened
+    for writing, which writes the control file and the first segment and replaces
+    `wal` with the stub. Either way, no history written in an earlier format
+    remains unfolded once the open has returned: the snapshot the conversion wrote
+    is the snapshot the store is opened from, so the conversion leaves no fold
+    owed, and a server that then receives no write writes nothing
     ([Durability and Checkpointing in a Long-Lived Process](#durability-and-checkpointing-in-a-long-lived-process),
-    rule 4). From the conversion on, `rmp graph serve` built against an earlier
-    engine fails to open the directory, with the open-or-recovery line of
-    `COMMANDS.md § Serve Error Cases` and exit code 1.
+    rules 4 and 10). A recovery that is not clean converts nothing, and the store
+    is refused with its log left byte for byte as the server found it
+    ([Concurrency and Recovery](#concurrency-and-recovery)).
+
+    **The engine's own record of the conversion is forwarded, and it decides
+    nothing.** When it converts a store from the earlier relationship-property
+    format by restoring that store's snapshot, the engine emits one structured
+    record during the open; a store in that format that has no snapshot is
+    converted with no record, and Groadmap emits no substitute for it. The server
+    forwards the record whenever the engine emits it. It is at level
+    `INFO`, or at level `WARN` when the engine counted relationship pairs whose
+    converted state may differ from what the earlier engine's Cypher read. That
+    record is one of the server's structured records
+    ([Server Diagnostics on Stderr](#server-diagnostics-on-stderr), rule 1): the
+    server writes it to stderr with the engine's level, message and attributes
+    unchanged, and, being emitted during step 6 of
+    [Server Startup](#server-startup), it is queued and so reaches stderr before
+    the socket announcement reaches stdout. Its level changes nothing else: a
+    `WARN` record neither fails the start nor keeps the backup, which rule 9
+    removes as after any conversion that succeeded, and the server serves the
+    store. Groadmap does not interpret the record; its wording and attributes are
+    the engine's and are not fixed here.
+
+    **An earlier engine refuses the converted store, and its message misleads.**
+    From the conversion on, `rmp graph serve` built against an engine that
+    predates the format the store was converted to fails to open the directory,
+    with the open-or-recovery line of `COMMANDS.md § Serve Error Cases` and exit
+    code 1, even when no statement has been run against the store since. The
+    detail that line carries is the earlier engine's, and it names neither the
+    format nor the conversion: over a store converted from the earlier
+    relationship-property format, an engine that predates that conversion reports
+    `wal: control file is corrupt`, although nothing in the store is damaged. Groadmap cannot change what an earlier build reports.
+    That detail, from an earlier build over a store that a later build has served,
+    means a converted store, not a damaged one; the store is intact for the build
+    that converted it, and rule 12 states what way back remains.
 12. **There is a way back to an earlier engine only while a backup exists, and
     after a successful conversion there is none.** A conversion that succeeded
     removes its backup (rule 9), so a converted store cannot be returned to an
-    engine that reads the single-file format: no `rmp` command restores or
-    re-creates the single-file format, and the converted store is the only copy.
+    engine that reads the earlier format: no `rmp` command restores or re-creates
+    an earlier format, and the converted store is the only copy.
     A backup exists after a conversion or open that failed (rule 9), and after a
     removal that failed or a process that ended before the removal; while one
     does, and only then, the operator can restore it by hand: stop every
     `rmp graph serve` for that roadmap; move `graph/` aside or delete it; rename the
     chosen `graph-backup-<T>/` to `graph/`; and run a build of `rmp` pinned to an
-    engine that reads the single-file format. Every write the converted store
+    engine that reads the format the backup holds. Every write the converted store
     accepted after the backup was taken is lost by the restore. The restored
     directory has no `write.lock`, which the next server creates. A later start of
-    a build pinned to an engine that writes the segmented format finds the
-    restored store in the single-file format again, and takes a new backup before
-    the engine converts it again (rule 6).
+    a build pinned to an engine that converts that format finds the restored store
+    in an earlier format again, and takes a new backup before the engine converts
+    it again (rule 6).
 13. **A backup costs a copy's worth of disk while it exists.** A backup is as
     large as the store it copies. The one a successful conversion leaves is
     removed by that start; any other is removed with the roadmap by
@@ -2036,10 +2134,12 @@ constraints are an integrity rule the caller may choose.
 | Statement | What it does | Success output |
 |-----------|--------------|----------------|
 | `CREATE INDEX [name] [IF NOT EXISTS] FOR (n:Label) ON (n.property) [OPTIONS {...}]` | Registers an index on one node property and back-fills it from the data already in the graph | `{"ok": true}` |
-| `DROP INDEX <name> [IF EXISTS]` | Removes the index carrying that name | `{"ok": true}` |
-| `CREATE CONSTRAINT [name] [IF NOT EXISTS] FOR (n:Label) REQUIRE n.property IS UNIQUE` (or `IS NOT NULL`) | Validates the data already in the graph and, only if it passes, registers the constraint | `{"ok": true}` |
+| `CREATE INDEX [name] [IF NOT EXISTS] FOR ()-[r:TYPE]-() ON (r.property) [OPTIONS {...}]` | Registers an index on one property of the relationships of one type and back-fills it from the data already in the graph; the pattern may also be written with a direction, `()-[r:TYPE]->()` or `()<-[r:TYPE]-()` | `{"ok": true}` |
+| `CREATE LOOKUP INDEX [name] [IF NOT EXISTS] FOR ()-[r]-() ON [EACH] type(r)` | Registers an index of relationships by their type, over every relationship type | `{"ok": true}` |
+| `DROP INDEX <name> [IF EXISTS]` | Removes the index carrying that name, whatever its kind | `{"ok": true}` |
+| `CREATE CONSTRAINT [name] [IF NOT EXISTS] FOR (n:Label) REQUIRE n.property IS UNIQUE` (or `IS NOT NULL`, or `IS :: <TYPE>`, also written `IS TYPED <TYPE>`) | Validates the data already in the graph and, only if it passes, registers the constraint | `{"ok": true}` |
 | `DROP CONSTRAINT <name> [IF EXISTS]` | Removes the constraint carrying that name | `{"ok": true}` |
-| `SHOW INDEX(ES)` and `SHOW CONSTRAINT(S)`, each with an optional `YIELD` / `WHERE` / `RETURN` projection tail | Lists the registered schema, altering nothing | `{columns, rows}` |
+| `SHOW INDEX(ES)` and `SHOW CONSTRAINT(S)`, each with an optional `YIELD` / `WHERE` / `RETURN` projection tail | Lists the registered schema, altering nothing. `SHOW CONSTRAINTS` reports the type a property-type constraint requires in its `propertyType` column | `{columns, rows}` |
 
 Rules:
 
@@ -2049,15 +2149,24 @@ Rules:
    statement before executing it. A statement outside the engine's grammar is
    refused by the engine (see
    [Schema Failure Classes](#schema-failure-classes)).
-2. **An index and a constraint each cover exactly one node property.** The engine
-   supports neither a composite (multi-property) form nor a form over a
-   relationship property, and refuses both. A constraint is either a uniqueness
-   rule or a presence rule; the engine supports no other kind.
-3. **Index kinds are the engine's own vocabulary.** An index is a hash index by
-   default, and a comparison-ordered index is requested through the statement's
-   `OPTIONS` map. These are not the index kinds of any other Cypher
-   implementation, and a statement written against another implementation's
-   vocabulary is refused by the engine.
+2. **An index covers at most one property, and a constraint exactly one node
+   property.** A property index covers one property of the nodes carrying one
+   label, or one property of the relationships of one type; a lookup index covers
+   no property and indexes relationships by their type. The engine supports no
+   composite (multi-property) index or constraint, no constraint over a
+   relationship, no key constraint, and no lookup index over nodes, and refuses
+   each. A constraint is a uniqueness rule, a presence rule, or a property-type
+   rule, which requires every node carrying the label that holds the property to
+   hold a value of the declared type and does not require the property to be
+   present; the engine supports no other kind, and enforces each of the three on
+   every later write as well as on the data present when it is created.
+3. **Index kinds are the engine's own vocabulary.** A property index is a hash
+   index by default; a comparison-ordered index, and a bit-sliced index over an
+   integer property, are requested through the statement's `OPTIONS` map. The
+   bit-sliced kind is accepted on a node property only. A lookup index is
+   requested through its own statement form rather than through `OPTIONS`. These
+   are not the index kinds of any other Cypher implementation, and a statement
+   written against another implementation's vocabulary is refused by the engine.
 4. **A schema statement runs on the one execution path, and the engine runs it
    outside the transaction.** The server holds the store's exclusive lock, has the
    transactional store and the write-ahead-log writer already open, and runs the
@@ -2091,9 +2200,14 @@ Rules:
 2. **An omitted name is derived by the engine, and the derived name is not the
    one a reader would guess.** For an index the derived name is the lowercased
    label, the lowercased property, and the index kind, joined by underscores: an
-   unnamed hash index on `Spec.title` is registered as `spec_title_hash`. For a
-   constraint the same shape is used with the kind spelled as the rule it
-   enforces. The derivation is the engine's, not Groadmap's.
+   unnamed hash index on `Spec.title` is registered as `spec_title_hash`. An index
+   on a relationship property takes the same shape from the lowercased
+   relationship type and the property, with `rel_` written before the kind: an
+   unnamed hash index on the `weight` property of `DEPENDS_ON` relationships is
+   registered as `depends_on_weight_rel_hash`. An unnamed lookup index is
+   registered as `rel_type_lookup`. For a constraint the label-and-property shape
+   is used with the kind spelled as the rule it enforces, `type` for a
+   property-type rule. The derivation is the engine's, not Groadmap's.
 3. **Removal is by name only.** `DROP INDEX` and `DROP CONSTRAINT` take a name,
    never a label-and-property pair, so a caller who did not declare a name must
    first learn the derived one.
@@ -2154,7 +2268,7 @@ does not stay small if the graph grows.
 |---------|-----------|----------|-----------|
 | `CREATE INDEX` or `CREATE CONSTRAINT` whose object already exists, without `IF NOT EXISTS` | The engine | `utils.ErrGraphEngine` | 1 |
 | `DROP INDEX` or `DROP CONSTRAINT` naming an object that does not exist, without `IF EXISTS` | The engine | `utils.ErrGraphEngine` | 1 |
-| A definition the engine does not support — composite, over a relationship property, or a constraint kind it does not implement | The engine | `utils.ErrGraphEngine` | 1 |
+| A definition the engine does not support — a composite index or constraint, a constraint over a relationship, a key constraint, a bit-sliced index over a relationship property, a lookup index over nodes, or a constraint kind it does not implement | The engine | `utils.ErrGraphEngine` | 1 |
 | `CREATE CONSTRAINT` that the data already in the graph does not satisfy | The engine, having validated the data and registered nothing | `utils.ErrGraphEngine` | 1 |
 | A schema statement whose keyword spacing the engine does not route to its schema parser | The engine's general Cypher grammar, as a parse error | `utils.ErrGraphEngine` | 1 |
 
@@ -2180,7 +2294,9 @@ Rules:
    unexplained engine error.** The engine validates the graph's current data
    before registering a constraint and refuses the statement when the data does
    not satisfy it: a uniqueness rule over a property that already holds a repeated
-   value, or a presence rule over a property some node already lacks. Nothing is
+   value, a presence rule over a property some node already lacks, or a
+   property-type rule over a property some node already holds with a value of
+   another type. Nothing is
    registered and nothing is changed. Groadmap's obligation is to surface the
    engine's diagnostic intact, so that the caller learns which rule failed and on
    which property, rather than only that the command exited 1.
@@ -2918,9 +3034,10 @@ graph subcommand can reach would be incomplete without it.
 | A label, relationship type or property key the statement writes is longer than the engine's token limit, or another field it writes is longer than a durable format can carry, and the engine refuses the statement (see [Field Length Limits](#field-length-limits)) | `utils.ErrGraphEngine` | 1 |
 | The statement exhausts the statement time budget and is cancelled (see [Statement Time Budget](#statement-time-budget)) | `utils.ErrGraphEngine` | 1 |
 | Every attempt of the client's retry policy loses a serialisation conflict against a graph server (see [Concurrency Inside the Server](#concurrency-inside-the-server), rule 9) | `utils.ErrGraphEngine` | 1 |
+| A statement that commits in batches, through `CALL { ... } IN TRANSACTIONS`, stops before completing; the batches committed before the failure remain committed (see rule 13 below) | `utils.ErrGraphEngine` | 1 |
 | `graph serve` cannot open, recover, read, or write the graph store, or cannot create its directory (I/O or corruption), or cannot bring the graph directory or an entry below it to the mode `0700` or `0600` it requires (see [Persistence Layout](#persistence-layout), rule 4) | `utils.ErrGraphStore` | 1 |
 | `graph serve` recovers the graph store without an error, but the recovery reports that it did not replay the log cleanly; the write-ahead log is left unchanged and the store is not served (see [Concurrency and Recovery](#concurrency-and-recovery), and rule 11 below) | `utils.ErrGraphStore` | 1 |
-| `graph serve` finds the graph store in the single-file write-ahead-log format and cannot complete the backup that must precede its conversion; the store is neither opened nor converted (see [Graph Store Format Migration](#graph-store-format-migration), rule 7) | `utils.ErrGraphStore` | 1 |
+| `graph serve` finds the graph store in an earlier on-disk format and cannot complete the backup that must precede its conversion; the store is neither opened nor converted (see [Graph Store Format Migration](#graph-store-format-migration), rule 7) | `utils.ErrGraphStore` | 1 |
 | `graph serve` cannot bring the data directory `~/.roadmaps/` or the roadmap home directory `~/.roadmaps/<name>/` to `0700`, or cannot verify it (see [Server Startup](#server-startup), step 1) | `utils.ErrIO` | 1 |
 | `graph serve` finds the graph store's exclusive lock still held when the bounded wait is exhausted, so another server is likely already running for the roadmap (see [Lock Contention](#lock-contention), rule 3) | `utils.ErrGraphStore` | 1 |
 | The roadmap's socket answers but no server can be reached through it, or the connection fails for a reason other than the socket being absent or refusing (see [Server Resolution](#server-resolution)) | `utils.ErrGraphServer` | 1 |
@@ -3012,7 +3129,7 @@ Rules:
    behaviour behind it.
 
 8. **An over-long field fails in the same class and publishes a line of its own
-   too, and it is the last of the four that do.** It carries
+   too, and it is the fourth that does.** It carries
    `utils.ErrGraphEngine` and exit code 1, as rule 2's engine failures, rule 6's
    budget exhaustion and rule 7's exhausted retry do: the statement reached the
    engine, and the engine refused to make it durable. It introduces no new exit
@@ -3031,7 +3148,9 @@ Rules:
    ([Field Length Limits](#field-length-limits), rules 3 and 13).
 9. **A failed statement leaves the graph's content as it found it, including a
    statement that had created a relationship between two nodes already joined in
-   the same direction.** The engine undoes such a relationship by its own
+   the same direction.** The one statement this rule does not cover is a statement
+   that commits in batches, whose committed batches outlive its failure by design
+   (rule 13). The engine undoes such a relationship by its own
    identity, so the pair's pre-existing relationships keep their type and every
    property they held. Measured at the pinned engine, for a statement that creates
    a relationship between two nodes already joined in that direction and then
@@ -3114,6 +3233,55 @@ Rules:
     receives the engine's refusal as a statement failure, under rule 2.
     [Server Diagnostics on Stderr](#server-diagnostics-on-stderr) states the
     behaviour behind it.
+13. **A statement that commits in batches may fail after committing some of
+    them, and its failure says so.** The engine accepts
+    `CALL { ... } IN TRANSACTIONS [OF n ROWS]` in a statement sent outside an
+    explicit transaction, which is how every Groadmap surface sends a statement,
+    and Groadmap accepts it as it accepts every statement the engine accepts. Each
+    batch commits as a transaction of its own, before the next one starts. A
+    failure in a batch rolls that batch back and stops the statement; every batch
+    committed before it stays committed and durable. Such a statement is therefore
+    **not atomic**, and the failure of one is the one failure after which the
+    graph's content is not as the statement found it (rule 9).
+
+    It carries `utils.ErrGraphEngine` and exit code 1, as rule 2's engine failures
+    do: the statement reached the engine and the engine stopped it. It introduces
+    no new exit code. It is recognised by the failure code the engine's server
+    gives this condition and no other, and never by the diagnostic's text. That
+    code is classified ahead of the cause of the failure, so a batch that exhausts
+    the statement time budget, loses a serialisation conflict, or writes a field
+    too long for a durable format arrives under it, and the lines of rules 6, 7
+    and 8 — each of which says that nothing was written — are never written for a
+    statement that commits in batches.
+
+    **The statement is never retried.** The code is not the serialisation-conflict
+    code, so the client's retry policy
+    ([Concurrency Inside the Server](#concurrency-inside-the-server), rule 4)
+    does not engage, and the client MUST NOT retry it on any other ground: a retry
+    would apply the committed batches a second time.
+
+    **The line reports the committed batches whenever the engine transmits their
+    number.** The failure crosses the protocol as a code and a message, and the
+    engine's server forwards its own description of the failure, which states how
+    many batches remain committed, only for some causes; for the others it
+    forwards a generic message naming the server session and nothing else. The
+    client therefore writes one of two lines, both of them `rmp`'s own text up to
+    the engine's diagnostic, which ends each line so that the session it names
+    can be found in the server's diagnostics:
+
+    - when the forwarded diagnostic states the number of batches that remain
+      committed, the line states that number, and says that the statement
+      stopped before completing and was not retried;
+    - when it does not, the line states that some batches may have been committed
+      before the failure and that their number is unknown, and says the same of
+      completion and retry.
+
+    Each line tells the caller to read the graph back before running the statement
+    again. The number is taken from the forwarded diagnostic and from nothing
+    else, and a diagnostic that does not state it in the form the client reads
+    selects the second line, so a reworded diagnostic can withhold the number but
+    can never make the client report a wrong one. `COMMANDS.md § Graph Management`
+    publishes both exact lines.
 
 ## The Dedicated Graph Server
 
@@ -3537,7 +3705,7 @@ each step is what makes a later one safe.
    already written it and reports it ahead of its error line (that section, rule
    4); and the record precedes both the first accepted connection and the store
    open of step 6, so it states the value in force when engine work begins.
-6. **Back the store up when it is still in the single-file format, then open the
+6. **Back the store up when it is still in an earlier on-disk format, then open the
    store and construct the engine**, through the one lifecycle
    `internal/graphstore` owns, so the server is on the same single path as the
    other two surfaces (see
@@ -4093,8 +4261,12 @@ the plain text the rest of this product writes.
    tool. The two startup warnings of
    [Socket Path and Permissions](#socket-path-and-permissions), rules 5 and 6,
    are records of this kind, so is the record of
-   [Processor Parallelism](#processor-parallelism), rule 4, and so is everything
-   the engine reports while a session is being served. It is the same handler
+   [Processor Parallelism](#processor-parallelism), rule 4, so is the record the
+   engine emits when it converts a store during the open by restoring its
+   snapshot, forwarded unchanged at the engine's level whenever the engine emits
+   it, which decides nothing and has no substitute when the engine emits none
+   ([Graph Store Format Migration](#graph-store-format-migration), rule 11), and so
+   is everything the engine reports while a session is being served. It is the same handler
    type, configured the same way, that `rmp web` uses for the same purpose
    (`WEB.md § Logger Configuration`); the two long-lived surfaces MUST NOT answer
    this question differently.
@@ -4330,7 +4502,11 @@ process. What that means is fixed by the engine and is not Groadmap's to choose:
 5. **A retry is safe because the conflict is detected before anything is
    applied.** The losing transaction committed nothing, so re-running its
    statement runs it against a graph that never saw it. A statement that is not
-   idempotent is therefore no less safe to retry here than it was to run once.
+   idempotent is therefore no less safe to retry here than it was to run once. A
+   statement that commits in batches is outside this rule: the conflict of one of
+   its batches arrives under a code of its own, after earlier batches may have
+   committed, and is never retried
+   ([Error Handling and Exit Codes](#error-handling-and-exit-codes), rule 13).
 6. **Two things still serialise inside the engine, and neither is a writer lock.**
    The application of a committed transaction to the in-memory graph runs in
    transaction-sequence order after that transaction is durable, and a checkpoint
@@ -4431,11 +4607,12 @@ something.
    the store has no snapshot — and **not** the log's end at open: a server that
    was killed leaves records beyond the snapshot's position, the next server
    replays them at open, and that replay does not fold them, so they count as
-   grown from the moment the store is opened. A store whose single-file log still
-   held history when the engine converted it
-   ([Graph Store Format Migration](#graph-store-format-migration), rule 11) counts
-   as grown in the same way, because no fold in the segmented format has yet
-   covered that history. A server that opens a store with such a tail folds it at
+   grown from the moment the store is opened. History a store held in an earlier
+   on-disk format is not such a tail: the engine folds it while it converts the
+   store, before the open returns, and the snapshot that conversion wrote is the
+   one the store is opened from, so the mark starts at or beyond the end of that
+   history and the conversion alone owes no fold
+   ([Graph Store Format Migration](#graph-store-format-migration), rule 11). A server that opens a store with such a tail folds it at
    the first due instant of its cadence (rule 9) even if it receives no write, or
    at shutdown if it stops first. A shutdown that finds no record beyond the mark
    owes nothing and writes no snapshot.
@@ -4940,11 +5117,15 @@ checkpoint before it loads anything: it removes a stale staging directory
 `snapshot.tmp` unconditionally, and, when the live `snapshot/` directory carries no
 manifest while `snapshot.bak/` does, it promotes the backup by renaming
 `snapshot.bak` to `snapshot` and making that rename durable. Both actions repair
-the very directory a checkpoint publishes into. Opening the write-ahead log for
-appending writes to the store too: it discards a torn tail, removes segment files
-an interrupted fold left wholly below the retained position, and, on a store in
-the single-file format, performs the one-way conversion that
-[Graph Store Format Migration](#graph-store-format-migration) backs up before it.
+the very directory a checkpoint publishes into. A clean recovery of a store in an
+earlier on-disk format that holds history writes to the store as well: before it
+returns, it performs the one-way conversion that
+[Graph Store Format Migration](#graph-store-format-migration) backs up before it,
+folding that history into a new snapshot and rewriting the log's control file
+(rule 11 of that section). Opening the write-ahead log for appending writes to the
+store too: it discards a torn tail, removes segment files an interrupted fold left
+wholly below the retained position, and, on a single-file store that holds no
+history, performs the conversion to the segmented log.
 
 Durability is provided by a write-ahead log with CRC32C integrity checks plus
 atomic on-disk snapshots; on opening the store, GoGraph runs recovery to restore
@@ -4975,7 +5156,7 @@ writes would be lost with no failure reported to anyone. The server therefore:
    recovery itself repaired before it replayed anything — a stale `snapshot.tmp`
    removed, `snapshot.bak` promoted — is not undone, because it is not part of
    the log (see [What a Statement That Writes Nothing Changes on Disk](#what-a-statement-that-writes-nothing-changes-on-disk)).
-   A backup taken because the store was still in the single-file format is kept,
+   A backup taken because the store was still in an earlier on-disk format is kept,
    as after any open that fails
    ([Graph Store Format Migration](#graph-store-format-migration), rule 9).
 3. Does not serve the store in any reduced mode. The engine can open such a store
@@ -5915,7 +6096,20 @@ what is compared is a store no process holds open.
     row. The same three hold for
     `CREATE CONSTRAINT spec_key_uq FOR (n:Spec) REQUIRE n.key IS UNIQUE`,
     `SHOW CONSTRAINTS`, and `DROP CONSTRAINT spec_key_uq` (see
-    [Schema Management](#schema-management)).
+    [Schema Management](#schema-management)). Each further form of
+    [Accepted Schema Statements](#accepted-schema-statements) succeeds the same
+    way — prints `{"ok": true}`, exits 0, is reported by `SHOW INDEXES` or
+    `SHOW CONSTRAINTS` under its name, and is gone after its `DROP` —
+    `CREATE INDEX dep_weight FOR ()-[r:DEPENDS_ON]-() ON (r.weight)`,
+    `CREATE LOOKUP INDEX rel_types FOR ()-[r]-() ON EACH type(r)`,
+    `CREATE INDEX spec_ord_bsi FOR (n:Spec) ON (n.ord) OPTIONS {indexType: 'bsi'}`,
+    and `CREATE CONSTRAINT spec_ord_int FOR (n:Spec) REQUIRE n.ord IS :: INTEGER`.
+    The `SHOW CONSTRAINTS` row of `spec_ord_int` carries `INTEGER` in its
+    `propertyType` column. The property-type constraint is enforced, and the
+    criterion MUST assert enforcement rather than the listing alone: with it
+    declared, a `CREATE (:Spec {ord: 'first'})` fails with exit code 1 and a
+    read-back finds no such node, while `CREATE (:Spec {ord: 7})` and
+    `CREATE (:Spec {key: 'no-ord'})`, which holds no `ord`, both succeed.
 33. A schema change survives the checkpoint and a reopen, and this is the
     criterion the destroyed-schema defect fails. Because a statement that writes
     checkpoints, the `CREATE INDEX` of criterion 32 truncates the write-ahead log
@@ -5975,13 +6169,21 @@ what is compared is a store no process holds open.
     not 6; the same statement written `CREATE INDEX IF NOT EXISTS spec_key ...`
     exits 0 and prints `{"ok": true}`; `DROP INDEX no_such_index` fails with exit
     code **1** and not 6, while `DROP INDEX no_such_index IF EXISTS` exits 0; a
-    composite index, an index over a relationship property, and a constraint of a
-    kind the engine does not implement (`REQUIRE n.key IS KEY`) each fail with
-    exit code 1; `CREATE CONSTRAINT ... REQUIRE n.key IS UNIQUE` over a property
-    that already holds a repeated value, and
+    composite index, a constraint over a relationship
+    (`CREATE CONSTRAINT FOR ()-[r:DEPENDS_ON]-() REQUIRE r.weight IS UNIQUE`), a
+    bit-sliced index over a relationship property, a lookup index over nodes
+    (`CREATE LOOKUP INDEX FOR (n) ON EACH labels(n)`), and a constraint of a kind
+    the engine does not implement (`REQUIRE n.key IS KEY`) each fail with exit
+    code 1, while an index over a relationship property,
+    `CREATE INDEX dep_weight FOR ()-[r:DEPENDS_ON]-() ON (r.weight)`, succeeds,
+    exits 0, and is reported by `SHOW INDEXES`;
+    `CREATE CONSTRAINT ... REQUIRE n.key IS UNIQUE` over a property
+    that already holds a repeated value,
     `CREATE CONSTRAINT ... REQUIRE n.key IS NOT NULL` over a label one of whose
-    nodes lacks the property, each fail with exit code 1, register nothing, and
-    are absent from a subsequent `SHOW CONSTRAINTS`; each of those five failures
+    nodes lacks the property, and `CREATE CONSTRAINT ... REQUIRE n.key IS :: INTEGER`
+    over a label one of whose nodes holds a string `key`, each fail with exit
+    code 1, register nothing, and are absent from a subsequent
+    `SHOW CONSTRAINTS`; each of those eight failures
     carries, after the fixed prefix of the parse-or-execution line, the engine's
     own diagnostic for that refusal, and not the generic text naming only a
     session that the engine's server substitutes for a failure it classifies as
@@ -6662,74 +6864,91 @@ what is compared is a store no process holds open.
     stored a list holding `null`, fails this criterion (see
     [What Groadmap Does Not Check](#what-groadmap-does-not-check), items 8 and 9,
     and [Error Handling and Exit Codes](#error-handling-and-exit-codes), rule 9).
-88. **A store in the single-file format is backed up, converted, and its backup
+88. **A store in an earlier format is backed up, converted, and its backup
     removed once the conversion has succeeded, and the criterion MUST assert all
-    three.** Given a roadmap whose `graph/` holds a store in the single-file
-    write-ahead-log format — a fixture written by a build pinned to an engine that
-    writes that format, holding nodes, relationships of more than one type, and a
-    single-file log with an acknowledged write no snapshot covers —
+    three, over each of two fixtures.** Fixture (a) is a store in the single-file
+    write-ahead-log format, written by a build pinned to an engine that writes
+    that format, holding nodes, relationships of more than one type, and a
+    single-file log with an acknowledged write no snapshot covers. Fixture (b) is a
+    store in the earlier relationship-property format, written by a build pinned to
+    an engine that writes the segmented log and predates the pinned engine's
+    relationship-property format, holding nodes, relationships of more than one
+    type that carry properties, at least one declared index, and an acknowledged
+    write no snapshot covers. Given a roadmap whose `graph/` holds either fixture,
     `rmp graph serve` is started, answers `MATCH (n) RETURN count(n)` and is
     stopped. The server's stderr carried, before the socket announcement reached
     stdout, a record naming the absolute path of a directory whose name is
     `graph-backup-` followed by eight digits, `T`, six digits and `Z`, naming a UTC
     instant no earlier than the start, and an `INFO` record naming that same path
     as removed; afterwards the roadmap home holds no `graph-backup-` directory and
-    no `.partial` one; `graph/` now carries the write-ahead log's control file; and
-    the count the statement returned includes the acknowledged write. A criterion
-    that asserted only the absence of a backup passes an implementation that never
-    took one (see [Graph Store Format Migration](#graph-store-format-migration),
+    no `.partial` one; the count the statement returned includes the acknowledged
+    write; for fixture (a), `graph/` now carries the write-ahead log's control
+    file; and for fixture (b), the server answers, before it is stopped, the same
+    relationship count, distribution of relationship types and total number of
+    properties carried by relationships as the fixture held, and lists every
+    index the fixture declared. A criterion that asserted only the absence of a
+    backup passes an implementation that never took one, and one that ran only
+    fixture (a) passes an implementation that detects only the single-file format
+    (see [Graph Store Format Migration](#graph-store-format-migration),
     rules 1, 2, 9 and 10).
 89. **A backup is complete and at the required modes, and it is kept when the
-    open fails; the criterion MUST compare content.** Given the fixture of
-    criterion 88 with one frame in the middle of its single-file log corrupted, so
-    that the engine refuses to convert or open it, a fingerprint of `graph/` is
+    open fails; the criterion MUST compare content, for each fixture.** Given
+    either fixture of criterion 88 with one frame in the middle of its write-ahead
+    log corrupted — the single-file log of fixture (a), a segment of fixture (b) —
+    so that the engine refuses to convert or open it, a fingerprint of `graph/` is
     taken (every entry's relative path, type, length and content digest) and
     `rmp graph serve` is started. It exits 1 with the open-or-recovery line of
-    `COMMANDS.md § Serve Error Cases`, after a `WARN` record naming the absolute
-    path of the backup it kept. That path names exactly one directory in the
-    roadmap home matching the name criterion 88 gives; its fingerprint equals the
-    one taken before the start in every entry but `write.lock`, which it does not
-    hold; every directory in it has mode `0700` and every file mode `0600`; and no
-    directory whose name ends in `.partial` remains. A criterion that asserted
-    only that a backup directory exists passes an implementation that copied half
-    the store (see [Graph Store Format Migration](#graph-store-format-migration),
-    rules 4, 5 and 9).
+    `COMMANDS.md § Serve Error Cases` — or, for fixture (b), the not-clean-recovery
+    line when the recovery returns no error and reports itself not clean — after a
+    `WARN` record naming the absolute path of the backup it kept. That path names
+    exactly one directory in the roadmap home matching the name criterion 88
+    gives; its fingerprint equals the one taken before the start in every entry
+    but `write.lock`, which it does not hold; every directory in it has mode
+    `0700` and every file mode `0600`; and no directory whose name ends in
+    `.partial` remains. A criterion that asserted only that a backup directory
+    exists passes an implementation that copied half the store (see
+    [Graph Store Format Migration](#graph-store-format-migration), rules 4, 5 and
+    9).
 90. **No backup is taken when none is due.** A server started for a roadmap that
     has no graph creates no `graph-backup-` directory, and neither does a second
-    start of the store criterion 88 converted: after it, the roadmap home holds no
-    `graph-backup-` directory and its stderr carries no record of a backup taken
-    or removed (see [Graph Store Format Migration](#graph-store-format-migration),
-    rules 1 and 2).
+    start of a store criterion 88 converted, from either fixture: after it, the
+    roadmap home holds no `graph-backup-` directory and its stderr carries no
+    record of a backup taken or removed (see
+    [Graph Store Format Migration](#graph-store-format-migration), rules 1 and 2).
 91. **A backup that fails leaves the store unconverted and the server not
-    started, and the criterion MUST assert the store's bytes.** Given the fixture
-    of criterion 88 with a symbolic link added inside `graph/`, pointing at a
-    directory outside it, `rmp graph serve` exits 1, writes nothing to stdout,
-    and writes the backup line `COMMANDS.md § Serve Error Cases` publishes; the
-    fingerprint of `graph/`, `write.lock` aside, is unchanged, so no control file
-    was created; the roadmap home holds no `graph-backup-` directory and no
-    `.partial` one; and the link's target is unchanged. A criterion that asserted
-    only the exit code passes an implementation that converted the store and
-    failed afterwards (see
+    started, and the criterion MUST assert the store's bytes, for each fixture.**
+    Given either fixture of criterion 88 with a symbolic link added inside
+    `graph/`, pointing at a directory outside it, `rmp graph serve` exits 1, writes
+    nothing to stdout, and writes the backup line `COMMANDS.md § Serve Error Cases`
+    publishes; the fingerprint of `graph/`, `write.lock` aside, is unchanged, so
+    the engine converted nothing; the roadmap home holds no `graph-backup-`
+    directory and no `.partial` one; and the link's target is unchanged. A
+    criterion that asserted only the exit code passes an implementation that
+    converted the store and failed afterwards (see
     [Graph Store Format Migration](#graph-store-format-migration), rules 4 and 7).
-92. **A backup an earlier start left is never overwritten or removed.** Given the
-    fixture of criterion 88 and, beside its `graph/`, a directory
+92. **A backup an earlier start left is never overwritten or removed.** Given
+    either fixture of criterion 88 and, beside its `graph/`, a directory
     `graph-backup-20000101T000000Z/` holding known content, a start of
     `rmp graph serve` takes, and after the successful conversion removes, a backup
     under its own instant, and leaves the earlier directory byte for byte as it
     was; afterwards that directory is the only `graph-backup-` directory in the
     roadmap home (see [Graph Store Format Migration](#graph-store-format-migration),
     rules 6 and 9).
-93. **History a single-file log held at the conversion is folded by the server
-    while it is idle.** Started over the fixture of criterion 88, whose
-    single-file log holds an acknowledged write no snapshot covers, a server that
-    receives no statement and no connection has, after the first due instant of
-    its cadence and while it is still running, rewritten `snapshot/` and replaced
-    `wal` with the engine's one-record stub; a statement then sent through
-    `rmp graph client` still finds the acknowledged write. The criterion MUST
-    assert this while the server is running and idle, for the reason criterion 83
-    gives (see
+93. **History a store held in an earlier format is folded during the open, and
+    the conversion leaves no fold owed.** Started over either fixture of criterion
+    88, each of which holds an acknowledged write no snapshot covers, a server
+    that has announced its socket and has received no statement and no connection
+    already holds a `snapshot/manifest.json` that the fixture did not hold byte for
+    byte, and, for fixture (a), a `wal` that is the engine's one-record stub. A
+    fingerprint of `graph/`, `write.lock` aside, taken then is unchanged after the
+    first due instant of the cadence has passed while the server stays idle; a
+    statement then sent through `rmp graph client` still finds the acknowledged
+    write. The criterion MUST assert this while the server is running and idle,
+    for the reason criterion 83 gives. A criterion that did not compare the two
+    fingerprints passes an implementation that still counts the converted history
+    as unfolded and folds it a second time (see
     [Durability and Checkpointing in a Long-Lived Process](#durability-and-checkpointing-in-a-long-lived-process),
-    rule 4, and [Graph Store Format Migration](#graph-store-format-migration),
+    rules 4 and 10, and [Graph Store Format Migration](#graph-store-format-migration),
     rule 11).
 94. **Every entry of the graph store is owner-only from its creation through the
     first checkpoint, and the criterion MUST observe the store while the server
@@ -6753,7 +6972,7 @@ what is compared is a store no process holds open.
     a narrow umask passes an implementation that sets none.
 95. **A converted store, and any entry wider than its mode that a store carries
     when the server starts, is owner-only before the store is opened.** On a
-    platform with POSIX file modes, given the fixture of criterion 88 with its
+    platform with POSIX file modes, given fixture (a) of criterion 88 with its
     `snapshot/` directory and one directory below it at mode `0750` and one
     regular file below `snapshot/` at mode `0644`, `rmp graph serve` is started
     under a umask of `0000`, answers `MATCH (n) RETURN count(n)` with the count the
@@ -6825,6 +7044,63 @@ read the model; they measure nothing
     passes an implementation that applies one of the two terms and not the other
     (see [Statement-Scoped Memory Release](#statement-scoped-memory-release),
     rules 3 and 4).
+101. **A point is published as the point object, in two and in three
+     dimensions, and returning one does not fail the client.**
+     `rmp graph client --query "RETURN point({x: 1.5, y: -2}) AS p"` exits 0
+     and its single cell is exactly `{"srid": 7203, "x": 1.5, "y": -2}`, with no
+     `z` member; `RETURN point({longitude: 12.5, latitude: 55.25, height: 30}) AS p`
+     exits 0 and its cell is exactly
+     `{"srid": 4979, "x": 12.5, "y": 55.25, "z": 30}`. A point stored as a
+     property is published the same way inside the `properties` object of the
+     node that holds it, and so is each point of a stored list of points. A write
+     that returns a point —
+     `CREATE (n:Place {key: 'office', at: point({x: 3, y: 4})}) RETURN n.at` —
+     exits 0 and prints the point object, and a read-back in a separate
+     invocation finds the node exactly once. Exit 0 alone does not establish the
+     criterion: the cells MUST be compared member by member (see
+     `DATA_FORMATS.md § Property-Type Mapping`, **Point values**).
+102. **Every value kind of the pinned engine has exactly one JSON mapping.** A
+     regression test enumerates the value kinds the engine's value model
+     declares, taking them from the engine and not from a list kept in Groadmap,
+     and fails when the single realisation of the mapping has no rendering for
+     one of them or more than one. The test is shown to bite: given a kind it
+     cannot map, it fails naming that kind (see
+     `DATA_FORMATS.md § One Realisation of the Mapping`).
+103. **A batched statement whose batch fails is reported as partially committed,
+     with its number unknown, and is not retried.** On a graph holding no
+     `Probe` node,
+     `UNWIND [1, 2, 3, 0, 5] AS i CALL { WITH i CREATE (:Probe {v: 10 / i}) } IN TRANSACTIONS OF 1 ROWS`
+     exits 1, writes nothing to stdout, and writes the second batched-statement
+     line of `COMMANDS.md § Client Error Cases` — some batches may have been
+     committed and their number is unknown — and not the parse-or-execution
+     line. A read-back in a separate invocation finds exactly three `Probe`
+     nodes, carrying `v` values `10`, `5` and `3`: the batches before the
+     failing one, each once, and nothing from the failing batch or after it.
+     The count of three is what establishes that the statement was not retried,
+     because a retry would have created those three a second time (see
+     [Error Handling and Exit Codes](#error-handling-and-exit-codes), rule 13).
+104. **A batched statement whose batch loses a serialisation conflict is
+     reported with the number of committed batches, and is not retried.** With
+     a batched statement whose batches each write one node and whose third batch
+     loses a serialisation conflict against a concurrent writer to the node it
+     updates, `rmp graph client` exits 1 and writes the first batched-statement
+     line of `COMMANDS.md § Client Error Cases`, with `N` equal to `2`; it does
+     not write the exhausted-conflict line and does not retry. A read-back finds
+     the nodes of the two committed batches exactly once each. The criterion MUST
+     produce the conflict deterministically — the concurrent writer commits
+     while the third batch is open, held there by a fixture under the test's
+     control — so that the number the line reports is asserted and not merely
+     observed (see [Error Handling and Exit Codes](#error-handling-and-exit-codes),
+     rule 13).
+105. **A batched statement never meets a line that says nothing was written.** A
+     batched statement whose batches together run past the statement time
+     budget, after at least one batch has committed, exits 1 with one of the two
+     batched-statement lines and not the budget line, and a read-back finds the
+     committed batches' writes present. The same holds for a batch that writes a
+     property key longer than the engine's token limit after an earlier batch
+     committed: the line is a batched-statement line and not the field-length
+     line (see [Error Handling and Exit Codes](#error-handling-and-exit-codes),
+     rules 6, 8, 9 and 13).
 
 
 ## See Also

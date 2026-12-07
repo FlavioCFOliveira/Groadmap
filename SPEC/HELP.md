@@ -802,7 +802,7 @@ structure template as every other family but MUST additionally make several
 graph-specific behaviours explicit, because an agent cannot infer them from
 the generic template. Items 1 to 4 govern `client`, the subcommand that runs
 a statement; items 5 to 10 add the behaviours the client/server pair
-introduces.
+introduces; item 11 adds the statement that commits in batches.
 
 1. **Query input.** State that the Cypher statement comes from the `-q` /
    `--query` flag or, when the flag is absent, from standard input, and that
@@ -930,6 +930,33 @@ introduces.
     `GRAPH.md § Concurrency Inside the Server`, canonical for the mechanism and
     for the remedy, and `IMPLEMENTATION.md § Retry Logic`, canonical
     for the policy whose exhaustion this reports.
+11. **The batched statement that stops before completing, for item 10's reason
+    and with the opposite remedy.** It is a further cause of exit code 1 that a
+    caller cannot infer from "a Cypher parse or execution error": a statement
+    written with `CALL { ... } IN TRANSACTIONS` commits batch by batch, so when
+    it fails the batches committed before the failure remain committed, and it
+    is the one cause of exit code 1 after which the graph is not as the
+    statement found it. The exit-code-1 line of the `client` help MUST
+    therefore name it, stating that the statement committed in batches, that it
+    stopped before completing, and that batches committed before the failure
+    remain committed. It MUST NOT claim that nothing was written, and MUST NOT
+    state a number of batches: the number belongs to the error line, which
+    carries it when the engine transmits it.
+
+    **Its remedy is to read the graph back before running the statement
+    again**, and the help MUST state it in the same terms as the published
+    error lines, because it is what separates this cause from item 10's: there
+    the caller runs the same statement again unchanged, here a re-run would
+    apply the committed batches a second time. The help states too that `rmp`
+    does not retry the statement.
+
+    It introduces no new exit code, so no line is added to either block — the
+    exit-code-1 line gains a clause, as items 4 and 10 do. The command contract
+    states the cause in a clause of the single exit-code-1 row in
+    `COMMANDS.md § Client Exit Codes`, and in two rows of
+    `COMMANDS.md § Client Error Cases`. See
+    `GRAPH.md § Error Handling and Exit Codes`, rule 13, canonical for the
+    behaviour.
 
 The `graph serve` and `graph client` helps carry an `Exit codes:` block like
 every other subcommand help, listing only the codes each can emit;
@@ -1380,8 +1407,8 @@ rendered shape below fixes where they break, and the gate checks that shape apar
 from agreement.
 
 **One entry states remedies after its conditions.** `§ Graph family help
-specifics`, items 4 and 10, require the exit-code-1 entry of the `graph client`
-help to state the remedy for two of its causes. The contract carries no remedy,
+specifics`, items 4, 10 and 11, require the exit-code-1 entry of the `graph client`
+help to state the remedy for three of its causes. The contract carries no remedy,
 so the remedies are the help's own text: the entry is rendered from the
 registry's conditions like every other entry, and the remedies follow its last
 condition in the rendered shape below. Its text is therefore its conditions, then

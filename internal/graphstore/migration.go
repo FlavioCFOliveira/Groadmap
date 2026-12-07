@@ -1,13 +1,14 @@
 // Package graphstore — the backup taken before the engine converts a store from
-// the single-file write-ahead-log format (SPEC/GRAPH.md § Graph Store Format
-// Migration).
+// an earlier on-disk format (SPEC/GRAPH.md § Graph Store Format Migration).
 //
-// The pinned engine keeps the write-ahead log in the segmented format and
-// converts a store written in the earlier single-file format one way, the first
-// time it opens that store for writing. Groadmap converts nothing. What this file
-// adds is the backup: detecting a store still in the single-file format, copying
-// it beside the graph directory before anything opens it, and removing that copy
-// once the conversion has succeeded.
+// The pinned engine reads and writes one on-disk format, and converts a store
+// written in an earlier one, one way, the first time it opens that store. Two
+// earlier formats are converted: the single-file write-ahead-log format, and the
+// earlier relationship-property format, in which each relationship property was
+// held in two places. Groadmap converts nothing. What this file adds is the
+// backup: detecting a store still in an earlier format, copying it beside the
+// graph directory before anything opens it, and removing that copy once the
+// conversion has succeeded.
 //
 // # Why it is here
 //
@@ -29,6 +30,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/FlavioCFOliveira/GoGraph/store/snapshot"
+	"github.com/FlavioCFOliveira/GoGraph/store/wal"
 	"github.com/FlavioCFOliveira/Groadmap/internal/graphlock"
 	"github.com/FlavioCFOliveira/Groadmap/internal/utils"
 )
@@ -79,46 +82,102 @@ var errEntryChanged = errors.New("changed while it was being copied")
 // checkpoint leaves (rule 2).
 var legacyStoreEntries = []string{walFileName, snapshotDirName, snapshotDirName + ".bak"}
 
-// NeedsBackup reports whether the store in graphDir is in the single-file
+// manifestDirs are the snapshot directories whose manifest recovery loads, in
+// the order it prefers them: the live snapshot, then the form an interrupted
+// checkpoint leaves when the live one carries no manifest (rule 2).
+var manifestDirs = []string{snapshotDirName, snapshotDirName + ".bak"}
+
+// NeedsBackup reports whether the store in graphDir is in an earlier on-disk
 // format and therefore owes a backup before it is opened (SPEC/GRAPH.md § Graph
 // Store Format Migration, rule 2).
 //
-// It holds when the log has no control file, as the engine's inspection reports
-// it, and graph/ holds the single-file log or a snapshot directory. A log with a
-// control file has been converted already; a directory with neither holds no
-// store yet. An inspection that fails is returned as a store that cannot be
-// opened, classified utils.ErrGraphStore with the open-or-recovery wording,
-// because the open would refuse the same directory.
+// The detection reads only what the engine itself reads, through the engine's own
+// read-only inspection of the write-ahead log and its own reading of the snapshot
+// manifest; it parses no file of the store and changes nothing on disk. A store
+// is in an earlier format when either holds:
+//
+//   - The single-file format: the log has no control file, and graph/ holds the
+//     single-file log or a snapshot directory. A directory with neither holds no
+//     store yet.
+//   - The earlier relationship-property format: the log has a control file, and
+//     the manifest recovery loads declares a version older than the one the
+//     pinned engine writes, or there is no manifest and the control file declares
+//     the version the engine gives to history written in that format.
+//
+// A store with a current manifest is not in an earlier format whatever its
+// control file declares: that is a conversion interrupted after it published its
+// snapshot, which the open completes.
+//
+// An inspection that fails, and a manifest the engine refuses, are returned as a
+// store that cannot be opened, classified utils.ErrGraphStore with the
+// open-or-recovery wording, because the open would refuse the same directory.
 func NeedsBackup(graphDir string) (bool, error) {
-	_, hasControl, err := InspectLog(graphDir)
+	ctl, hasControl, err := InspectLog(graphDir)
 	if err != nil {
-		return false, fmt.Errorf("%w: graph store unavailable: %v", utils.ErrGraphStore, err)
+		return false, storeUnavailable(err)
 	}
-	if hasControl {
-		return false, nil
+	if !hasControl {
+		return holdsSingleFileStore(graphDir)
 	}
+	version, found, err := loadedManifestVersion(graphDir)
+	if err != nil {
+		return false, storeUnavailable(err)
+	}
+	if found {
+		return version < snapshot.ManifestVersion, nil
+	}
+	return ctl.Version == wal.ControlVersionLegacy, nil
+}
+
+// holdsSingleFileStore reports whether graphDir, whose log has no control file,
+// holds a store at all: the single-file log or a snapshot directory (rule 2).
+func holdsSingleFileStore(graphDir string) (bool, error) {
 	for _, name := range legacyStoreEntries {
 		_, err := os.Lstat(filepath.Join(graphDir, name))
 		if err == nil {
 			return true, nil
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
-			return false, fmt.Errorf("%w: graph store unavailable: %v", utils.ErrGraphStore, err)
+			return false, storeUnavailable(err)
 		}
 	}
 	return false, nil
 }
 
-// Converted reports whether the engine's inspection of the log in graphDir finds
-// a control file, which is the second half of a conversion that succeeded
-// (rule 9). An inspection that fails is returned as a store that cannot be
-// opened.
-func Converted(graphDir string) (bool, error) {
-	_, hasControl, err := InspectLog(graphDir)
-	if err != nil {
-		return false, fmt.Errorf("%w: graph store unavailable: %v", utils.ErrGraphStore, err)
+// loadedManifestVersion returns the version declared by the snapshot manifest
+// recovery would load — snapshot/manifest.json, or snapshot.bak/manifest.json
+// when the first does not exist — read by the engine's own manifest reader, and
+// whether there is one at all. A manifest that exists and that the reader
+// refuses is returned as an error.
+func loadedManifestVersion(graphDir string) (version int, found bool, err error) {
+	for _, dir := range manifestDirs {
+		m, err := snapshot.ReadManifestFile(filepath.Join(graphDir, dir, manifestFileName))
+		if err == nil {
+			return m.Version, true, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return 0, false, fmt.Errorf("reading the snapshot manifest under %s: %w", dir, err)
+		}
 	}
-	return hasControl, nil
+	return 0, false, nil
+}
+
+// storeUnavailable classifies a detection failure as a store that cannot be
+// opened, with the open-or-recovery wording (rule 2).
+func storeUnavailable(err error) error {
+	return fmt.Errorf("%w: graph store unavailable: %v", utils.ErrGraphStore, err)
+}
+
+// Converted reports whether the store in graphDir is, after the open, in neither
+// earlier format: the readings of [NeedsBackup], made again, which is the second
+// half of a conversion that succeeded (rule 9). A reading that fails is returned
+// as a store that cannot be opened.
+func Converted(graphDir string) (bool, error) {
+	due, err := NeedsBackup(graphDir)
+	if err != nil {
+		return false, err
+	}
+	return !due, nil
 }
 
 // Backup is one complete, durable copy of a graph directory, taken by

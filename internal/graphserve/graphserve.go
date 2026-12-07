@@ -568,15 +568,22 @@ func Run(opts Options) error {
 
 	// The engine's recovery reports what it finds through slog.Default() and
 	// accepts no logger of its own: neither recovery.Options nor recovery.Open
-	// takes one in GoGraph v0.17.2. Left as it is, the process default hands
+	// takes one in the pinned engine. Left as it is, the process default hands
 	// those records to the standard log package, which writes them to stderr in
 	// its own format and in local time, outside the handler SPEC/GRAPH.md
-	// § Server Diagnostics on Stderr requires of every line (rmp task #640). The
-	// default is therefore made this server's logger, before the store is opened
-	// at step 6, and for the life of the process: this process is the server, its
-	// stderr carries this logger's records and the error line and nothing else,
-	// and restoring the previous default would not undo the redirection of the
-	// log package that slog.SetDefault performs.
+	// § Server Diagnostics on Stderr requires of every line (rmp task #640).
+	// Among them is the record the engine emits while it converts a store from
+	// the earlier relationship-property format during the open, at INFO or at
+	// WARN: it is one of this server's records, forwarded with the engine's level,
+	// message and attributes unchanged, and its level decides nothing
+	// (SPEC/GRAPH.md § Graph Store Format Migration, rule 11). The default is
+	// therefore made this server's logger, before the store is opened at step 6,
+	// and for the life of the process: this process is the server, its stderr
+	// carries this logger's records and the error line and nothing else, and
+	// restoring the previous default would not undo the redirection of the log
+	// package that slog.SetDefault performs. Being emitted during step 6, the
+	// conversion's record is queued, and the flush before the announcement puts
+	// it on stderr before the socket reaches stdout.
 	slog.SetDefault(logger)
 
 	// Step 2. The exclusive advisory hold, under the ordinary bounded wait. The
@@ -634,7 +641,8 @@ func Run(opts Options) error {
 	}
 
 	// Step 6. Bring graph/ to owner-only modes, back the store up when it is
-	// still in the single-file format, then open it and construct the engine, through the one lifecycle
+	// still in an earlier on-disk format, then open it — the engine converts
+	// such a store during the open — and construct the engine, through the one lifecycle
 	// internal/graphstore owns. A failure here closes the listener — which
 	// unlinks the socket — so a caller waiting on the handshake sees the
 	// connection dropped and fails, rather than falling back onto a lock this
@@ -718,8 +726,10 @@ func Run(opts Options) error {
 var backupClock = time.Now
 
 // openMigrating is step 6 of SPEC/GRAPH.md § Server Startup: it backs the store
-// up when it is still in the single-file write-ahead-log format, opens it inside
-// the hold, and removes the backup once the engine's conversion has succeeded.
+// up when it is still in an earlier on-disk format — the single-file
+// write-ahead-log format or the earlier relationship-property format — opens it
+// inside the hold, where the engine converts it, and removes the backup once the
+// conversion has succeeded.
 //
 // It spends the hold either way, as [graphstore.Hold.Open] does. On success the
 // returned Store owns the hold; on failure the hold is released and the error is
@@ -731,15 +741,15 @@ var backupClock = time.Now
 //     [graphstore.SecureModes]: an entry of graph/ that cannot be brought to its
 //     mode ends the start before the backup and the open, so graph/ is left as
 //     the server found it, write.lock and any mode already narrowed aside.
-//   - A store that owes no backup — never in the single-file format, already
+//   - A store that owes no backup — never in an earlier format, already
 //     converted, or not yet holding a store — is opened as on every start, and
 //     nothing in this function writes a record (rules 1 and 2).
 //   - A backup that fails ends the start BEFORE the store is opened, so the
 //     engine converts nothing and graph/ is byte for byte what the server found,
 //     write.lock aside (rule 7).
-//   - An open that fails after the backup, and an open after which the engine's
-//     inspection still finds no control file, keep the backup and report its path
-//     at WARN before the open-or-recovery line (rule 9).
+//   - An open that fails after the backup, and an open after which the readings
+//     of rule 2 still find the store in an earlier format, keep the backup and
+//     report its path at WARN before the open-or-recovery line (rule 9).
 //   - A conversion that succeeded removes the backup it took, and only that one,
 //     and reports the removal at INFO; a removal that fails is reported at WARN
 //     naming what remains, and the server starts all the same (rule 9).
@@ -772,7 +782,7 @@ func openMigrating(hold *graphstore.Hold) (*graphstore.Store, error) {
 		hold.Release()
 		return nil, err
 	}
-	logger.Info("graph store backed up before its conversion from the single-file write-ahead-log format",
+	logger.Info("graph store backed up before its conversion from an earlier on-disk format",
 		slog.String("backup", backup.Path()))
 
 	st, err := hold.Open()
@@ -782,8 +792,8 @@ func openMigrating(hold *graphstore.Hold) (*graphstore.Store, error) {
 	}
 	converted, err := graphstore.Converted(hold.Dir())
 	if err == nil && !converted {
-		err = fmt.Errorf("%w: graph store unavailable: the write-ahead log has no control file after the open, "+
-			"so the store was not converted", utils.ErrGraphStore)
+		err = fmt.Errorf("%w: graph store unavailable: the store is still in an earlier on-disk format after "+
+			"the open, so it was not converted", utils.ErrGraphStore)
 	}
 	if err != nil {
 		logBackupKept(backup)
