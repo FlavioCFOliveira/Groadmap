@@ -98,7 +98,11 @@ deliberate mutation -- an error line drifted from its SPEC form, an intra-
 document anchor broken, a relative file link pointing at a file that does not
 exist -- and requires the finding, after requiring the unmutated copy to be
 clean. A check that cannot see a mutation passes a documentation tree that has
-drifted.
+drifted. The scratch copy also mirrors, at the same path relative to the root,
+every file outside DOCS/ that a DOCS/ link targets (such as `../README.md`), so
+the unmutated copy resolves exactly as the repository does. The missing-file
+mutation requires exactly the links that resolve to the removed file, by any
+relative spelling, as the findings.
 """
 
 import inspect
@@ -317,17 +321,12 @@ def links_of(text):
     return found
 
 
-def broken_links(paths, root):
-    """[(file:line, target, reason)] for every relative link of `paths` whose
-    file does not exist or whose fragment names no anchor of its target."""
-    anchor_cache = {}
-
-    def anchors_for(target):
-        if target not in anchor_cache:
-            anchor_cache[target] = anchors_of(target.read_text(encoding="utf-8"))
-        return anchor_cache[target]
-
-    findings = []
+def relative_links(paths, root):
+    """Yield (path, line number, target, resolved file, fragment) for every
+    relative link of `paths`: links with a URI scheme and protocol-relative
+    links are skipped, a root-relative link resolves against `root`, any other
+    against the linking file's directory, and an empty file part is the
+    linking file itself."""
     for path in paths:
         for number, target in links_of(path.read_text(encoding="utf-8")):
             if _SCHEME_RE.match(target) or target.startswith("//"):
@@ -340,15 +339,30 @@ def broken_links(paths, root):
                 resolved = root / file_part.lstrip("/")
             else:
                 resolved = path.parent / file_part
-            where = f"{path.relative_to(root)}:{number}"
-            if not resolved.exists():
-                findings.append((where, target, "the target file does not exist"))
-                continue
-            if fragment and resolved.is_file() and resolved.suffix == ".md":
-                if unquote(fragment) not in anchors_for(resolved):
-                    findings.append((where, target,
-                                     f"no heading or anchor of {resolved.relative_to(root)} "
-                                     f"has the anchor #{fragment}"))
+            yield path, number, target, resolved, fragment
+
+
+def broken_links(paths, root):
+    """[(file:line, target, reason)] for every relative link of `paths` whose
+    file does not exist or whose fragment names no anchor of its target."""
+    anchor_cache = {}
+
+    def anchors_for(target):
+        if target not in anchor_cache:
+            anchor_cache[target] = anchors_of(target.read_text(encoding="utf-8"))
+        return anchor_cache[target]
+
+    findings = []
+    for path, number, target, resolved, fragment in relative_links(paths, root):
+        where = f"{path.relative_to(root)}:{number}"
+        if not resolved.exists():
+            findings.append((where, target, "the target file does not exist"))
+            continue
+        if fragment and resolved.is_file() and resolved.suffix == ".md":
+            if unquote(fragment) not in anchors_for(resolved):
+                findings.append((where, target,
+                                 f"no heading or anchor of {resolved.relative_to(root)} "
+                                 f"has the anchor #{fragment}"))
     return findings
 
 
@@ -478,6 +492,19 @@ class TestTheGatesCanFail:
         self.scratch = Path(tempfile.mkdtemp(prefix="rmp-t75-"))
         shutil.copytree(DOCS_DIR, self.scratch / "DOCS")
         self.docs = self.scratch / "DOCS"
+        # DOCS/ links out of itself (for example `../README.md`); the scratch
+        # tree mirrors every such target that exists in the repository, at the
+        # same path relative to the root, so that the unmutated copy resolves
+        # exactly as the repository does.
+        docs_root = DOCS_DIR.resolve()
+        repo_root = REPO_ROOT.resolve()
+        for _p, _n, _t, resolved, _f in relative_links(documentation_files(readme=None), REPO_ROOT):
+            resolved = resolved.resolve()
+            if (resolved.is_file() and not resolved.is_relative_to(docs_root)
+                    and resolved.is_relative_to(repo_root)):
+                mirror = self.scratch / resolved.relative_to(repo_root)
+                mirror.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(resolved, mirror)
         self.compiled = compile_corpus(t55.CORPUS, spec_placeholders())
 
     def teardown_method(self):
@@ -513,10 +540,21 @@ class TestTheGatesCanFail:
             f"the broken anchor #{broken} was not the one finding: {findings!r}")
 
     def test_a_link_to_a_missing_file_fails_the_link_gate(self):
-        (self.docs / "commands" / "audit.md").rename(self.docs / "commands" / "audit-moved.md")
+        assert broken_links(self._files(), self.scratch) == [], (
+            "the unmutated scratch copy already has findings; the mutation proves nothing")
+        moved = (self.docs / "commands" / "audit.md").resolve()
+        # Every link to the file, from any page and by any relative spelling
+        # (`audit.md`, `commands/audit.md`, ...), is expected as one finding.
+        expected = sorted(
+            (f"{p.relative_to(self.scratch)}:{n}", t)
+            for p, n, t, resolved, _f in relative_links(self._files(), self.scratch)
+            if resolved.resolve() == moved)
+        assert expected, "no page links to DOCS/commands/audit.md; the mutation proves nothing"
+        moved.rename(moved.with_name("audit-moved.md"))
         findings = broken_links(self._files(), self.scratch)
-        assert findings and all(f[1].startswith("audit.md") for f in findings), (
-            f"a link to a removed file was not reported, or not alone: {findings!r}")
+        assert sorted((f[0], f[1]) for f in findings) == expected, (
+            f"the links to the removed file were not exactly the findings: "
+            f"expected {expected!r}, got {findings!r}")
 
 
 def _run_all():
