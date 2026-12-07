@@ -70,7 +70,7 @@
 //	         publishes for that flag. Atoi alone is too weak: taskList assigns
 //	         the parsed integer straight to TaskListFilter.MinSeverity with no
 //	         domain check, so `--severity 42` exits 0 with an empty array. A
-//	         README line documenting a severity outside the domain would be a
+//	         documented line giving a severity outside the domain would be a
 //	         defect no exit code reveals. Where the contract publishes no range,
 //	         the parser is the whole check — that is the contract's own statement
 //	         that the flag is unbounded, not an omission here.
@@ -119,9 +119,10 @@
 // #324 widened it: both audit subcommands now parse through the same
 // commands.ParseDateFilter that `task list` uses, so one published type has one
 // acceptance rule again and this gate can derive the check from the type the way
-// it derives every other one. The three README lines above are unchanged and now
-// run — which is the point, and TestDocumentedFlagValues_ParseAsTheBinaryParses-
-// Them would fail on them again if either audit filter narrowed back.
+// it derives every other one. The three lines above are unchanged, now in
+// DOCS/faq.md, and run — which is the point, and
+// TestDocumentedFlagValues_ParseAsTheBinaryParsesThem would fail on them again
+// if either audit filter narrowed back.
 //
 // Positional argument values are outside this gate for a structural reason:
 // attributing a bare token to a positional slot needs the arity resolution the
@@ -129,16 +130,21 @@
 // contract does publish enums on positionals, so this is the boundary most
 // likely to move next.
 //
-// # Why it is scoped to README.md, and not widened to the whole corpus
+// # Why it reads the user documentation, and not SPEC/
 //
 // Deliberately, and measured. The corpus contains examples that are MEANT to
 // fail — that is precisely why the name gate refuses to judge values at all — so
-// a value gate over SPEC/ and DOCS/ would inherit the hazard and start failing
-// on correct documentation of error paths. README.md is different in kind: it is
-// the quick reference, every line in it is offered to the reader as something to
-// type, and it documents no error paths. TestDocumentedFlagValues_ReadmeHasNoErrorPaths
-// pins the half of that claim a scanner can see, so it is an assertion rather
-// than a belief.
+// a value gate over SPEC/ would inherit the hazard and start failing on correct
+// documentation of error paths. The user documentation is different in kind:
+// README.md, DOCS/guide.md, DOCS/faq.md and the per-command pages under
+// DOCS/commands/ offer every fenced line to the reader as something to type, and
+// none of them demonstrates an error path in a fence; where they describe one,
+// they do it in prose, which this gate judges only for a value written to a
+// flag. The examples this file was written for moved from README.md into DOCS/
+// unchanged (1d580af), so the gate follows them there rather than shrinking
+// with README.md. TestDocumentedFlagValues_DocumentsHaveNoErrorPaths pins the
+// half of that claim a scanner can see, so it is an assertion rather than a
+// belief.
 //
 // # Derivation rather than restatement
 //
@@ -174,7 +180,7 @@
 //
 // The per-surface floors in documentedFilterBlocks are different in kind: they
 // are not about the sweep, they are the decisions #287, #322 and #323 recorded
-// about the README blocks themselves. Every broken line was REPLACED, never
+// about the documented blocks themselves. Every broken line was REPLACED, never
 // deleted, so each block still demonstrates its filter, and the blocks that
 // demonstrate a filter more than once still do it on DIFFERENT values. Deleting
 // a filtered example, or collapsing two onto the same value, fails there — which
@@ -185,6 +191,7 @@ package aihelp
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -194,9 +201,45 @@ import (
 	"github.com/FlavioCFOliveira/Groadmap/internal/models"
 )
 
-// documentedValueDoc is the surface this file reads: README.md and only
-// README.md; see the note on scope above.
-const documentedValueDoc = exampleCorpusReadme
+// documentedValueDocsName names the documents this file reads, for failure
+// messages and logs; documentedValueDocs returns them. See the note on scope
+// above.
+const documentedValueDocsName = "README.md, DOCS/guide.md, DOCS/faq.md and DOCS/commands/*.md"
+
+// documentedValueCommandDocsGlob selects the per-command reference pages. It is a
+// glob, not a list, so a command page added later is read without anyone having
+// to remember this file.
+const documentedValueCommandDocsGlob = "DOCS/commands/*.md"
+
+// documentedValueDocs returns the repository-relative paths this gate reads,
+// sorted: README.md, which still holds a few invocations, DOCS/guide.md,
+// DOCS/faq.md and every page DOCS/commands/*.md matches. It fails rather than
+// return a short list, because a missing document must never read as a clean
+// one.
+func documentedValueDocs(t *testing.T) []string {
+	t.Helper()
+
+	root := repoRoot(t)
+	pages, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(documentedValueCommandDocsGlob)))
+	if err != nil {
+		t.Fatalf("globbing %s: %v", documentedValueCommandDocsGlob, err)
+	}
+	if len(pages) == 0 {
+		t.Fatalf("%s matches no file; the per-command reference pages are where most documented "+
+			"invocations live, so a gate without them reads almost nothing", documentedValueCommandDocsGlob)
+	}
+	docs := make([]string, 0, 3+len(pages))
+	docs = append(docs, exampleCorpusReadme, "DOCS/guide.md", "DOCS/faq.md")
+	for _, p := range pages {
+		rel, relErr := filepath.Rel(root, p)
+		if relErr != nil {
+			t.Fatalf("relativising %s: %v", p, relErr)
+		}
+		docs = append(docs, filepath.ToSlash(rel))
+	}
+	sort.Strings(docs)
+	return docs
+}
 
 // The flag types the contract publishes. They are the registry's vocabulary
 // (internal/commands.Flag.Type), not Go's and not commands.FlagDef's: the
@@ -268,39 +311,42 @@ var documentedEnumCheckers = map[string]func(string) error{
 
 // Reach floors. Their job is not to describe the documentation; it is to make a
 // gate that has stopped recognising values fail rather than pass with nothing to
-// do. Measured on this tree: 118 README invocations resolve to a command and a
-// subcommand, they write 98 values to contract-declared flags, 39 of those are
-// checkable (16 enum, 17 integer, 6 date) and they land on 13 distinct surfaces.
+// do. Each sits about a fifth below its measurement. Measured on this tree, over
+// the documents documentedValueDocs returns: 316 invocations resolve to a
+// command and a subcommand (335 fenced `rmp` lines in all), they write 411
+// values to contract-declared flags, 84 of those are checkable, the checked
+// types count enum=43, integer=34 and date=12 with the prose assertions
+// included, and the fenced checks land on 17 distinct surfaces.
 //
-// minDocumentedDateValues is the newest of them and the one with the most to
-// hold up. Four of the six date values README writes are the `audit list` and
-// `audit stats` lines #324 fixed; a gate that stopped reading them would go back
-// to reporting a clean document over exactly the lines that were broken.
+// minDocumentedDateValues has the most to hold up. Four of the date values
+// written are the `audit list` and `audit stats` lines #324 fixed, now in
+// DOCS/faq.md; a gate that stopped reading them would go back to reporting a
+// clean document over exactly the lines that were broken.
 const (
-	minDocumentedInvocations  = 90
-	minDocumentedValuesSeen   = 70
-	minDocumentedValuesTyped  = 30
-	minDocumentedEnumValues   = 12
-	minDocumentedIntValues    = 12
-	minDocumentedDateValues   = 4
-	minDocumentedSurfaces     = 8
+	minDocumentedInvocations  = 250
+	minDocumentedValuesSeen   = 330
+	minDocumentedValuesTyped  = 65
+	minDocumentedEnumValues   = 34
+	minDocumentedIntValues    = 26
+	minDocumentedDateValues   = 9
+	minDocumentedSurfaces     = 13
 	minDocumentedEnumCheckers = 8
 )
 
-// Prose floors. Measured on this tree: README.md holds 274 inline code spans
-// outside every fence. Three of them write a non-placeholder value to a flag the
-// contract declares — `--host 0.0.0.0`, `--priority 8` and `--severity 8` — and
-// none is ambiguous, so two are of a checkable type and are checked. The span
-// floor is what makes a prose scan that has stopped finding spans fail instead
-// of reporting a clean document.
+// Prose floors. Measured on this tree: the documents hold 3700 inline code spans
+// outside every fence; 21 of them write a non-placeholder value to a flag the
+// contract declares, 4 more are skipped as ambiguous, and 5 are of a checkable
+// type and are checked, among them the `--priority 8` and `--severity 8`
+// assertions #323 corrected. The span floor is what makes a prose scan that has
+// stopped finding spans fail instead of reporting a clean document.
 const (
-	minDocumentedProseSpans  = 200
-	minDocumentedProseValues = 2
+	minDocumentedProseSpans  = 3000
+	minDocumentedProseValues = 4
 )
 
-// documentedValuePromptedLines is exact, not a floor. README.md holds no
-// "$"-prompted transcript: every line in it is offered to be typed, which is the
-// premise the whole scope rests on. A prompted line would be a transcript of a
+// documentedValuePromptedLines is exact, not a floor. The documents hold no
+// "$"-prompted transcript: every line in them is offered to be typed, which is
+// the premise the whole scope rests on. A prompted line would be a transcript of a
 // session, possibly of a failing one, and this gate would judge its value as if
 // it were a promise.
 const documentedValuePromptedLines = 0
@@ -456,14 +502,14 @@ type documentedValueScan struct {
 	// with two different meanings.
 	proseSpans     int
 	proseAmbiguous int
-	// invocations is how many README lines resolved to a command and a
+	// invocations is how many documented lines resolved to a command and a
 	// subcommand, and prompted how many carried an interactive prompt.
 	invocations int
 	prompted    int
 }
 
 // newDocumentedValueScan reads the contract and the whole corpus once and
-// collects every documented flag value on the target document.
+// collects every documented flag value on the target documents.
 func newDocumentedValueScan(t *testing.T) *documentedValueScan {
 	t.Helper()
 
@@ -490,17 +536,22 @@ func newDocumentedValueScan(t *testing.T) *documentedValueScan {
 		prose:     make([]documentedFlagValue, 0, 8),
 	}
 
-	for _, span := range proseSpansOf(documentedValueDoc, readRepoFile(t, documentedValueDoc)) {
-		scan.proseSpans++
-		values, ambiguous := documentedProseValuesOf(&span, scan.spellings)
-		scan.prose = append(scan.prose, values...)
-		scan.proseAmbiguous += ambiguous
+	docs := documentedValueDocs(t)
+	read := make(map[string]bool, len(docs))
+	for _, doc := range docs {
+		read[doc] = true
+		for _, span := range proseSpansOf(doc, readRepoFile(t, doc)) {
+			scan.proseSpans++
+			values, ambiguous := documentedProseValuesOf(&span, scan.spellings)
+			scan.prose = append(scan.prose, values...)
+			scan.proseAmbiguous += ambiguous
+		}
 	}
 
 	invocations, _, _ := scanExampleInvocations(t)
 	for i := range invocations {
 		inv := &invocations[i]
-		if inv.file != documentedValueDoc {
+		if !read[inv.file] {
 			continue
 		}
 		if inv.prompted {
@@ -611,14 +662,13 @@ func (s *documentedValueScan) on(surface documentedSurface, flagLong string) []d
 // genuinely ambiguous, and it is skipped and counted rather than judged against
 // a surface nobody named.
 //
-// Measured on this tree: of README.md's 274 prose code spans, two write
-// `--roadmap <name>`, whose value is a placeholder naming a slot rather than a
-// value; one writes `--host 0.0.0.0`, which is string-typed and therefore
-// unchecked; and two write `--priority 8` and `--severity 8` — both integer,
-// both declared with the identical 0-9 domain on every surface that has them,
-// so both are judged. Nothing in the document is currently skipped as
-// ambiguous, but `--status` would be: it is a SprintStatus on `sprint list` and
-// a TaskStatus on `task list`.
+// Measured on this tree: of the documents' 3700 prose code spans, 21 write a
+// non-placeholder value to a declared flag. Among them are `--priority 8` and
+// `--severity 8` — both integer, both declared with the identical 0-9 domain on
+// every surface that has them, so both are judged — and `--host 0.0.0.0`, which
+// is string-typed and therefore unchecked. Four are skipped as ambiguous: a
+// flag such as `--status` is a SprintStatus on `sprint list` and a TaskStatus
+// on `task list`.
 
 // documentedSpellingEntry is every declaration of one flag spelling across the
 // whole command surface, and whether they agree well enough to judge a value
@@ -866,17 +916,17 @@ func TestDocumentedFlagValues_ParseAsTheBinaryParsesThem(t *testing.T) {
 			"transcript of a session rather than a line offered to be typed, and this gate judges every "+
 			"value it finds as a promise. If %s has gained a transcript, this gate's scope must be "+
 			"reconsidered before the constant is changed",
-			documentedValueDoc, scan.prompted, documentedValuePromptedLines, documentedValueDoc)
+			documentedValueDocsName, scan.prompted, documentedValuePromptedLines, documentedValueDocsName)
 	}
 	if scan.invocations < minDocumentedInvocations {
 		t.Errorf("only %d %s invocations resolved to a command and a subcommand, want at least %d; "+
 			"recognition has stopped working and this gate is now reading almost nothing",
-			scan.invocations, documentedValueDoc, minDocumentedInvocations)
+			scan.invocations, documentedValueDocsName, minDocumentedInvocations)
 	}
 	if len(scan.values) < minDocumentedValuesSeen {
 		t.Errorf("only %d values were read from %s across every declared flag, want at least %d; the "+
 			"value extraction has stopped working, so a wrong value would now be invisible whatever its "+
-			"type", len(scan.values), documentedValueDoc, minDocumentedValuesSeen)
+			"type", len(scan.values), documentedValueDocsName, minDocumentedValuesSeen)
 	}
 	if checked < minDocumentedValuesTyped {
 		t.Errorf("only %d of the %d documented values were of a checkable type, want at least %d; "+
@@ -893,13 +943,13 @@ func TestDocumentedFlagValues_ParseAsTheBinaryParsesThem(t *testing.T) {
 	}
 	if byType[contractTypeDate] < minDocumentedDateValues {
 		t.Errorf("only %d date-typed values were checked, want at least %d; the date side of the gate "+
-			"has gone quiet, and it is the side that watches the three README lines #324 fixed",
+			"has gone quiet, and it is the side that watches the three lines #324 fixed",
 			byType[contractTypeDate], minDocumentedDateValues)
 	}
 	if scan.proseSpans < minDocumentedProseSpans {
 		t.Errorf("only %d inline code spans were read from %s prose, want at least %d; the prose scan "+
 			"has stopped working, and the two filter ASSERTIONS #323 corrected live in prose rather "+
-			"than in a fence", scan.proseSpans, documentedValueDoc, minDocumentedProseSpans)
+			"than in a fence", scan.proseSpans, documentedValueDocsName, minDocumentedProseSpans)
 	}
 	if proseChecked < minDocumentedProseValues {
 		t.Errorf("only %d prose flag-value assertion(s) were checked, want at least %d; %d span(s) "+
@@ -916,7 +966,7 @@ func TestDocumentedFlagValues_ParseAsTheBinaryParsesThem(t *testing.T) {
 	t.Logf("examined %d resolved %s invocations writing %d flag values, and %d prose code spans "+
 		"writing %d more (%d skipped as ambiguous); checked %d fenced values across %d surfaces and "+
 		"%d prose assertions\n  by type: %s\n  reached: %s",
-		scan.invocations, documentedValueDoc, len(scan.values), scan.proseSpans, len(scan.prose),
+		scan.invocations, documentedValueDocsName, len(scan.values), scan.proseSpans, len(scan.prose),
 		scan.proseAmbiguous, checked, len(surfaces), proseChecked,
 		renderTypeCounts(byType), renderSurfaces(surfaces))
 }
@@ -1185,7 +1235,7 @@ func TestDocumentedFlagValues_EveryContractTypeIsDecided(t *testing.T) {
 //    #323 recorded.
 // ---------------------------------------------------------------------------
 
-// documentedFilterBlock is one README block and the floors it must hold.
+// documentedFilterBlock is one documented block and the floors it must hold.
 //
 // These are not reach floors. Each one is a decision about the documentation:
 // every broken line was REPLACED rather than deleted, so the block still shows
@@ -1206,7 +1256,12 @@ type documentedFilterBlock struct {
 	minDistinct int
 }
 
-// documentedFilterBlocks are the README blocks whose shape was decided.
+// documentedFilterBlocks are the blocks whose shape was decided. They were
+// README.md blocks when #287, #322, #323 and #324 decided them, and moved
+// unchanged into DOCS/faq.md (1d580af), under the same questions. The floors are
+// counted over every document documentedValueDocs returns, so an example of the
+// same filter elsewhere — DOCS/commands/task.md and DOCS/commands/audit.md hold
+// some — also counts; the measurement below is of the blocks themselves.
 //
 // Measured on this tree: § "What sprints exist?" writes OPEN and CLOSED to
 // `sprint list --status`; § "How do I filter and search tasks?" writes BACKLOG,
@@ -1228,63 +1283,63 @@ var documentedFilterBlocks = []documentedFilterBlock{
 	{
 		surface:     documentedSurface{command: "sprint", subcommand: "list"},
 		flagLong:    "--status",
-		section:     `README.md § "What sprints exist?" (#287)`,
+		section:     `DOCS/faq.md § "What sprints exist?" (#287)`,
 		minValues:   2,
 		minDistinct: 2,
 	},
 	{
 		surface:     documentedSurface{command: "task", subcommand: "list"},
 		flagLong:    "--status",
-		section:     `README.md § "How do I filter and search tasks?" (#322)`,
+		section:     `DOCS/faq.md § "How do I filter and search tasks?" (#322)`,
 		minValues:   3,
 		minDistinct: 3,
 	},
 	{
 		surface:     documentedSurface{command: "task", subcommand: "list"},
 		flagLong:    "--severity",
-		section:     `README.md § "How do I filter and search tasks?" (#322)`,
+		section:     `DOCS/faq.md § "How do I filter and search tasks?" (#322)`,
 		minValues:   1,
 		minDistinct: 0,
 	},
 	{
 		surface:     documentedSurface{command: "task", subcommand: "list"},
 		flagLong:    "--priority",
-		section:     `README.md §§ "How do I filter and search tasks?" and "sprint order vs task priority" (#323)`,
+		section:     `DOCS/faq.md §§ "How do I filter and search tasks?" and "sprint order vs task priority" (#323)`,
 		minValues:   2,
 		minDistinct: 2,
 	},
 	{
 		surface:     documentedSurface{command: "task", subcommand: "list"},
 		flagLong:    "--created-since",
-		section:     `README.md § "How do I filter and search tasks?" (#324)`,
+		section:     `DOCS/faq.md § "How do I filter and search tasks?" (#324)`,
 		minValues:   1,
 		minDistinct: 0,
 	},
 	{
 		surface:     documentedSurface{command: "audit", subcommand: "list"},
 		flagLong:    "--since",
-		section:     `README.md § "What happened recently?" (#324)`,
+		section:     `DOCS/faq.md § "What happened recently?" (#324)`,
 		minValues:   2,
 		minDistinct: 2,
 	},
 	{
 		surface:     documentedSurface{command: "audit", subcommand: "list"},
 		flagLong:    "--until",
-		section:     `README.md § "What happened recently?" (#324)`,
+		section:     `DOCS/faq.md § "What happened recently?" (#324)`,
 		minValues:   1,
 		minDistinct: 0,
 	},
 	{
 		surface:     documentedSurface{command: "audit", subcommand: "stats"},
 		flagLong:    "--since",
-		section:     `README.md § "How do I see audit statistics?" (#324)`,
+		section:     `DOCS/faq.md § "How do I see audit statistics?" (#324)`,
 		minValues:   1,
 		minDistinct: 0,
 	},
 	{
 		surface:     documentedSurface{command: "audit", subcommand: "stats"},
 		flagLong:    "--until",
-		section:     `README.md § "How do I see audit statistics?" (#324)`,
+		section:     `DOCS/faq.md § "How do I see audit statistics?" (#324)`,
 		minValues:   1,
 		minDistinct: 0,
 	},
@@ -1316,7 +1371,7 @@ func TestDocumentedFilterBlocks_StillDemonstrateTheirFilter(t *testing.T) {
 				t.Fatalf("found %d value(s) written to `%s %s` in %s, want at least %d: the filter is "+
 					"documented by example, and an example that no longer passes a value stops showing "+
 					"that the filter takes one.\n  block: %s",
-					len(found), block.surface, block.flagLong, documentedValueDoc, block.minValues,
+					len(found), block.surface, block.flagLong, documentedValueDocsName, block.minValues,
 					block.section)
 			}
 
@@ -1333,7 +1388,7 @@ func TestDocumentedFilterBlocks_StillDemonstrateTheirFilter(t *testing.T) {
 				t.Errorf("the %d documented value(s) on `%s %s` in %s use only %d distinct value(s), "+
 					"want at least %d: each filtered example exists to show a DIFFERENT one, and two "+
 					"examples of the same value demonstrate nothing the first did not.\n  block: %s",
-					len(found), block.surface, block.flagLong, documentedValueDoc, len(distinct),
+					len(found), block.surface, block.flagLong, documentedValueDocsName, len(distinct),
 					block.minDistinct, block.section)
 			}
 			t.Logf("%s %s: %d value(s), %d distinct", block.surface, block.flagLong, len(found),
@@ -1346,21 +1401,22 @@ func TestDocumentedFilterBlocks_StillDemonstrateTheirFilter(t *testing.T) {
 // 4. The premise the scope rests on.
 // ---------------------------------------------------------------------------
 
-// TestDocumentedFlagValues_ReadmeHasNoErrorPaths pins the claim that lets this
-// gate judge values in README.md while the corpus-wide name gate refuses to: the
-// document offers every line as something to type, and demonstrates no failure.
+// TestDocumentedFlagValues_DocumentsHaveNoErrorPaths pins the claim that lets this
+// gate judge values in the user documentation while the corpus-wide name gate
+// refuses to: the documents offer every fenced line as something to type, and
+// demonstrate no failure in a fence.
 //
 // It cannot be proven in full from a scanner — "this line is meant to work" is
 // not a syntactic property — but the two shapes a documented failure takes in
 // this corpus ARE syntactic, and both are asserted absent: a "$"-prompted
 // transcript printed above its own output, and an example annotated with the
 // exit code it returns.
-func TestDocumentedFlagValues_ReadmeHasNoErrorPaths(t *testing.T) {
+func TestDocumentedFlagValues_DocumentsHaveNoErrorPaths(t *testing.T) {
 	scan := newDocumentedValueScan(t)
 
 	if scan.prompted != documentedValuePromptedLines {
 		t.Errorf("%s holds %d prompted transcript(s), want %d; see the note on the constant",
-			documentedValueDoc, scan.prompted, documentedValuePromptedLines)
+			documentedValueDocsName, scan.prompted, documentedValuePromptedLines)
 	}
 
 	// The contract's failing examples are annotated with their exit code, and
@@ -1370,32 +1426,35 @@ func TestDocumentedFlagValues_ReadmeHasNoErrorPaths(t *testing.T) {
 	// be wrong.
 	//
 	// The scan is restricted to fenced lines on purpose, and the restriction is
-	// what makes it correct rather than merely quiet. README.md:476 describes in
+	// what makes it correct rather than merely quiet. DOCS/faq.md describes in
 	// prose that a sprint comment rejects the task-only comment types with exit
-	// code 6; that sentence documents a RULE, names no value written to a flag,
-	// and sits outside every fence, so it is not a line anyone is invited to
-	// type and this gate never judges anything on it. Scanning prose would
-	// report it, and reporting it would be a false positive.
+	// code 6, and the per-command pages tabulate exit codes the same way; such a
+	// sentence documents a RULE, names no value written to a flag, and sits
+	// outside every fence, so it is not a line anyone is invited to type and
+	// this gate never judges anything on it. Scanning prose would report it, and
+	// reporting it would be a false positive.
 	fenced := 0
 	annotations := make([]string, 0, 1)
-	for _, line := range shellLinesOf(documentedValueDoc, readRepoFile(t, documentedValueDoc)) {
-		if !strings.Contains(line.text, "rmp") {
-			continue
-		}
-		body, _ := prepareShellLine(line.text)
-		isInvocation := false
-		for _, seg := range splitShellSegments(body) {
-			if isRmpInvocation(seg) {
-				isInvocation = true
+	for _, doc := range documentedValueDocs(t) {
+		for _, line := range shellLinesOf(doc, readRepoFile(t, doc)) {
+			if !strings.Contains(line.text, "rmp") {
+				continue
 			}
-		}
-		if !isInvocation {
-			continue
-		}
-		fenced++
-		if claimsExitCode(line.text) {
-			annotations = append(annotations, documentedValueDoc+":"+strconv.Itoa(line.line)+"  "+
-				strings.Join(strings.Fields(line.text), " "))
+			body, _ := prepareShellLine(line.text)
+			isInvocation := false
+			for _, seg := range splitShellSegments(body) {
+				if isRmpInvocation(seg) {
+					isInvocation = true
+				}
+			}
+			if !isInvocation {
+				continue
+			}
+			fenced++
+			if claimsExitCode(line.text) {
+				annotations = append(annotations, doc+":"+strconv.Itoa(line.line)+"  "+
+					strings.Join(strings.Fields(line.text), " "))
+			}
 		}
 	}
 
@@ -1403,20 +1462,20 @@ func TestDocumentedFlagValues_ReadmeHasNoErrorPaths(t *testing.T) {
 	// pass, which is the one way this assertion could stop meaning anything.
 	if fenced < minDocumentedInvocations {
 		t.Errorf("only %d fenced invocations were read from %s, want at least %d; with none of them "+
-			"recognised this assertion is vacuous", fenced, documentedValueDoc, minDocumentedInvocations)
+			"recognised this assertion is vacuous", fenced, documentedValueDocsName, minDocumentedInvocations)
 	}
 	if len(annotations) > 0 {
 		t.Errorf("%d fenced `rmp` line(s) of %s carry an exit-code claim:\n%s\n"+
 			"This gate judges every documented value as a value the binary must accept, which is safe "+
-			"only while the document demonstrates no failures. If one of these really is a documented "+
+			"only while the documents demonstrate no failures. If one of these really is a documented "+
 			"error path, the scope recorded in this file's package comment has to be revisited before "+
-			"the line stays.", len(annotations), documentedValueDoc, strings.Join(annotations, "\n"))
+			"the line stays.", len(annotations), documentedValueDocsName, strings.Join(annotations, "\n"))
 	}
 
 	// And the detector itself, because a scan whose predicate can never fire
 	// reports "no error paths" over any document at all. The positives are the
-	// three spellings the corpus uses; the negatives are lines README.md really
-	// holds, which must not be reported.
+	// three spellings the corpus uses; the negatives are lines the documents
+	// really hold, which must not be reported.
 	for _, tc := range [...]struct {
 		line string
 		want bool
@@ -1435,7 +1494,7 @@ func TestDocumentedFlagValues_ReadmeHasNoErrorPaths(t *testing.T) {
 	}
 
 	t.Logf("%s holds %d fenced `rmp` invocations, %d prompted transcripts and %d exit-code annotations",
-		documentedValueDoc, fenced, scan.prompted, len(annotations))
+		documentedValueDocsName, fenced, scan.prompted, len(annotations))
 }
 
 // claimsExitCode reports whether a documented line pairs its invocation with an
