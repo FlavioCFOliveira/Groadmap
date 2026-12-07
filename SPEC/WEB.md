@@ -2708,8 +2708,10 @@ how the `rmp web` process itself terminates.
   `data-role="task-relationships-card"`, and its `card-header` carries a
   `card-title` reading `Relationships`. The card is always present, whatever the
   task's relationships.
-  - **Exactly three blocks, in this order.** The card body holds exactly these
-    three blocks, each always rendered:
+  - **Three blocks, in this order.** The card body holds at most these three
+    blocks, in this order. A block is rendered only when it lists at least one
+    task; a block that lists none is absent, and leaves no header, no badge, and no
+    element in the card body:
 
     | Block label | Tasks listed | Row order |
     |---|---|---|
@@ -2722,7 +2724,8 @@ how the `rmp web` process itself terminates.
   - **Block markup.** Each block is one Tabler list, a
     `<div class="list-group list-group-flush">`, whose first child is a
     `<div class="list-group-header">` holding the block's label followed by a
-    Tabler badge showing the number of tasks in the block, `0` included. The badge
+    Tabler badge showing the number of tasks in the block, which is therefore at
+    least `1`. The badge
     is the badge of the Comments card's header count: the neutral
     `bg-secondary-lt` variant, because a count carries no status for the colour
     mapping to key on (see
@@ -2742,10 +2745,10 @@ how the `rmp web` process itself terminates.
     and the related task's integer `id`, never from text an author wrote. The link
     carries no `target` and no `rel`, exactly as the task-reference links of the
     **Details card** do.
-  - **Empty block.** A block that lists no task shows, after its header, one line
-    in the secondary text colour (`text-secondary`) reading exactly `None`, in
-    place of the rows. The block, its header, and its count badge `0` are still
-    rendered.
+  - **No related task.** When none of the three blocks lists a task, the card is
+    still rendered, with its `data-role`, its `card-header`, and its `card-title`,
+    and its body holds exactly one line in the secondary text colour
+    (`text-secondary`) reading exactly `No related tasks`, and no `list-group`.
   - **The Details card is unchanged.** The card adds a presentation of the related
     tasks; it does not replace the `Subtasks`, `Depends on`, and `Blocks` fields of
     the **Details card**, which keeps its thirteen fields.
@@ -2839,8 +2842,9 @@ how the `rmp web` process itself terminates.
 
   That is at most six queries, and four for a task that belongs to no sprint.
   The position and the progress of the **Sprint card** are computed in memory over
-  the member tasks already read, and the three blocks of the **Relationships
-  card** are formed in memory from the related tasks already read. No query is
+  the member tasks already read, and the blocks of the **Relationships card**, or
+  its `No related tasks` line, are formed in memory from the related tasks already
+  read. No query is
   issued per comment, per member task, or per related task, so the number of
   queries does not grow with the number of comments, of member tasks, of related
   tasks, or of the roadmap's tasks. The page reads the comment bodies of
@@ -11696,12 +11700,13 @@ Rules:
     request for the same roadmap's graph with the default query is answered
     HTTP `200` (see [Query-Bar Error Handling](#query-bar-error-handling),
     rule 16, and `GRAPH.md § Received Result Ceiling`, rule 4).
-311. **The task page's Relationships card lists the related tasks in three
-    blocks.** In a roadmap named `payments`, task `40` depends on tasks `12`
-    and `7`, tasks `51` and `44` depend on task `40`, and tasks `63` and `58`
+311. **The task page's Relationships card lists the related tasks in its
+    non-empty blocks.** In a roadmap named `payments`, task `40` depends on tasks
+    `12` and `7`, tasks `51` and `44` depend on task `40`, and tasks `63` and `58`
     have `parent_task_id` `40`, while task `58` has a subtask of its own, task
-    `70`; task `90` depends on no task, no task depends on it, and it has no
-    subtask. The page of task `40` holds exactly one element carrying
+    `70`; task `95` has a `depends_on` field of `[7, 12]`, no task depends on it,
+    and it has no subtask; task `90` depends on no task, no task depends on it,
+    and it has no subtask. The page of task `40` holds exactly one element carrying
     `data-role="task-relationships-card"`; it is a Tabler `card`, placed after
     the `Completion summary` card and before the Comments card, and its
     `card-header` holds a `card-title` reading `Relationships`. The card body
@@ -11718,12 +11723,16 @@ Rules:
     and a badge whose text is the task's `status` and whose colour class is the
     one the task status mapping assigns to that value (see
     [Status, Priority, and Severity Badge Colours](#status-priority-and-severity-badge-colours)).
-    On the page of task `90` the card is present, each of the
-    three blocks is rendered with its header and a badge whose text is `0`, and
-    each block holds one element carrying `text-secondary` whose text is exactly
-    `None` and no row. The Details card of both pages still holds its thirteen
-    fields (see [Roadmap Task Page](#roadmap-task-page), **Relationships
-    card**).
+    On the page of task `95` the card body holds exactly one `list-group`
+    element, whose `list-group-header` reads `Depends` followed by a badge
+    carrying `bg-secondary-lt` whose text is `2`, and whose rows are tasks `7`
+    and `12`, in that order; no `list-group-header` reads `Blocks` or
+    `Sub-tasks`. On the page of task `90` the card is present, with its
+    `data-role` and its `card-title` reading `Relationships`, and its body holds
+    no `list-group` element and exactly one element carrying `text-secondary`,
+    whose text is exactly `No related tasks`. The Details card of all three pages
+    still holds its thirteen fields (see [Roadmap Task Page](#roadmap-task-page),
+    **Relationships card**).
 
 ## See Also
 

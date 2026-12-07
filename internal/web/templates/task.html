@@ -180,21 +180,24 @@
               {{end}}
 
               {{/*
-                The Relationships card: the tasks related to this one, in exactly
-                three blocks — Blocks, Depends, Sub-tasks — always rendered, in the
-                manner of GitLab's "Linked items" widget. Each block is a flush
+                The Relationships card: the tasks related to this one, in at most
+                three blocks — Blocks, Depends, Sub-tasks, in that order — each
+                rendered only when it lists a task, in the manner of GitLab's
+                "Linked items" widget. Each block is a flush
                 Tabler list headed by its label and its neutral count badge; each
                 row is one compact line: the reference, the type as plain text, the
                 title as a link to the related task's page, built from the
                 validated roadmap segment and the integer id only and carrying no
-                target and no rel, and the status badge at the end. A block with no
-                task shows the muted None line in place of the rows (SPEC/WEB.md
+                target and no rel, and the status badge at the end. The card is
+                always present: a task with no related task shows, in a padded card
+                body, the one muted No related tasks line and no list (SPEC/WEB.md
                 § Roadmap Task Page, Relationships card).
               */}}
               <div class="card mb-3" data-role="task-relationships-card">
                 <div class="card-header">
                   <h3 class="card-title">Relationships</h3>
                 </div>
+                {{if .Relationships}}
                 <div class="card-body p-0">
                   {{range .Relationships}}
                   <div class="list-group list-group-flush">
@@ -206,12 +209,15 @@
                       <span class="flex-fill text-break"><a href="/roadmaps/{{$.Name}}/tasks/{{.ID}}">{{.Title}}</a></span>
                       <span class="badge {{taskStatusBadge .Status}}">{{.Status}}</span>
                     </div>
-                    {{else}}
-                    <div class="task-relation-empty text-secondary">None</div>
                     {{end}}
                   </div>
                   {{end}}
                 </div>
+                {{else}}
+                <div class="card-body">
+                  <div class="text-secondary">No related tasks</div>
+                </div>
+                {{end}}
               </div>
 
               {{/*

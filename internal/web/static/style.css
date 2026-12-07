@@ -95,16 +95,6 @@
   }
 }
 
-/* ---- The task page's Relationships card (SPEC/WEB.md § Roadmap Task Page,
-   Relationships card) ----
-   The None line of an empty block stands where the rows would be, so it takes
-   the inset of a row: the list's own horizontal item padding, and the 0.5rem
-   vertical padding the compact rows carry (py-2). It is not a list-group-item,
-   because it is not a related task. */
-.task-relation-empty {
-  padding: 0.5rem var(--tblr-list-group-item-padding-x);
-}
-
 /* ---- The floor every bounded region reads (SPEC/WEB.md § Full-Height Page
    Regions, rule 5; § Sprint Detail Sub-Template, Height and scrolling) ----
    The single length below which a scrolling region would present a fraction of a

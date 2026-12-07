@@ -923,8 +923,9 @@ type taskPageSource interface {
 // Sprint is nil exactly when the task belongs to no sprint, which is what selects
 // the backlog form of the Sprint card; membership, not status, decides it.
 //
-// Relationships holds the three blocks of the Relationships card, always three
-// and always in the order Blocks, Depends, Sub-tasks.
+// Relationships holds the non-empty blocks of the Relationships card, in the
+// order Blocks, Depends, Sub-tasks; it is empty exactly when the task has no
+// related task, which is what selects the card's No related tasks line.
 type taskPageData struct {
 	Sprint        *taskSprintContext
 	Name          string
@@ -936,9 +937,9 @@ type taskPageData struct {
 }
 
 // taskRelationBlock is one block of the task page's Relationships card: its label
-// and the related tasks it lists, in the block's row order. An empty Tasks renders
-// the block's header, its count badge 0, and the None line (SPEC/WEB.md § Roadmap
-// Task Page, Relationships card).
+// and the related tasks it lists, in the block's row order. Tasks is never empty:
+// a block that lists no task is not formed, so it leaves no element in the card
+// (SPEC/WEB.md § Roadmap Task Page, Relationships card).
 type taskRelationBlock struct {
 	Label string
 	Tasks []db.RelatedTask
@@ -1065,8 +1066,7 @@ func readTask(ctx context.Context, src taskPageSource, name string, id int) (tas
 	}, nil
 }
 
-// newTaskRelationBlocks forms the three blocks of the Relationships card in
-// memory from the one related-tasks read (SPEC/WEB.md § Roadmap Task Page,
+// newTaskRelationBlocks forms the blocks of the Relationships card in memory from the one related-tasks read (SPEC/WEB.md § Roadmap Task Page,
 // Relationships card; SPEC/DATABASE.md § List the Related Tasks of One Task):
 //
 //   - Blocks: the tasks of the task's blocks field, in the order the field lists
@@ -1076,8 +1076,10 @@ func readTask(ctx context.Context, src taskPageSource, name string, id int) (tas
 //   - Sub-tasks: the related rows whose parent is the task, in the read's id
 //     ascending order, so a subtask of a subtask, never returned, is never listed.
 //
-// A related task belongs to every block it qualifies for. An id of either field
-// with no related row is reported as errTaskRelationsInconsistent.
+// A related task belongs to every block it qualifies for. Only the blocks that
+// list at least one task are returned, in the order above, so a task with no
+// related task yields none. An id of either field with no related row is
+// reported as errTaskRelationsInconsistent.
 func newTaskRelationBlocks(task *models.Task, related []db.RelatedTask) ([]taskRelationBlock, error) {
 	byID := make(map[int]int, len(related))
 	var subtasks []db.RelatedTask
@@ -1112,11 +1114,17 @@ func newTaskRelationBlocks(task *models.Task, related []db.RelatedTask) ([]taskR
 		return nil, err
 	}
 
-	return []taskRelationBlock{
+	out := make([]taskRelationBlock, 0, 3)
+	for _, b := range [...]taskRelationBlock{
 		{Label: "Blocks", Tasks: blocks},
 		{Label: "Depends", Tasks: depends},
 		{Label: "Sub-tasks", Tasks: subtasks},
-	}, nil
+	} {
+		if len(b.Tasks) > 0 {
+			out = append(out, b)
+		}
+	}
+	return out, nil
 }
 
 // readTaskSprintContext reads the sprint a task belongs to and its member tasks,
