@@ -306,6 +306,34 @@ func graphWriteConflict() error {
 		"and spread concurrent writes across distinct nodes.", utils.ErrGraphEngine, backoff.Total())
 }
 
+// graphBatchedWrite is the published line for a statement that commits in
+// batches — `CALL { ... } IN TRANSACTIONS` — and stopped before completing
+// (SPEC/COMMANDS.md § Client Error Cases, the two batched-statement rows).
+//
+// Two lines, selected by one fact: whether the engine's diagnostic states how
+// many batches remain committed. committed is that number as internal/graphclient
+// read it from the diagnostic, or negative when the diagnostic does not state it;
+// the number is never inferred here, so the first line can only ever carry a
+// number the engine reported (SPEC/GRAPH.md § Error Handling and Exit Codes,
+// rule 13).
+//
+// Unlike every other engine line it does NOT claim that nothing was written: the
+// committed batches outlive the failure by design (rule 9). Its remedy is the
+// opposite of the conflict line's — read the graph back before running the
+// statement again — because a re-run would apply the committed batches a second
+// time. The engine's diagnostic ends the line, because for most causes its only
+// content is the server session to look up in the server's diagnostics.
+func graphBatchedWrite(committed int64, diagnostic string) error {
+	if committed < 0 {
+		return fmt.Errorf("%w: graph batched write stopped before completing and was not retried; "+
+			"some batches may have been committed before the failure, and their number is unknown. "+
+			"Read the graph back before running the statement again: %s", utils.ErrGraphEngine, diagnostic)
+	}
+	return fmt.Errorf("%w: graph batched write stopped before completing and was not retried; "+
+		"%d batch(es) committed before the failure remain committed. Read the graph back before "+
+		"running the statement again: %s", utils.ErrGraphEngine, committed, diagnostic)
+}
+
 // graphServerSilent is the published line for a server that stayed connected and
 // did not answer inside the caller's backstop deadline.
 //
@@ -433,6 +461,15 @@ func graphServerFailure(socket string, err error) error {
 		// truthful one: the server's typed failure reports a statement its own
 		// deadline cut.
 		return graphStatementError(budget, "graph query failed", context.DeadlineExceeded)
+	case graphclient.FailureBatched:
+		// A batched statement that stopped, selected by the failure code the
+		// engine's server gives it and by nothing else. The server gives that
+		// code ahead of the budget, conflict and field-length codes, so a batch
+		// that meets any of those conditions arrives here, and the three lines
+		// that say nothing
+		// was written are never written for it (SPEC/GRAPH.md § Error Handling
+		// and Exit Codes, rule 13).
+		return graphBatchedWrite(sendErr.Committed, sendErr.Diagnostic)
 	case graphclient.FailureFieldTooLong:
 		// The published field-length line, selected by the failure code the
 		// engine's server gives the refusal, as the conflict and the budget lines

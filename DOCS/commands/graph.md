@@ -90,7 +90,7 @@ Every class of statement runs through this one subcommand:
 - a **read**, such as `MATCH ... RETURN`, including variable-length traversals like `-[*1..3]-`;
 - a **write**, such as `CREATE`, `MERGE`, `SET` or `REMOVE`;
 - a **deletion**, such as `DELETE` or `DETACH DELETE`;
-- **schema DDL** — `CREATE INDEX`, `DROP INDEX`, `CREATE CONSTRAINT`, `DROP CONSTRAINT`;
+- **schema DDL** — `CREATE INDEX` (over a node property or a relationship property), `CREATE LOOKUP INDEX`, `DROP INDEX`, `CREATE CONSTRAINT`, `DROP CONSTRAINT`;
 - **schema introspection** — `SHOW INDEXES`, `SHOW INDEX`, `SHOW CONSTRAINTS`, `SHOW CONSTRAINT`, each with an optional `YIELD` / `WHERE` / `RETURN` projection tail.
 
 **It requires a server.** `client` resolves `~/.roadmaps/<name>/graph.sock`, or the `--socket` path when one is given, and with nothing listening there it fails with exit code `1` and writes nothing to stdout. It does **not** open the store, and no subcommand does. Start a server with `rmp graph serve -r <roadmap>` and leave it running — it is long-lived, so run it in the background or in another terminal, and wait for its `{"socket": ...}` line before sending a statement. A result from this command is therefore evidence that a server ran the statement, and a failure is evidence that none was reached; neither is a defect.
@@ -102,6 +102,8 @@ Every class of statement runs through this one subcommand:
 These are figures for the **command-line boundary**, and their origin can be checked: `tests/test_65_graph_server_client_e2e.py`, class `TestHotNodeContention`, which asserts acceptance criterion 54 of `SPEC/GRAPH.md` (rmp task #384), records the 1 of 28,800 and the two fixed-ladder ranges; commit `7d8f6d5` records the 0 of 7,040; and `SPEC/IMPLEMENTATION.md § Retry Logic` records why the twenty-attempt cap was rejected. The **0.33% of 6,000** figure under [Concurrency inside a server](#concurrency-inside-a-server) is a different measurement and is not a predecessor of these: it was taken before the retry had its full-jitter shape, it varies the number of nodes written rather than the delay shape, and it establishes where the failure lives — one hot node — rather than how often it occurs today.
 
 **A field the statement writes may be too long for the store's durable formats.** The engine refuses such a statement, nothing is written and the invocation exits 1 with a line of its own; a field short enough to commit and too long to fold into a snapshot commits and then refuses every checkpoint of that graph. See [How long a field may be](#how-long-a-field-may-be).
+
+**A statement written with `CALL { ... } IN TRANSACTIONS` is not atomic.** Each batch commits as a transaction of its own before the next one starts, so a failure in a batch rolls back that batch only and stops the statement: every batch committed before it stays committed and durable. It is the one failure after which the graph is not as the statement found it. **Such a failure is never retried** — not even when the batch lost a serialisation conflict — because a retry would apply the committed batches a second time. The invocation exits 1 with one of two lines of its own, listed under [Socket failure lines](#socket-failure-lines), and never with a line that says nothing was written: a batch that exhausts the time budget, loses a conflict or writes a field too long for the store arrives on a batched line as well. The remedy is to read the graph back before running the statement again.
 
 **Usage:** `rmp graph client -r <roadmap> [--query <cypher>] [--socket <path>]`
 
@@ -117,7 +119,20 @@ These are figures for the **command-line boundary**, and their origin can be che
 
 A statement that **changed** the graph adds one further member to whichever of those two shapes it produced: `counters`, naming what it changed. A statement that changed nothing carries no such member and produces exactly the bytes it produced before the member existed. See [What a statement changed](#what-a-statement-changed-the-counters-member).
 
-**The web interface reads the same values and renders them differently.** The graph data endpoint reaches a server through the same client code, and node and relationship values cross one shared mapping, so what the engine said is what both surfaces carry. What differs is the document around those values: this subcommand publishes the two shapes above, while the graph data endpoint publishes a `{nodes, edges}` view of its own and carries no `columns`, no `rows`, no `counters` and no plan member at all. A caller that wants any of those reads them here.
+**A point is printed as a JSON object**, wherever it appears — a result cell, a property inside a node or relationship, or an element of a list. Its members are, in this order, `srid`, the identifier of the point's coordinate reference system, as an integer; `x`, the x coordinate or the longitude; and `y`, the y coordinate or the latitude. A three-dimensional point adds a fourth member, `z`, the z coordinate or the height; a two-dimensional point carries no `z` member at all, never `"z": null` and never `"z": 0`, so the dimension is read from the presence of `z`. Each coordinate is written as any float is: a whole-number coordinate carries no decimal point, and a coordinate the engine reports as not finite (NaN or an infinity) is written as `null`.
+
+```bash
+rmp graph client -r backend-platform --query "RETURN point({x: 1.5, y: -2}) AS p"
+# {"columns": ["p"], "rows": [[{"srid": 7203, "x": 1.5, "y": -2}]]}
+
+rmp graph client -r backend-platform \
+  --query "RETURN point({longitude: 12.5, latitude: 55.25, height: 30}) AS p"
+# {"columns": ["p"], "rows": [[{"srid": 4979, "x": 12.5, "y": 55.25, "z": 30}]]}
+```
+
+A result cell holding a map with the same members, such as `{srid: 7203, x: 1.5, y: -2}`, prints exactly the same JSON, and nothing in the output separates the two. Inside a `properties` object they cannot meet, because a stored property is never a map, so an object found there is a point.
+
+**The web interface reads the same values and renders them differently.** The graph data endpoint reaches a server through the same client code, and node and relationship values cross one shared mapping, so what the engine said is what both surfaces carry: a point stored as a property reaches the graph data endpoint as the same point object. What differs is the document around those values: this subcommand publishes the two shapes above, while the graph data endpoint publishes a `{nodes, edges}` view of its own and carries no `columns`, no `rows`, no `counters` and no plan member at all. A caller that wants any of those reads them here.
 
 **Examples:**
 ```bash
@@ -311,9 +326,21 @@ Error: graph engine error: graph query exceeded the 5s statement time budget; no
 Error: graph engine error: graph write conflict: another writer committed first on every attempt within the 2.5s retry budget; nothing was written. The statement is valid — run it again, and spread concurrent writes across distinct nodes.
 ```
 
-The first says to change the statement; the second says to run the same statement again. Everything else the engine refuses arrives on the general line, `Error: graph engine error: graph query failed: <engine diagnostic>`.
+The first says to change the statement; the second says to run the same statement again. Everything else the engine refuses arrives on the general line, `Error: graph engine error: graph query failed: <engine diagnostic>`, except a field too long for the store, which has the line given under [How long a field may be](#how-long-a-field-may-be), and a statement that commits in batches, which has the two lines below.
 
 Both lines say that nothing was written, which is what the engine's transaction guarantees for the graph's content: a failed statement leaves every node, relationship, property, label, index and constraint as it found them, including one that had created a relationship between two nodes already joined in the same direction. What a failed or cut statement that had created nodes can leave behind is the engine's reservations of node identifiers in the write-ahead log, which change none of those.
+
+A statement written with `CALL { ... } IN TRANSACTIONS` is the exception, and neither of those lines is ever written for it. Its batches commit one by one, so when a batch fails, the batches committed before it remain committed, and the statement is not retried. It exits 1 with one of two lines, chosen by one fact: whether the engine's diagnostic states how many batches remain committed. `N` is that number, read from the diagnostic and from nothing else, so the first line never carries a number the engine did not report; when the diagnostic does not state it, the second line is written:
+
+```
+Error: graph engine error: graph batched write stopped before completing and was not retried; N batch(es) committed before the failure remain committed. Read the graph back before running the statement again: <engine diagnostic>
+```
+
+```
+Error: graph engine error: graph batched write stopped before completing and was not retried; some batches may have been committed before the failure, and their number is unknown. Read the graph back before running the statement again: <engine diagnostic>
+```
+
+Both are hybrid lines: `rmp` fixes everything up to and including `Read the graph back before running the statement again: `, and the engine's diagnostic ends the line, because for most causes its only content is the server session to look up in the server's diagnostics. Both are selected by the failure code the engine's server gives a batched statement that stopped, and never by the diagnostic's text. That code takes precedence over the cause of the failure, so a batch that exhausts the time budget, loses a serialisation conflict or writes a field too long for the store arrives here, and never on a line that says nothing was written. Their remedy is the opposite of the conflict line's: read the graph back before running the statement again, because running it unchanged applies the committed batches a second time.
 
 ## The Withdrawn Subcommand Names
 
@@ -343,7 +370,7 @@ The surface is the engine's own Cypher, not a Groadmap verb. There is no `index`
 
 Groadmap declares no schema object of its own. No `rmp` command creates, drops, or requires an index or a constraint as a side effect of anything else it does, so every schema object in a graph is one its owner asked for. A graph that has never been given one is fully functional: an index is an optimisation you may choose, and a constraint is an integrity rule you may choose.
 
-An index and a constraint each cover exactly one node property. The engine supports neither a composite (multi-property) form nor a form over a relationship property, and a constraint is either a uniqueness rule (`IS UNIQUE`) or a presence rule (`IS NOT NULL`).
+An index covers at most one property, and a constraint exactly one node property. A property index covers one property of the nodes carrying one label, or one property of the relationships of one type; a lookup index covers no property and indexes relationships by their type. The engine supports no composite (multi-property) index or constraint, no constraint over a relationship, no key constraint, and no lookup index over nodes. A constraint is a uniqueness rule (`IS UNIQUE`), a presence rule (`IS NOT NULL`), or a property-type rule (`IS :: <TYPE>`, also written `IS TYPED <TYPE>`), which requires every node carrying the label that holds the property to hold a value of the declared type and does not require the property to be present. Each of the three is enforced on every later write as well as on the data present when it is created.
 
 Every statement in this section is sent to a running server, like every other statement.
 
@@ -369,18 +396,35 @@ rmp graph client -r backend-platform \
 rmp graph client -r backend-platform \
   --query "CREATE INDEX spec_ord FOR (n:Spec) ON (n.ord) OPTIONS {indexType: 'btree'}"
 
-# A uniqueness constraint, and a presence constraint
+# A bit-sliced index over an integer node property, also through OPTIONS
+rmp graph client -r backend-platform \
+  --query "CREATE INDEX spec_ord_bsi FOR (n:Spec) ON (n.ord) OPTIONS {indexType: 'bsi'}"
+
+# An index on one property of the relationships of one type. Unnamed, it
+# registers as depends_on_weight_rel_hash; the pattern may also be written with
+# a direction, ()-[r:DEPENDS_ON]->() or ()<-[r:DEPENDS_ON]-()
+rmp graph client -r backend-platform \
+  --query "CREATE INDEX dep_weight FOR ()-[r:DEPENDS_ON]-() ON (r.weight)"
+
+# A lookup index of relationships by their type. Unnamed, it registers as
+# rel_type_lookup
+rmp graph client -r backend-platform \
+  --query "CREATE LOOKUP INDEX rel_types FOR ()-[r]-() ON EACH type(r)"
+
+# A uniqueness constraint, a presence constraint, and a property-type constraint
 rmp graph client -r backend-platform \
   --query "CREATE CONSTRAINT spec_key_uq FOR (n:Spec) REQUIRE n.key IS UNIQUE"
 rmp graph client -r backend-platform \
   --query "CREATE CONSTRAINT spec_key_req IF NOT EXISTS FOR (n:Spec) REQUIRE n.key IS NOT NULL"
+rmp graph client -r backend-platform \
+  --query "CREATE CONSTRAINT spec_ord_int FOR (n:Spec) REQUIRE n.ord IS :: INTEGER"
 ```
 
 Each of these statements produces no result columns, so on success it outputs `{"ok": true}` and exits 0, carrying `"indexesAdded": 1` or `"constraintsAdded": 1` under `counters`. An `IF NOT EXISTS` form whose object is already registered changes nothing and outputs `{"ok": true}` alone.
 
-A `CREATE INDEX` back-fills the new index from the data already in the graph. A `CREATE CONSTRAINT` validates the data already in the graph first and registers the constraint only if it passes; a uniqueness rule over a property that already holds a repeated value, or a presence rule over a property some node lacks, is refused with exit code 1 and nothing is registered. That is why the presence constraint above names `key`, which every node in these examples carries, rather than an optional property.
+A `CREATE INDEX` back-fills the new index from the data already in the graph. A `CREATE CONSTRAINT` validates the data already in the graph first and registers the constraint only if it passes; a uniqueness rule over a property that already holds a repeated value, a presence rule over a property some node lacks, or a property-type rule over a property some node already holds with a value of another type, is refused with exit code 1 and nothing is registered. Once registered, a property-type constraint refuses a later write of a value of another type with exit code 1, and accepts a node that does not hold the property at all. That is why the presence constraint above names `key`, which every node in these examples carries, rather than an optional property.
 
-Index kinds are the engine's own vocabulary — `hash` by default, `btree` through `OPTIONS` — and not the index kinds of another Cypher implementation. A statement written against another implementation's vocabulary is refused by the engine.
+Index kinds are the engine's own vocabulary — `hash` by default, `btree` and `bsi` (bit-sliced, over an integer node property only) through `OPTIONS`, and `lookup` through its own statement form — and not the index kinds of another Cypher implementation. A statement written against another implementation's vocabulary is refused by the engine.
 
 **Dropping an index or a constraint**
 
@@ -411,7 +455,7 @@ rmp graph client -r backend-platform --query "SHOW CONSTRAINT"
 rmp graph client -r backend-platform --query "SHOW INDEXES YIELD name, type"
 ```
 
-`SHOW INDEXES` and `SHOW CONSTRAINTS` are the authoritative report of what a schema object is called, and are how you learn a derived name. A listing is ordered deterministically, so two invocations against an unchanged graph produce the same rows in the same order. A uniqueness constraint also registers an index of its own, under a name the engine derives, so a listing after one shows more than the indexes you asked for.
+`SHOW INDEXES` and `SHOW CONSTRAINTS` are the authoritative report of what a schema object is called, and are how you learn a derived name. A listing is ordered deterministically, so two invocations against an unchanged graph produce the same rows in the same order. A uniqueness constraint also registers an index of its own, under a name the engine derives, so a listing after one shows more than the indexes you asked for. `SHOW CONSTRAINTS` reports the type a property-type constraint requires in its `propertyType` column, and an unnamed constraint is registered under the lowercased label, the lowercased property and the rule, `type` for a property-type rule: an unnamed `IS :: STRING` constraint on `Spec.title` registers as `spec_title_type`.
 
 **Altering and recreating: two invocations, and not atomic**
 
@@ -451,7 +495,7 @@ A schema statement is refused by the **engine**, and the refusal arrives on the 
 |---------|-----------|-----------|
 | `CREATE INDEX` or `CREATE CONSTRAINT` whose object already exists, without `IF NOT EXISTS` | Engine | 1 |
 | `DROP INDEX` or `DROP CONSTRAINT` naming an object that does not exist, without `IF EXISTS` | Engine | 1 |
-| A definition the engine does not support — composite, over a relationship property, or a constraint kind it does not implement | Engine | 1 |
+| A definition the engine does not support — a composite index or constraint, a constraint over a relationship, a key constraint, a bit-sliced index over a relationship property, a lookup index over nodes, or a constraint kind it does not implement | Engine | 1 |
 | `CREATE CONSTRAINT` that the data already in the graph does not satisfy | Engine | 1 |
 | A `SHOW INDEX(ES)` / `SHOW CONSTRAINT(S)`, or a DDL form, whose keyword spacing routes it to the general Cypher grammar | Engine | 1 |
 
@@ -464,7 +508,7 @@ rmp graph client -r backend-platform --query "CREATE INDEX spec_key FOR (n:Spec)
 # Error: graph engine error: graph query failed: <engine diagnostic>
 ```
 
-**Every failure in the table arrives with the engine's own diagnostic**, because the engine's Bolt server classifies each as the caller's fault and forwards the message: a duplicate create names the object it could not add, a drop of an absent object names what it could not find, a spacing failure gives the parse position, a definition the engine does not support names the unsupported form, and a constraint the existing data does not satisfy — a uniqueness rule or a presence rule alike — names the rule and the property it failed on. Failures that the server does not forward are listed under [Through the server, some diagnostics are replaced](#through-the-server-some-diagnostics-are-replaced); no schema failure is among them.
+**Every failure in the table arrives with the engine's own diagnostic**, because the engine's Bolt server classifies each as the caller's fault and forwards the message: a duplicate create names the object it could not add, a drop of an absent object names what it could not find, a spacing failure gives the parse position, a definition the engine does not support names the unsupported form, and a constraint the existing data does not satisfy — a uniqueness rule, a presence rule or a property-type rule alike — names the rule and the property it failed on. Failures that the server does not forward are listed under [Through the server, some diagnostics are replaced](#through-the-server-some-diagnostics-are-replaced); no schema failure is among them.
 
 A failed schema statement leaves the schema as it was. No partial registration exists in any of these classes: the object is either registered or it is not.
 
@@ -960,7 +1004,7 @@ The `graph` command has no alias, and neither `serve` nor `client` has one.
 - The graph store is a directory (`~/.roadmaps/<name>/graph/`, mode `0700`, every directory below it `0700` and every file `0600` on Linux, macOS, FreeBSD and OpenBSD), not a single file, because GoGraph persists through an on-disk snapshot plus a write-ahead log, which is itself a control file and a directory of segments. A `graph-backup-<T>/` directory beside it is a copy taken before a format conversion, and is not part of the store. The server's socket sits beside it, at `~/.roadmaps/<name>/graph.sock`, and not inside it: the contents of `graph/` belong to the engine, and the socket exists only while a server runs — or after one was killed.
 - Graph operations never read from or write to the roadmap's SQLite `project.db`, and removing a roadmap (`rmp roadmap remove <name>`) deletes the graph along with the rest of the roadmap home directory.
 - **The server holds the store's advisory lock exclusively** for its whole lifetime, and no other process takes it. There is one lock mode because there is one execution path: Groadmap cannot know before running a statement whether it will write. Callers take no lock at all — the server holds it — and concurrency between them is resolved by the store's MVCC instead.
-- A statement that changes the graph runs inside a single transaction and persists durably before its result is reported. It also reports what it changed, under the `counters` member described in [What a statement changed](#what-a-statement-changed-the-counters-member); a statement that changed nothing carries no such member.
+- A statement that changes the graph runs inside a single transaction and persists durably before its result is reported. A statement written with `CALL { ... } IN TRANSACTIONS` is the exception: each of its batches commits as a transaction of its own, so it is not atomic (see [client](#client)). It also reports what it changed, under the `counters` member described in [What a statement changed](#what-a-statement-changed-the-counters-member); a statement that changed nothing carries no such member.
 - A statement whose transaction appended nothing to the write-ahead log leaves the store's `snapshot/` directory and every file of its write-ahead log — `wal`, `wal.control` and every segment under `wal.d/` — exactly as it found them, and makes no fold owed. A fold the server takes afterwards is owed to an earlier write, or to records it replayed at open, and not to that statement.
 - A schema statement is the one exception to that transaction: the server runs it through the engine's transactional entry point, and the engine recognises a schema statement there and executes it outside the transaction, because a schema change is not transactional in this engine. A schema statement that succeeds has taken effect and there is nothing to roll it back into. The next checkpoint's snapshot carries the registered schema.
 - The engine may attach advisory notifications to a result — a Cartesian-product warning on a disconnected multi-pattern `MATCH`, for example. Each is written to stderr as one plain-text line and changes neither the stdout output nor the exit code.
@@ -979,7 +1023,7 @@ Both subcommands follow these conventions:
 | Code | Meaning |
 |------|---------|
 | 0 | For `client`: the statement was sent to a server, ran, and its result was written. For `serve`: the server started, served, and was stopped by `SIGINT` or `SIGTERM` |
-| 1 | For `client`: no server is listening; a server could not be reached through the socket; the connection was lost or went unanswered after the statement was sent; the statement failed to parse or execute in the engine, a refused schema statement included; the statement exhausted the 5-second time budget; every attempt of the retry policy lost a serialisation conflict; a value the server returned could not be mapped onto the published result shape; or the statement was to come from standard input and reading that stream failed. For `serve`: `~/.roadmaps/` or the roadmap home could not be brought to mode `0700`; the graph store could not be created, opened or recovered, or an entry of it could not be brought to mode `0700` or `0600`; its lock could not be taken within the bounded wait; the socket could not be bound; or a live server already answers on the resolved socket. For both: a resolved socket path longer than the platform allows, whether derived from the roadmap or supplied through `--socket` |
+| 1 | For `client`: no server is listening; a server could not be reached through the socket; the connection was lost or went unanswered after the statement was sent; the statement failed to parse or execute in the engine, a refused schema statement included; the statement exhausted the 5-second time budget; every attempt of the retry policy lost a serialisation conflict; the statement committed in batches (`CALL { ... } IN TRANSACTIONS`) and stopped before completing, leaving the batches committed before the failure committed; a value the server returned could not be mapped onto the published result shape; or the statement was to come from standard input and reading that stream failed. For `serve`: `~/.roadmaps/` or the roadmap home could not be brought to mode `0700`; the graph store could not be created, opened or recovered, or an entry of it could not be brought to mode `0700` or `0600`; its lock could not be taken within the bounded wait; the socket could not be bound; or a live server already answers on the resolved socket. For both: a resolved socket path longer than the platform allows, whether derived from the roadmap or supplied through `--socket` |
 | 2 | No statement supplied (`--query` absent and stdin empty, or `--query` empty/whitespace); or `--socket` supplied with an empty value; or an unknown flag or a positional argument was supplied |
 | 3 | No roadmap selected (`-r` missing/required) |
 | 4 | Roadmap not found: the roadmap given via `-r` does not exist. A roadmap exists only when `~/.roadmaps/<name>/` is a directory that holds `project.db`, so a directory without `project.db`, or a regular file at that path, is refused the same way; `client` then probes no socket |
@@ -992,7 +1036,7 @@ Two of these are worth stating plainly, because a reader may expect otherwise.
 
 **A graceful stop of `rmp graph serve` is exit code `0`, not `130`.** `SIGINT` is an instruction to stop rather than an interruption of unfinished work, so the server drains, checkpoints and exits successfully. `rmp web`, the only other long-lived command, behaves the same way. A signal that arrives before the server has announced its socket is the ordinary interruption instead, and exits `130`.
 
-Two of the exit-1 causes have opposite remedies, which is why each carries a line of its own. A statement that exhausted the time budget is one to change: narrow it, or split it. A statement that lost every attempt of the retry policy is one to run again unchanged, and to spread across distinct nodes if the contention persists.
+Three of the exit-1 causes have distinct remedies, which is why each carries a line of its own. A statement that exhausted the time budget is one to change: narrow it, or split it. A statement that lost every attempt of the retry policy is one to run again unchanged, and to spread across distinct nodes if the contention persists. A statement that committed in batches and stopped is one not to run again unchanged: `rmp` did not retry it, the batches committed before the failure remain committed, and the graph must be read back first, because running it unchanged applies those batches a second time.
 
 ### Exit code 6 has exactly two causes
 

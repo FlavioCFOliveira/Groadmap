@@ -309,7 +309,7 @@ class TestGraphSchemaStatements(SchemaTestBase):
 
         listing = self.ok("SHOW CONSTRAINTS")
         assert listing["columns"] == [
-            "name", "type", "entityType", "labelsOrTypes", "properties",
+            "name", "type", "entityType", "labelsOrTypes", "properties", "propertyType",
         ], f"AC32: unexpected SHOW CONSTRAINTS columns: {listing['columns']!r}"
         assert [row[0] for row in listing["rows"]] == ["spec_key_uq"], (
             f"AC32/AC33: SHOW CONSTRAINTS must report the constraint created "
@@ -325,6 +325,63 @@ class TestGraphSchemaStatements(SchemaTestBase):
         assert self.schema_names("SHOW CONSTRAINTS") == [], (
             "AC32/AC33: a dropped constraint must not come back when the store is "
             "checkpointed and reopened")
+
+    def test_ac32_every_further_schema_form_succeeds_is_listed_and_drops(self):
+        """AC32's further forms: an index over a relationship property, a lookup
+        index of relationships by type, a bit-sliced index over an integer node
+        property, and a property-type constraint. Each prints {"ok": true},
+        exits 0, is reported by SHOW INDEXES or SHOW CONSTRAINTS under its name,
+        and is gone after its DROP.
+        """
+        indexes = (
+            ("CREATE INDEX dep_weight FOR ()-[r:DEPENDS_ON]-() ON (r.weight)", "dep_weight"),
+            ("CREATE LOOKUP INDEX rel_types FOR ()-[r]-() ON EACH type(r)", "rel_types"),
+            ("CREATE INDEX spec_ord_bsi FOR (n:Spec) ON (n.ord) OPTIONS {indexType: 'bsi'}", "spec_ord_bsi"),
+        )
+        for statement, name in indexes:
+            assert_graph_write_shape(
+                self.ok(statement), f"AC32: {statement}", {"indexesAdded": 1})
+            assert name in self.schema_names(), (
+                f"AC32: SHOW INDEXES must report {name!r} after {statement!r}; got "
+                f"{self.schema_names()!r}")
+
+        statement = "CREATE CONSTRAINT spec_ord_int FOR (n:Spec) REQUIRE n.ord IS :: INTEGER"
+        assert_graph_write_shape(self.ok(statement), f"AC32: {statement}", {"constraintsAdded": 1})
+        listing = self.ok("SHOW CONSTRAINTS")
+        rows = {row[0]: dict(zip(listing["columns"], row)) for row in listing["rows"]}
+        assert "spec_ord_int" in rows, (
+            f"AC32: SHOW CONSTRAINTS must report spec_ord_int; got {listing['rows']!r}")
+        assert rows["spec_ord_int"]["propertyType"] == "INTEGER", (
+            f"AC32: the spec_ord_int row must carry INTEGER in its propertyType column; got "
+            f"{rows['spec_ord_int']!r}")
+
+        # The property-type constraint is ENFORCED, not merely listed: a value of
+        # another type is refused and leaves nothing behind, while a value of the
+        # declared type and a node that holds no ord at all are both accepted.
+        code, stdout, stderr = self.run("CREATE (:Spec {ord: 'first'})")
+        assert code == EXIT_ENGINE, (
+            f"AC32: a string ord must be refused by the property-type constraint with exit "
+            f"{EXIT_ENGINE}; exit={code} stdout={stdout!r} stderr={stderr!r}")
+        assert self.ok("MATCH (n:Spec) WHERE n.ord = 'first' RETURN count(n)")["rows"][0][0] == 0, (
+            "AC32: the refused write must leave no node behind")
+        assert_graph_write_shape(
+            self.ok("CREATE (:Spec {ord: 7})"), "AC32: an integer ord is accepted",
+            {"nodesCreated": 1, "propertiesWritten": 1, "labelsAdded": 1})
+        assert_graph_write_shape(
+            self.ok("CREATE (:Spec {key: 'no-ord'})"),
+            "AC32: a node that holds no ord is accepted: the rule does not require presence",
+            {"nodesCreated": 1, "propertiesWritten": 1, "labelsAdded": 1})
+
+        for _statement, name in indexes:
+            assert_graph_write_shape(
+                self.ok(f"DROP INDEX {name}"), f"AC32: DROP INDEX {name}", {"indexesRemoved": 1})
+            assert name not in self.schema_names(), (
+                f"AC32: {name!r} must be gone from SHOW INDEXES after its DROP")
+        assert_graph_write_shape(
+            self.ok("DROP CONSTRAINT spec_ord_int"), "AC32: DROP CONSTRAINT spec_ord_int",
+            {"constraintsRemoved": 1})
+        assert self.schema_names("SHOW CONSTRAINTS") == [], (
+            "AC32: spec_ord_int must be gone from SHOW CONSTRAINTS after its DROP")
 
     # ---- AC33: the schema survives the checkpoint, and a constraint is
     #            still ENFORCED afterwards ---------------------------------
@@ -716,19 +773,29 @@ class TestGraphSchemaFailureClasses(SchemaTestBase):
             f"AC37: got {self.schema_names()!r}")
 
     def test_ac68_unsupported_definitions_are_engine_failures(self):
-        """Definitions the engine does not support: a composite index, an index
-        over a relationship property, a composite constraint, and a constraint of
-        a kind the engine does not implement (`IS KEY`).
+        """Definitions the engine does not support: a composite index, a
+        constraint over a relationship, a bit-sliced index over a relationship
+        property, a lookup index over nodes, a composite constraint, and a
+        constraint of a kind the engine does not implement (`IS KEY`).
 
         Each fails in the engine with exit code 1, registers nothing, and carries
         the engine's own diagnostic for the refusal rather than the generic text
-        naming only a session (AC37). The diagnostic is asserted to name the
-        object the statement named, and to be nothing more specific: its wording
-        is the engine's.
+        naming only a session (AC37). The diagnostic is asserted to name what the
+        statement named -- the object, or for the unnamed lookup index the
+        statement form -- and to be nothing more specific: its wording is the
+        engine's.
+
+        An index over a relationship property is NOT among them: the pinned
+        engine accepts it, and AC37 requires it to succeed, exit 0 and be
+        reported by SHOW INDEXES.
         """
         for query, name in (
             ("CREATE INDEX spec_ck FOR (n:Spec) ON (n.key, n.title)", "spec_ck"),
-            ("CREATE INDEX rel_since FOR ()-[e:DEPENDS_ON]-() ON (e.since)", "rel_since"),
+            ("CREATE CONSTRAINT dep_weight_uq FOR ()-[r:DEPENDS_ON]-() REQUIRE r.weight IS UNIQUE",
+             "dep_weight_uq"),
+            ("CREATE INDEX dep_weight_bsi FOR ()-[r:DEPENDS_ON]-() ON (r.weight) "
+             "OPTIONS {indexType: 'bsi'}", "dep_weight_bsi"),
+            ("CREATE LOOKUP INDEX FOR (n) ON EACH labels(n)", "LOOKUP"),
             ("CREATE CONSTRAINT spec_nk FOR (n:Spec) REQUIRE (n.key, n.title) IS UNIQUE", "spec_nk"),
             ("CREATE CONSTRAINT spec_node_key FOR (n:Spec) REQUIRE n.key IS KEY", "spec_node_key"),
         ):
@@ -736,12 +803,19 @@ class TestGraphSchemaFailureClasses(SchemaTestBase):
         assert self.schema_names() == [] and self.schema_names("SHOW CONSTRAINTS") == [], (
             "AC37: a refused definition registers nothing")
 
+        result = self.ok("CREATE INDEX dep_weight FOR ()-[r:DEPENDS_ON]-() ON (r.weight)")
+        assert_graph_write_shape(
+            result, "AC37: an index over a relationship property succeeds", {"indexesAdded": 1})
+        assert self.schema_names() == ["dep_weight"], (
+            f"AC37: SHOW INDEXES must report the relationship-property index; got "
+            f"{self.schema_names()!r}")
+
     def test_ac68_a_constraint_the_data_does_not_satisfy_registers_nothing(self):
         """The engine validates the graph's current data before registering a
         constraint. Groadmap's obligation is to surface that diagnostic intact,
         so the caller learns WHICH rule failed and on WHICH property -- for a
-        uniqueness rule and for a presence rule alike (SPEC/GRAPH.md "Schema
-        Failure Classes", rule 3; AC37).
+        uniqueness rule, a presence rule and a property-type rule alike
+        (SPEC/GRAPH.md "Schema Failure Classes", rule 3; AC37).
         """
         self.ok("CREATE (:Spec {key:'user-authentication', ord:9})")
 
@@ -757,6 +831,14 @@ class TestGraphSchemaFailureClasses(SchemaTestBase):
             "NOT NULL", "status")
         assert self.schema_names("SHOW CONSTRAINTS") == [], (
             "AC37: nothing is registered when the presence validation fails")
+
+        # And property-type rules, on a property some node already holds with a
+        # value of another type: every Spec's key is a string.
+        self.refused_with_diagnostic(
+            "CREATE CONSTRAINT spec_key_int FOR (n:Spec) REQUIRE n.key IS :: INTEGER",
+            "INTEGER", "key")
+        assert self.schema_names("SHOW CONSTRAINTS") == [], (
+            "AC37: nothing is registered when the property-type validation fails")
 
     def test_the_retired_subcommand_names_are_the_other_exit_code(self):
         """What used to distinguish the engine's 1 from a Groadmap refusal's 6.

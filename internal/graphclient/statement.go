@@ -46,6 +46,8 @@ import (
 	"math"
 	"net"
 	"os"
+	"regexp"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -54,6 +56,7 @@ import (
 	"github.com/FlavioCFOliveira/GoGraph/cypher/exec"
 	"github.com/FlavioCFOliveira/GoGraph/cypher/expr"
 	"github.com/FlavioCFOliveira/Groadmap/internal/backoff"
+	"github.com/FlavioCFOliveira/Groadmap/internal/graphjson"
 	"github.com/FlavioCFOliveira/Groadmap/internal/graphlock"
 )
 
@@ -90,6 +93,43 @@ const (
 	overLongNameCode  = "Neo.ClientError.Schema.TokenLengthError"
 	overLongFieldCode = "Neo.ClientError.Data.DataUnsupportedByStoreFormat"
 )
+
+// batchedCode is the engine's code for a statement that commits in batches —
+// `CALL { ... } IN TRANSACTIONS` — and stopped before completing. Each batch
+// commits as a transaction of its own, so the batches before the failing one
+// remain committed (SPEC/GRAPH.md § Error Handling and Exit Codes, rule 13).
+//
+// The engine's server classifies this condition AHEAD of its cause
+// (bolt/server/errors.go, FailureCode): a batch that loses a serialisation
+// conflict, exhausts the statement budget or writes a field too long for a
+// durable format arrives under this code and under none of theirs. It is never
+// the conflict code, so the retry policy never engages, and nothing here may
+// retry it on any other ground: a retry would apply the committed batches a
+// second time.
+//
+// It is the whole of the recognition. The diagnostic's text decides only which
+// of the two published lines is written, never whether this class is selected.
+const batchedCode = "Neo.DatabaseError.Statement.ExecutionFailed"
+
+// committedBatchesPattern reads the number of batches that remain committed out
+// of the engine's own description of a batched statement that stopped
+// (GoGraph cypher/in_transactions.go, InTransactionsError.Error):
+//
+//	cypher: CALL { … } IN TRANSACTIONS failed in batch 3, which was rolled back; 2 earlier batch(es) remain committed: <cause>
+//	cypher: CALL { … } IN TRANSACTIONS failed after the last batch; 4 earlier batch(es) remain committed: <cause>
+//
+// The engine's server forwards that description for some causes only, a lost
+// serialisation conflict among them, and the generic text naming a session for
+// the others (bolt/server/session.go, sanitiseErr). The pattern is written
+// against the whole of the engine's fixed wording up to the number, so a
+// reworded description withholds the number — the unknown-count line is written
+// instead — and can never make the client report a wrong one
+// (SPEC/GRAPH.md § Error Handling and Exit Codes, rule 13). The leftmost match
+// is the engine's own prefix: the cause, which may carry text a caller wrote,
+// follows it.
+var committedBatchesPattern = regexp.MustCompile(
+	`CALL \{ … \} IN TRANSACTIONS failed (?:after the last batch|in batch [0-9]+, which was rolled back); ` +
+		`([0-9]+) earlier batch\(es\) remain committed: `)
 
 // userAgent identifies this client in the HELLO metadata. The server logs it and
 // nothing branches on it.
@@ -168,6 +208,17 @@ const (
 	// (SPEC/GRAPH.md § Field Length Limits, rules 2, 3 and 13).
 	FailureFieldTooLong
 
+	// FailureBatched is a statement that commits in batches —
+	// `CALL { ... } IN TRANSACTIONS` — and stopped before completing,
+	// recognised by the one failure code the engine's server gives that
+	// condition. The batches committed before the failure REMAIN committed, so
+	// it is the one failure after which the graph is not as the statement found
+	// it, and it is never retried (SPEC/GRAPH.md § Error Handling and Exit
+	// Codes, rule 13). [SendError.Committed] carries the number of committed
+	// batches when the engine's diagnostic states it, and is -1 when it does
+	// not.
+	FailureBatched
+
 	// FailureMapping is a value the server returned that cannot be represented in
 	// the published result shape. It fails the statement rather than substituting
 	// a placeholder, so that a caller never reads a result that is quietly not
@@ -188,8 +239,14 @@ type SendError struct {
 	Socket     string
 	Code       string
 	Diagnostic string
-	Kind       Failure
-	retriable  bool
+	// Committed is, for FailureBatched, the number of batches that remain
+	// committed as the engine's diagnostic states it, and -1 when the
+	// diagnostic does not state it. It is never inferred: a number the engine
+	// did not report is not one this field may carry. It is 0 and meaningless
+	// for every other kind.
+	Committed int64
+	Kind      Failure
+	retriable bool
 }
 
 // Error renders the failure for a diagnostic. It is deliberately NOT one of the
@@ -209,6 +266,8 @@ func (e *SendError) Error() string {
 		return "statement cut by the server's time budget: " + e.Diagnostic
 	case FailureFieldTooLong:
 		return "field too long for the store's durable format: " + e.Code + ": " + e.Diagnostic
+	case FailureBatched:
+		return "batched statement stopped before completing: " + e.Code + ": " + e.Diagnostic
 	case FailureMapping:
 		return "cannot represent a value the server returned: " + e.Diagnostic
 	default:
@@ -673,6 +732,16 @@ func (s *session) responseFailure(ctx context.Context, response any) error {
 			// (SPEC/GRAPH.md § Server Resolution, rule 8).
 			retriable: ctx.Err() == nil,
 		}
+	case batchedCode:
+		// A batched statement that stopped. Not retriable on any ground: the
+		// batches before the failing one are committed, and a re-send would
+		// apply them again. The count is read from the diagnostic and from
+		// nothing else (SPEC/GRAPH.md § Error Handling and Exit Codes, rule 13).
+		return &SendError{
+			Kind: FailureBatched, Socket: s.socket,
+			Code: failure.Code, Diagnostic: failure.Message,
+			Committed: committedBatches(failure.Message),
+		}
 	case overLongNameCode, overLongFieldCode:
 		// The engine refused the field before the statement changed anything and
 		// rolled the transaction back, so nothing was written; its diagnostic,
@@ -687,6 +756,22 @@ func (s *session) responseFailure(ctx context.Context, response any) error {
 			Code: failure.Code, Diagnostic: failure.Message,
 		}
 	}
+}
+
+// committedBatches returns the number of batches the engine's diagnostic states
+// remain committed, or -1 when the diagnostic does not state it in the form
+// committedBatchesPattern reads — including a number too large to hold, which
+// no engine reports and which this function declines to guess at.
+func committedBatches(diagnostic string) int64 {
+	m := committedBatchesPattern.FindStringSubmatch(diagnostic)
+	if m == nil {
+		return -1
+	}
+	n, err := strconv.ParseInt(m[1], 10, 64)
+	if err != nil {
+		return -1
+	}
+	return n
 }
 
 // write frames and sends one request message.
@@ -809,6 +894,8 @@ const (
 	tagLegacyDateTimeOff   byte = 0x46 // 'F' [local epoch second, nanosecond, zone offset seconds]
 	tagLegacyDateTimeZone  byte = 0x66 // 'f' [local epoch second, nanosecond, zone id]
 	tagDuration            byte = 0x45 // 'E' [months, days, seconds, nanoseconds]
+	tagPoint2D             byte = 0x58 // 'X' [srid, x, y]
+	tagPoint3D             byte = 0x59 // 'Y' [srid, x, y, z]
 )
 
 // errUnrepresentable is the class every failure of the protocol-to-value mapping
@@ -937,6 +1024,8 @@ func toStructValue(s packstream.Struct) (expr.Value, error) {
 		return toZonedDateTimeValue(s, s.Tag == tagLegacyDateTimeZone)
 	case tagDuration:
 		return toDurationValue(s)
+	case tagPoint2D, tagPoint3D:
+		return toPointValue(s)
 	default:
 		return nil, fmt.Errorf("unsupported protocol structure tag 0x%02X: %w", s.Tag, errUnrepresentable)
 	}
@@ -1211,6 +1300,53 @@ func toDurationValue(s packstream.Struct) (expr.DurationValue, error) {
 		return expr.DurationValue{}, err
 	}
 	return expr.DurationValue{Months: months, Days: days, Seconds: seconds, Nanos: nanos}, nil
+}
+
+// toPointValue maps the 'X' (two-dimensional) and 'Y' (three-dimensional)
+// structures onto the engine's point.
+//
+// The engine writes a point as 'Y' exactly when its coordinate reference system
+// is three-dimensional, and as 'X' otherwise (GoGraph bolt/server/session.go),
+// and the published object carries a z member by the same rule
+// (internal/graphjson). A structure whose tag disagrees with its SRID is
+// therefore refused rather than mapped: a 'Y' under a two-dimensional SRID would
+// lose its z, and an 'X' under a three-dimensional one would gain a z the server
+// never sent (SPEC/DATA_FORMATS.md § Graph Client Result, rule 3).
+func toPointValue(s packstream.Struct) (expr.PointValue, error) {
+	srid, err := intField(s, 0)
+	if err != nil {
+		return expr.PointValue{}, err
+	}
+	p := expr.PointValue{SRID: srid}
+	if p.X, err = floatField(s, 1); err != nil {
+		return expr.PointValue{}, err
+	}
+	if p.Y, err = floatField(s, 2); err != nil {
+		return expr.PointValue{}, err
+	}
+	threeD := s.Tag == tagPoint3D
+	if threeD {
+		if p.Z, err = floatField(s, 3); err != nil {
+			return expr.PointValue{}, err
+		}
+	}
+	if graphjson.Is3DPoint(p) != threeD {
+		return expr.PointValue{}, fmt.Errorf("structure 0x%02X carries SRID %d, whose dimension the "+
+			"structure does not have: %w", s.Tag, srid, errUnrepresentable)
+	}
+	return p, nil
+}
+
+// floatField reads field i of s as a floating-point number.
+func floatField(s packstream.Struct, i int) (float64, error) {
+	if i >= len(s.Fields) {
+		return 0, fmt.Errorf("structure 0x%02X carries %d fields, and field %d was required: %w", s.Tag, len(s.Fields), i, errUnrepresentable)
+	}
+	f, ok := s.Fields[i].(float64)
+	if !ok {
+		return 0, fmt.Errorf("field %d of structure 0x%02X is %T rather than a float: %w", i, s.Tag, s.Fields[i], errUnrepresentable)
+	}
+	return f, nil
 }
 
 // intField reads field i of s as an integer.

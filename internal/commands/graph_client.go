@@ -59,6 +59,17 @@ import (
 // correct it, and the statement time budget (item 4) the one whose remedy is to
 // rewrite a working statement.
 //
+// Item 11 adds the third remedy, for the one cause of exit 1 after which the
+// graph is NOT as the statement found it: a statement written with
+// CALL { ... } IN TRANSACTIONS commits batch by batch, so when it stops, the
+// batches committed before the failure remain committed. Its condition is in
+// the registry's entry, as the contract states it; its remedy here says that rmp
+// did not retry the statement and that the graph must be read back before the
+// statement is run again — the opposite of the conflict's remedy, because a
+// re-run would apply the committed batches a second time. It claims nothing
+// about what was written and states no number of batches: the number belongs to
+// the error line, which carries it when the engine transmits it.
+//
 // The remedies do NOT write the retry budget's figure. graphWriteConflict
 // renders it from backoff.Total() so that one quantity keeps one expression, and
 // a figure spelled out here would be a second expression of it that disagreed
@@ -88,9 +99,14 @@ client accepts every statement the engine accepts and runs it as given:
   - a write, such as CREATE, MERGE, SET or REMOVE;
   - a deletion, such as DELETE or DETACH DELETE;
   - schema DDL: CREATE INDEX [name] [IF NOT EXISTS] FOR (n:Label) ON (n.property)
-    [OPTIONS {indexType:'hash'|'btree'}], DROP INDEX <name> [IF EXISTS],
+    [OPTIONS {indexType:'hash'|'btree'|'bsi'}],
+    CREATE INDEX [name] [IF NOT EXISTS] FOR ()-[r:TYPE]-() ON (r.property)
+    [OPTIONS {indexType:'hash'|'btree'}],
+    CREATE LOOKUP INDEX [name] [IF NOT EXISTS] FOR ()-[r]-() ON [EACH] type(r),
+    DROP INDEX <name> [IF EXISTS],
     CREATE CONSTRAINT [name] [IF NOT EXISTS] FOR (n:Label)
-    REQUIRE n.property IS UNIQUE | IS NOT NULL, DROP CONSTRAINT <name> [IF EXISTS];
+    REQUIRE n.property IS UNIQUE | IS NOT NULL | IS :: <TYPE>,
+    DROP CONSTRAINT <name> [IF EXISTS];
   - schema introspection: SHOW INDEXES and SHOW CONSTRAINTS, and their singular
     aliases, each optionally followed by a YIELD / WHERE / RETURN projection.
 
@@ -100,9 +116,11 @@ guarantee you need about a statement is a guarantee about the text you supply.
 
 One statement per invocation. There is no ALTER INDEX: changing an index is a
 DROP INDEX followed by a CREATE INDEX, as two separate invocations, and the
-index is absent between them. An index or a constraint covers a single node
-property; removal is by name, and SHOW INDEXES reports the name an unnamed
-object was given.
+index is absent between them. A property index covers one property of the
+nodes carrying one label, or of the relationships of one type; a lookup index
+indexes relationships by their type; a constraint covers one node property.
+Removal is by name, and SHOW INDEXES and SHOW CONSTRAINTS report the name an
+unnamed object was given.
 
 A serialisation conflict is retried, not reported. Two clients writing to the
 same nodes at once is ordinary inside a server, and the store detects the
@@ -156,6 +174,11 @@ Output (stdout JSON):
 			"conflict against the server was valid Cypher against a healthy store and " +
 			"wrote nothing: run the same statement again -- it needs no change -- and " +
 			"spread concurrent writes across distinct nodes.",
+		"A statement that committed in batches with CALL { ... } IN TRANSACTIONS and " +
+			"stopped before completing was not retried by rmp, and the batches committed " +
+			"before the failure remain committed: read the graph back before running the " +
+			"statement again, because running it unchanged applies those batches a " +
+			"second time.",
 	}})+`Examples:
   rmp graph client -r myproject --query "MATCH (n:Spec) RETURN n.key"
   rmp graph client -r myproject --query "CREATE (n:Spec {key:'auth'})"

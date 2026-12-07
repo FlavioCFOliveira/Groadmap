@@ -1354,6 +1354,21 @@ TAIL_EXEMPT_KEYS = {
         "engine knows which field is at fault and by how much, and its wording is "
         "the engine's (GRAPH.md \"Field Length Limits\", rules 3, 4 and 13)."
     ),
+    "Error: graph engine error: graph batched write stopped before completing and was not retried; N batch(es) committed before the failure remain committed. Read the graph back before running the statement again: <engine diagnostic>": (
+        "<engine diagnostic>",
+        "COMMANDS.md § Client Error Cases: the batched-statement lines are hybrid "
+        "lines. rmp writes everything up to and including `Read the graph back "
+        "before running the statement again: `, N included, and that head is "
+        "asserted exactly; the engine's diagnostic ends the line, and its wording "
+        "is the engine's (GRAPH.md \"Error Handling and Exit Codes\", rule 13)."
+    ),
+    "Error: graph engine error: graph batched write stopped before completing and was not retried; some batches may have been committed before the failure, and their number is unknown. Read the graph back before running the statement again: <engine diagnostic>": (
+        "<engine diagnostic>",
+        "COMMANDS.md § Client Error Cases: the same hybrid line for a cause whose "
+        "description the engine's server replaces with a generic text naming "
+        "only a server session. The head is asserted exactly; the tail is that "
+        "generic text, which names a session identifier no test can predict."
+    ),
     "Error: graph store error: graph store backup failed; the store was not migrated: <detail>": (
         "<detail>",
         "COMMANDS.md § Serve Error Cases: what follows the head is the account of "
@@ -4768,6 +4783,69 @@ class TestErrorStringParity:
             "a backup that failed must leave the store unconverted; graph/ now holds wal.control")
         leftovers = sorted(p.name for p in graph_dir.parent.iterdir() if p.name.startswith("graph-backup-"))
         assert leftovers == [], f"a failed backup left {leftovers} in the roadmap home"
+
+    def test_graph_batched_statement_lines(self):
+        """The two batched-statement lines (GRAPH.md "Error Handling and Exit
+        Codes", rule 13; criteria 103 and 104), each driven by its condition.
+
+        The unknown-count line is reached against a real server: a batched
+        statement whose fourth batch divides by zero stops after three batches
+        committed, and the engine's server replaces its description of that
+        cause with the generic text, so no number is transmitted. A read-back
+        finds the three batches exactly once, which is what establishes that
+        the statement was not retried.
+
+        The count line is reached against the scripted listener, answering the
+        RUN with the code and the description the engine's server gives a
+        batched statement whose third batch lost a serialisation conflict --
+        measured against a real engine in internal/graphserve
+        (TestServer_ABatchedStatementWhoseBatchLosesAConflictReportsTheCount),
+        whose fixture holds the third batch open while a concurrent writer
+        commits. The listener counts the RUNs, so a retry would be observed.
+        """
+        r = self.roadmap
+        self.test.start_graph_server(r)
+        unknown = ("Error: graph engine error: graph batched write stopped before completing and "
+                   "was not retried; some batches may have been committed before the failure, and "
+                   "their number is unknown. Read the graph back before running the statement "
+                   "again: <engine diagnostic>")
+        self.check_head(
+            unknown,
+            ["graph", "client", "-r", r, "--query",
+             "UNWIND [1, 2, 3, 0, 5] AS i CALL { WITH i CREATE (:Probe {v: 10 / i}) } "
+             "IN TRANSACTIONS OF 1 ROWS"], 1,
+            ("(session: ",), note="a batch that divides by zero", timeout=60)
+        rc, out, err = self.test.run_cli(
+            ["graph", "client", "-r", r, "--query", "MATCH (p:Probe) RETURN p.v ORDER BY p.v"],
+            timeout=60)
+        assert rc == 0, f"the read-back failed ({rc}): {err}"
+        values = [row[0] for row in json.loads(out)["rows"]]
+        assert values == [3, 5, 10], (
+            f"the store holds Probe values {values}, want exactly [3, 5, 10]: the batches before the "
+            f"failing one, each once -- a retry would have created them a second time")
+
+        counted = self._another_roadmap("batched")
+        socket_path = str(self.test.home_dir / ".roadmaps" / counted / "graph.sock")
+        diagnostic = ("cypher: CALL { \u2026 } IN TRANSACTIONS failed in batch 3, which was rolled "
+                      "back; 2 earlier batch(es) remain committed: mvcc: serialization conflict in "
+                      "node properties")
+        with ConflictingBoltServer(
+            socket_path,
+            failure_code="Neo.DatabaseError.Statement.ExecutionFailed",
+            failure_message=diagnostic,
+        ) as server:
+            self.check_head(
+                "Error: graph engine error: graph batched write stopped before completing and was "
+                "not retried; N batch(es) committed before the failure remain committed. Read the "
+                "graph back before running the statement again: <engine diagnostic>",
+                ["graph", "client", "-r", counted, "--query",
+                 "UNWIND [1, 2, 3] AS i CALL { WITH i MATCH (h:Release {key: 'train'}) "
+                 "SET h.v = i CREATE (:Probe {v: i}) } IN TRANSACTIONS OF 1 ROWS"], 1,
+                (diagnostic,), subs={"N": "2"}, note="a batch that lost a serialisation conflict",
+                timeout=60)
+        assert server.runs == 1, (
+            f"the listener saw {server.runs} RUN message(s); a batched statement that stopped is "
+            f"never retried, because its committed batches would be applied a second time")
 
     def test_graph_store_recovery_not_clean_line(self):
         """The line of a store whose recovery returned no error and still did
