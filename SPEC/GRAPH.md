@@ -5483,12 +5483,15 @@ rather than summarised as one quantity: threading a deadline into the undo repla
 **hold** — would leave most of this memory untouched, because the other three
 accumulators are filled before the replay begins.
 
-**A pure read costs memory too and carries none of the hold defect, so the two
-defects are distinct.** A read over a large Cartesian product materialises its
-rows and costs memory of the same order as a write, while having no undo log, no
-rollback and no overrun; measured at the pinned engine, such a read was stopped by
-the engine's cap on the rows a statement may produce before the budget expired,
-at about a third of the heaviest write's peak. Ordering the writing shapes by hold
+**A pure read costs the server nothing beyond its baseline, and its cost moves
+to the process that receives its rows.** The engine streams a read's rows to the
+client as the client pulls them, so the server does not hold the result. The
+receiving process does: `rmp graph client` and `rmp web` each collect every row
+of the result before they answer. A read over a large Cartesian product therefore
+costs the receiving process memory of the same order as a write costs the server,
+and it runs to the statement budget rather than being stopped by the engine's cap
+on the rows a statement may produce. A read has no undo log, no rollback and no
+overrun, so it carries none of the hold defect. Ordering the writing shapes by hold
 and by memory gives two different orderings, and no mechanism this specification
 can state relates them: the write that creates relationships holds the lock
 longest in rollback and costs the least memory; the write that sets properties
@@ -5547,11 +5550,17 @@ is merely cut. **This is an
 availability defect and not a durability one**, and the distinction is worth
 stating because the two call for different remedies.
 
-**The cost is borne by one process, and which one is the point.** A statement
-cannot inflate an `rmp web` process, because `rmp web` executes none: it sends the
-statement to the server and reads the answer back. The whole of this cost falls on
-`rmp graph serve`, the process that executes the statement, and that process is
-long-lived. Three consequences follow, and all three are properties rather than
+**The cost is borne by one process, and which one depends on whether the
+statement writes or reads.** A writing statement's cost falls on
+`rmp graph serve`, the process that executes it. A reading statement's cost falls
+on the process that receives its rows: `rmp graph client`, which returns the
+memory to the operating system when it exits, or `rmp web`, which is long-lived
+and which [Statement-Scoped Memory Release](#statement-scoped-memory-release)
+does not cover. On `rmp web`, the node `LIMIT` the graph data endpoint injects
+bounds that cost for a statement that admits one; a statement that carries its
+own `LIMIT`, or that admits none, is not bounded by it
+(`WEB.md § Graph Data Endpoint`). The graph server is long-lived too, and three
+consequences follow for the cost it bears, all three properties rather than
 figures:
 
 1. **A long-lived process has no exit at which to return the memory, so it MUST
@@ -5579,9 +5588,9 @@ concurrent cut writes that create nodes cost more as writers are added, but far
 less than in proportion — eight cost under three times what one costs — and
 concurrent cut writes that set properties on the same nodes do not accumulate at
 all, because all but one lose the serialisation conflict within milliseconds, so
-their cost never piles up; concurrent heavy reads
-rise to a plateau that further clients do not exceed. The plateau's cause is
-**not** established and this specification offers none. What follows is negative
+their cost never piles up; concurrent heavy reads leave the server at its
+baseline, because each read's rows are streamed to, and held by, the client that
+sent it. What follows is negative
 and it is the point: peak resident memory in a server is not a connection ceiling
 multiplied by one statement's cost, and no arithmetic of that shape may be
 published here.
@@ -5590,10 +5599,12 @@ published here.
 declining each is a decision rather than an oversight.**
 
 1. **The engine's cap on the rows a statement may produce.** It cuts during the
-   forward pass, so none of the four accumulators grows past it, and it bounds
-   the read path in the same proportion as the write path. Lowering it lowers
-   peak resident memory proportionally on every shape, because the memory is
-   proportional to the rows applied and the cap is a bound on exactly that. It is
+   forward pass, so none of the four accumulators grows past it. On the read path
+   it bounds the rows streamed, and therefore the memory of the process that
+   receives them rather than the server's, although a read may reach the budget
+   before it reaches the cap. Lowering it lowers peak resident memory
+   proportionally on every shape, because the memory is proportional to the rows
+   applied or received and the cap is a bound on exactly that. It is
    the only one of the three that bounds the write path by a count of rows rather
    than by elapsed time, so what it bounds does not vary with the speed of the
    machine or with what else is running on it.
@@ -5608,9 +5619,7 @@ declining each is a decision rather than an oversight.**
    return, and `MATCH (n) RETURN n` over the largest real knowledge graph on the
    development machine needs 44,906 of them. A cap set above that bounds nothing
    an operator meets, and one set below it refuses an ordinary read.
-2. **The Go runtime's soft memory limit.** It is a real lever on the read path,
-   where setting it brings concurrent served reads down substantially.
-   On the write path it changes a cut write's hold little: measured at the
+2. **The Go runtime's soft memory limit.** On the write path it changes a cut write's hold little: measured at the
    pinned engine, the hold was unchanged or slightly longer on a small store and
    shorter on a large one, so it neither worsens nor repairs the defect
    [Lock Contention](#lock-contention) records. **Declined**, on two costs. It
@@ -5635,9 +5644,11 @@ declining each is a decision rather than an oversight.**
 
 **What that leaves, stated as the finding it is.** No configuration available to
 Groadmap both preserves throughput and bounds peak resident memory. One statement
-can still cost gigabytes at the budget in force, and far more given time; the cost
-falls on the graph server, which MUST return it to the operating system when the
-statement ends ([Statement-Scoped Memory Release](#statement-scoped-memory-release)).
+can still cost gigabytes at the budget in force, and far more given time; a
+writing statement's cost falls on the graph server, which MUST return it to the
+operating system when the statement ends
+([Statement-Scoped Memory Release](#statement-scoped-memory-release)), and a
+reading statement's cost falls on the process that receives its rows.
 That requirement bounds how long the cost is held, not how large it grows. The
 bound on the size has to come from the engine, exactly as the bound on the hold does (see
 [Statement Time Budget](#statement-time-budget)), and it has to be a bound on the

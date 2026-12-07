@@ -214,8 +214,8 @@ func TestGraphNotifications_WritePathWired(t *testing.T) {
 		}
 	})
 
-	// stderr carries only notifications the engine attaches. On v0.3.2 that is
-	// none for a transactional result; if a line is present it MUST be a
+	// stderr carries only notifications the engine attaches. At the pinned engine
+	// that is none for this transactional result; if a line is present it MUST be a
 	// well-formed notification line, never arbitrary noise.
 	if line := strings.TrimSpace(stderr); line != "" {
 		if !strings.Contains(line, ": ") {

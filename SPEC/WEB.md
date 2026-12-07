@@ -845,16 +845,23 @@ work with an explicit time budget.
    interface: no request rate limit and no new endpoint. That the same budget also
    binds `rmp graph client` is a property of the value, not a second bound on
    this endpoint (see rule 1 and `GRAPH.md § Statement Time Budget`).
-9. **The budget bounds the work in time and not in memory, and the memory it does
-   not bound is not this process's.** A statement inside its budget can still cost
-   gigabytes of resident memory. That cost falls on `rmp graph serve`, which is the
-   process that executes the statement, and it falls on a long-lived process with
-   no exit to return it at; this endpoint sends the statement and reads the answer
-   back, so it holds none of it. Nothing in this endpoint's configuration bounds
-   that cost, and the endpoint introduces no bound of its own:
-   `GRAPH.md § Peak Resident Memory` is canonical for what the memory is, for what
-   would bound it, and for why none of those levers is applied. The store on disk
-   is untouched either way (see
+9. **The budget bounds the work in time and not in memory, and which process
+   bears the memory depends on whether the statement writes or reads.** A
+   statement inside its budget can still cost gigabytes of resident memory. A
+   writing statement's cost falls on `rmp graph serve`, which is the process that
+   executes the statement, and it falls on a long-lived process with no exit to
+   return it at. A reading statement's cost falls on this process: the engine
+   streams the rows, and this endpoint collects every row of the result before it
+   answers, so a read over a large Cartesian product costs this process memory of
+   the order a write costs the server, and this process keeps it after the request
+   has been answered. The node `LIMIT` this endpoint injects bounds that cost for a
+   statement that admits one; a statement that carries its own `LIMIT`, or that
+   admits none, is not bounded by it (see
+   [Graph Data Endpoint](#graph-data-endpoint)). Nothing else in this endpoint's
+   configuration bounds that cost, and the endpoint introduces no bound of its
+   own: `GRAPH.md § Peak Resident Memory` is canonical for what the memory is, for
+   what would bound it, and for why none of those levers is applied. The store on
+   disk is untouched either way (see
    `GRAPH.md § What a Statement That Writes Nothing Changes on Disk`).
 
    **The property that matters is not this endpoint's any more, and saying so is
@@ -866,8 +873,8 @@ work with an explicit time budget.
    call. A request today reaches neither state: this endpoint executes nothing, and
    its backstop fires at 7.5 seconds (`GRAPH.md § Server Resolution`, rule 7). The
    property is recorded here because it has not gone away — a **long-lived**
-   process is left holding that memory — and only the process it applies to has
-   changed, from this one to the graph server. No figure is published for it, here
+   process is left holding that memory — and, for a writing statement, only the
+   process it applies to has changed, from this one to the graph server. No figure is published for it, here
    or in `GRAPH.md § Peak Resident Memory`
    (`BUILD.md § No Benchmarks and No Performance-Measurement Tests`).
 
