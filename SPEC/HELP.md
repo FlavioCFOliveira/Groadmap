@@ -802,7 +802,9 @@ structure template as every other family but MUST additionally make several
 graph-specific behaviours explicit, because an agent cannot infer them from
 the generic template. Items 1 to 4 govern `client`, the subcommand that runs
 a statement; items 5 to 10 add the behaviours the client/server pair
-introduces; item 11 adds the statement that commits in batches.
+introduces; item 11 adds the statement that commits in batches, item 12 the
+retry exhausted on revoked snapshots, and item 13 the received result
+ceiling.
 
 1. **Query input.** State that the Cypher statement comes from the `-q` /
    `--query` flag or, when the flag is absent, from standard input, and that
@@ -983,6 +985,33 @@ introduces; item 11 adds the statement that commits in batches.
     `COMMANDS.md § Client Error Cases`. See
     `GRAPH.md § Concurrency Inside the Server`, rules 3, 4 and 9, canonical
     for the behaviour.
+13. **The received result ceiling, for item 4's reason and with a remedy that
+    bounds the result.** It is a further cause of exit code 1 that a caller
+    cannot infer from "a Cypher parse or execution error": the statement was
+    valid and it ran, and its result was larger than the client receives. The
+    exit-code-1 line of the `client` help MUST therefore name it, stating that
+    the result exceeded the received result ceiling and that nothing was
+    printed. It MUST NOT claim that nothing was written: a statement that
+    writes has committed its changes before its first row is returned, so the
+    help states, as the published line does, that any change the statement
+    made was committed.
+
+    **Its remedy is to add a `LIMIT`, or to narrow the `RETURN` to fewer or
+    smaller values**, and the help MUST state it in the same terms as the
+    published error line, because it is what separates this cause from item
+    4's: the budget asks the caller to reduce the work a statement does, and
+    this cause asks it to reduce what the statement returns. Item 10's
+    prohibition applies to this figure as it applies to the retry budget's:
+    the help MUST NOT write the ceiling's figure into its own text, and where
+    it names the figure at all it MUST render it from the declaration the
+    client and the error line read.
+
+    It introduces no new exit code, so no line is added to either block — the
+    exit-code-1 line gains a clause, as items 4, 10, 11 and 12 do. The command
+    contract states the cause in a clause of the single exit-code-1 row in
+    `COMMANDS.md § Client Exit Codes`, and in a row of its own in
+    `COMMANDS.md § Client Error Cases`. See
+    `GRAPH.md § Received Result Ceiling`, canonical for the behaviour.
 
 The `graph serve` and `graph client` helps carry an `Exit codes:` block like
 every other subcommand help, listing only the codes each can emit;
@@ -1433,9 +1462,9 @@ rendered shape below fixes where they break, and the gate checks that shape apar
 from agreement.
 
 **One entry states remedies after its conditions.** `§ Graph family help
-specifics`, items 4, 10 and 11, require the exit-code-1 entry of the `graph client`
-help to state the remedy for three of its causes. The contract carries no remedy,
-so the remedies are the help's own text: the entry is rendered from the
+specifics`, items 4, 10, 11, 12 and 13, require the exit-code-1 entry of the
+`graph client` help to state the remedy for five of its causes. The contract
+carries no remedy, so the remedies are the help's own text: the entry is rendered from the
 registry's conditions like every other entry, and the remedies follow its last
 condition in the rendered shape below. Its text is therefore its conditions, then
 one space, then the remedies, and it agrees when its normalised text begins

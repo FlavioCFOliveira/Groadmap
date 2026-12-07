@@ -44,6 +44,7 @@
   - [Durability and Checkpointing in a Long-Lived Process](#durability-and-checkpointing-in-a-long-lived-process)
   - [Server Resolution](#server-resolution)
   - [The Bolt Client](#the-bolt-client)
+  - [Received Result Ceiling](#received-result-ceiling)
   - [Serving on a Non-Default Socket](#serving-on-a-non-default-socket)
 - [Concurrency and Recovery](#concurrency-and-recovery)
   - [What a Statement That Writes Nothing Changes on Disk](#what-a-statement-that-writes-nothing-changes-on-disk)
@@ -233,6 +234,14 @@ rule 3). Neither examines what a statement does.
     plan's figures are published are specified in
     [Query Plans: The EXPLAIN and PROFILE Prefixes](#query-plans-the-explain-and-profile-prefixes);
     the JSON is fixed in `DATA_FORMATS.md § Graph Plan Node`.
+18. The client that `rmp graph client` and the web graph data endpoint share
+    pulls a statement's result in batches of 1000 rows and receives at most
+    256 MiB of record bytes for one statement. A result that exceeds that
+    ceiling is not published in part: the client stops receiving it, and the
+    invocation fails with `utils.ErrGraphEngine` (exit code 1) or the request
+    with HTTP `400`. What is counted, how the reception ends, and what a writing
+    statement's failure means are specified in
+    [Received Result Ceiling](#received-result-ceiling).
 
 ## Backing Engine: GoGraph
 
@@ -3039,6 +3048,7 @@ graph subcommand can reach would be incomplete without it.
 | Every attempt of the client's retry policy loses a serialisation conflict against a graph server (see [Concurrency Inside the Server](#concurrency-inside-the-server), rule 9) | `utils.ErrGraphEngine` | 1 |
 | Every attempt of the client's retry policy meets a revoked snapshot: the server refuses a read-only statement because concurrent writes outpaced it (see [Concurrency Inside the Server](#concurrency-inside-the-server), rules 3, 4 and 9) | `utils.ErrGraphEngine` | 1 |
 | A statement that commits in batches, through `CALL { ... } IN TRANSACTIONS`, stops before completing; the batches committed before the failure remain committed (see rule 13 below) | `utils.ErrGraphEngine` | 1 |
+| The result the statement returns exceeds the received result ceiling of 256 MiB, so the client stops receiving it and publishes nothing of it (see [Received Result Ceiling](#received-result-ceiling), and rule 14 below) | `utils.ErrGraphEngine` | 1 |
 | `graph serve` cannot open, recover, read, or write the graph store, or cannot create its directory (I/O or corruption), or cannot bring the graph directory or an entry below it to the mode `0700` or `0600` it requires (see [Persistence Layout](#persistence-layout), rule 4) | `utils.ErrGraphStore` | 1 |
 | `graph serve` recovers the graph store without an error, but the recovery reports that it did not replay the log cleanly; the write-ahead log is left unchanged and the store is not served (see [Concurrency and Recovery](#concurrency-and-recovery), and rule 11 below) | `utils.ErrGraphStore` | 1 |
 | `graph serve` finds the graph store in an earlier on-disk format and cannot complete the backup that must precede its conversion; the store is neither opened nor converted (see [Graph Store Format Migration](#graph-store-format-migration), rule 7) | `utils.ErrGraphStore` | 1 |
@@ -3300,6 +3310,21 @@ Rules:
     selects the second line, so a reworded diagnostic can withhold the number but
     can never make the client report a wrong one. `COMMANDS.md § Graph Management`
     publishes both exact lines.
+14. **A result over the received result ceiling fails in the same class and
+    publishes a line of its own.** It carries `utils.ErrGraphEngine` and exit
+    code 1. The client, and not the engine, stopped the statement's result, but
+    the sentinel follows the action the failure calls for rather than the party
+    that detected it: the server and the connection were healthy, and what the
+    caller must act on is the statement, by bounding the rows it returns or
+    narrowing what each row carries. `utils.ErrGraphServer` would point at the
+    server or the `--socket` path, neither of which is at fault. It introduces no
+    new exit code. The whole line is `rmp`'s own text: it names the ceiling and
+    its figure, states that nothing was printed and that any change the statement
+    made was committed, and names the remedy — add a `LIMIT`, or narrow the
+    `RETURN`. It never states that nothing was written, because a writing
+    statement has committed before its first row is returned
+    ([Received Result Ceiling](#received-result-ceiling), rule 7).
+    `COMMANDS.md § Client Error Cases` publishes the exact line.
 
 ## The Dedicated Graph Server
 
@@ -5064,6 +5089,131 @@ distinguishes the subcommand from a sibling — there is no sibling — but it r
 the property a caller must be able to rely on: a result from this subcommand is
 evidence that a server was reached.
 
+How the shared client pulls a result from the server, and the ceiling on how much
+of it the client receives, are specified in
+[Received Result Ceiling](#received-result-ceiling); both receivers inherit them
+from this one client.
+
+### Received Result Ceiling
+
+**The client receives a statement's result in bounded batches, and it receives
+at most 256 MiB of it.** The engine streams a read's rows to the client as the
+client pulls them, so the memory a read costs falls on the process that receives
+the rows ([Peak Resident Memory](#peak-resident-memory)). This section is
+canonical for how the shared client pulls a result, for the ceiling on what it
+receives, and for what happens when a result exceeds that ceiling. It binds both
+receivers — `rmp graph client` and the web graph data endpoint — because both
+receive through the one client ([The Bolt Client](#the-bolt-client)). Neither
+states a rule of its own; each states only how it reports the failure.
+
+1. **The result is pulled in batches of 1000 rows.** Once the statement's `RUN`
+   has succeeded, the client sends `PULL` with `n` set to `1000`. While the
+   `SUCCESS` that ends a batch carries `has_more` set to true, the client sends a
+   further `PULL` with the same `n`; once it carries `has_more` set to false, the
+   result is complete. The client never sends a `PULL` whose `n` is `-1`. A
+   result of at most 1000 rows therefore takes one `PULL`, and a result of more
+   takes one `PULL` per started batch of 1000 rows. The batch size is a count of
+   rows, not of bytes, and it is a constant of the client rather than an option
+   of either surface. It decides how many records one round trip carries and
+   nothing about the ceiling, which rule 3 counts per record. The statement time
+   budget is unaffected: the server's deadline covers the walk over the result
+   across every `PULL` of it ([Statement Time Budget](#statement-time-budget),
+   rule 1), so the round trips between batches neither extend nor shorten it.
+2. **The ceiling is 256 MiB per statement, and it is fixed.** It is 268,435,456
+   bytes. No flag, environment variable or request parameter changes it on
+   either surface, exactly as none changes the statement time budget or the
+   retry budget. It is one declaration, which the client reads and from which the
+   published error line renders its figure, so the value and the line cannot
+   disagree.
+3. **What is counted is the bytes of the records received for the statement.**
+   For each `RECORD` message the client receives in answer to the statement's
+   `PULL` messages, the count adds the length of that message as reassembled from
+   its chunks: the PackStream encoding of the `RECORD` structure, its marker,
+   signature and field list included, with the chunk headers and the
+   end-of-message marker excluded. Nothing else is counted: not the `SUCCESS`
+   that answers `RUN` and carries the column names, not the `SUCCESS` that ends
+   each batch, and not the notifications, plan, profile or counters the final
+   `SUCCESS` carries. The count belongs to one attempt. When the retry policy
+   re-sends a statement ([Concurrency Inside the Server](#concurrency-inside-the-server),
+   rule 4), the rows the abandoned attempt received are dropped and the count
+   starts again at zero.
+4. **A result is within the ceiling for as long as its count does not exceed
+   it.** A result whose count equals 268,435,456 bytes is received and published
+   whole. The first `RECORD` that takes the count above that value ends the
+   reception: the record is dropped without being mapped, so the rows the client
+   holds never amount to more than the ceiling. The client holds that one record
+   transiently while it reads it, and a single message is bounded by the
+   protocol reader's own limit on a reassembled message, a value the engine owns
+   and this specification does not restate.
+5. **On reaching the ceiling, the client closes the connection and sends nothing
+   more.** It sends no `DISCARD`, no `RESET` and no `GOODBYE`. Bolt lets a client
+   end its connection at any point, and each of the three messages would cost
+   more than the close for nothing the client needs. A `DISCARD` makes the server
+   walk the remainder of the result to produce rows nobody reads, which for the
+   unbounded shapes is the rest of the statement budget. A `RESET` is answered
+   only after the batch already in flight, so the client would have to go on
+   reading past the ceiling to find the answer, and would then close the
+   connection regardless, because it uses each connection for one attempt and
+   never reuses one. A `GOODBYE` adds nothing to the close. Closing is also how
+   the client already ends a statement whose caller has gone
+   (`WEB.md § Graph Query Time Budget`, rule 2). The server ends the statement
+   when it finds the connection closed and releases what the statement held; the
+   close changes nothing on disk
+   ([What a Statement That Writes Nothing Changes on Disk](#what-a-statement-that-writes-nothing-changes-on-disk)).
+6. **The outcome is a failure, and no part of the result is ever presented as
+   the whole of it.** Nothing of the result is published. `rmp graph client`
+   writes zero bytes to stdout — no row, no column list, no `{"ok": true}` — and
+   writes no notification diagnostic, because notifications travel in the final
+   `SUCCESS`, which never arrives. The web graph data endpoint renders no node and
+   no edge. The statement is not retried, under the retry policy or otherwise:
+   the same statement over the same graph returns the same result.
+   `rmp graph client` fails with `utils.ErrGraphEngine` and exit code 1, and
+   writes the line `COMMANDS.md § Client Error Cases` publishes for this
+   condition; [Error Handling and Exit Codes](#error-handling-and-exit-codes),
+   rule 14, states why the sentinel is the engine's. The web graph data endpoint
+   answers HTTP `400` with `kind` `execution` and the same line as its `error`
+   (`WEB.md § Query-Bar Error Handling`, rule 15). The ceiling introduces no new
+   exit code, sentinel, `kind` or HTTP status.
+7. **A statement that writes is bound by the ceiling too, and its writes are not
+   undone.** Groadmap does not classify a statement by what it reads or writes
+   ([Overview](#overview)), so the ceiling applies to
+   the rows every statement returns, whatever the statement does. At the pinned
+   engine, a statement sent outside an explicit transaction — which is how every
+   Groadmap surface sends one — that writes is executed and committed whole
+   before its first row is returned; only a read is streamed. By the time a
+   writing statement's rows can reach the ceiling, its changes are committed and
+   durable, and the close does not undo them. The line therefore never says that
+   nothing was written. It says that nothing was printed, which speaks of the
+   result, and that any change the statement made was committed, which speaks of
+   the graph. A caller that needs to know what such a statement changed reads
+   the graph back. This rule is re-validated whenever the pin moves
+   ([Dependency Maturity Risk](#dependency-maturity-risk), mitigation 3).
+8. **Which failure is reported is decided by the order in which messages
+   arrive.** A `FAILURE` the server sends before the count exceeds the ceiling —
+   the statement time budget, a revoked snapshot, the engine's own row or byte
+   cap, or any other engine failure — is reported as itself. A count that exceeds
+   the ceiling before any such `FAILURE` arrives is reported as the ceiling,
+   whatever the server would have reported later. The caller's backstop deadline
+   ([Server Resolution](#server-resolution), rule 7) is decided the same way: it
+   is reported only when it fires before the count exceeds the ceiling.
+9. **What the ceiling bounds, and what it does not.** It bounds the bytes the
+   receiving process accepts for one statement, and with them the memory that
+   process holds for the result, to a quantity proportional to the ceiling and
+   not equal to it: the decoded values, and the document a surface serialises
+   from them, cost a multiple of the bytes received, and no figure is published
+   for that multiple (`BUILD.md § No Benchmarks and No Performance-Measurement Tests`).
+   It is a bound per statement, not per process. **Known limit:** `rmp web`
+   applies no process-wide limit on how many graph data requests it serves at
+   once, so serving several at once it can hold the ceiling's worth for each,
+   and the memory it holds for results has no bound of its own beyond that
+   product (`WEB.md § Graph Query Time Budget`, rule 8). It bounds nothing
+   on the graph server: what a writing statement costs the server, and the
+   engine's own caps, are unchanged ([Peak Resident Memory](#peak-resident-memory)).
+   A write with no `RETURN` returns no row and is never stopped by it. The
+   ceiling is verified by the observables that section admits — the published
+   line, the exit code, the bytes written to stdout, and the number of `PULL`
+   messages sent — and never by a reading of resident memory.
+
 ### Serving on a Non-Default Socket
 
 `--socket` moves the socket off the path every surface derives. **The command line
@@ -5433,8 +5583,10 @@ same property the read path already has.
 
 ### Peak Resident Memory
 
-**One statement can cost gigabytes of resident memory, on every surface, and
-nothing in Groadmap's own configuration bounds it.** This section is canonical
+**One statement can cost gigabytes of resident memory on the graph server, and
+nothing in Groadmap's own configuration bounds that; what a statement's result
+costs the process that receives it is bounded by the client's received result
+ceiling.** This section is canonical
 for what a statement costs in memory, for what that memory is made of, for what
 happens when the cost cannot be served, and for the different exposure of the
 three surfaces. It is a different quantity from the lock hold
@@ -5486,11 +5638,13 @@ accumulators are filled before the replay begins.
 **A pure read costs the server nothing beyond its baseline, and its cost moves
 to the process that receives its rows.** The engine streams a read's rows to the
 client as the client pulls them, so the server does not hold the result. The
-receiving process does: `rmp graph client` and `rmp web` each collect every row
-of the result before they answer. A read over a large Cartesian product therefore
-costs the receiving process memory of the same order as a write costs the server,
-and it runs to the statement budget rather than being stopped by the engine's cap
-on the rows a statement may produce. A read has no undo log, no rollback and no
+receiving process does: `rmp graph client` and `rmp web` each collect the rows of
+the result before they answer, up to the received result ceiling of 256 MiB per
+statement ([Received Result Ceiling](#received-result-ceiling)). A read over a
+large Cartesian product is therefore stopped at that ceiling, and fails, rather
+than running to the statement budget; what it costs the receiving process is
+proportional to the ceiling, not to the rows the budget would have let it
+receive. A read has no undo log, no rollback and no
 overrun, so it carries none of the hold defect. Ordering the writing shapes by hold
 and by memory gives two different orderings, and no mechanism this specification
 can state relates them: the write that creates relationships holds the lock
@@ -5559,7 +5713,9 @@ and which [Statement-Scoped Memory Release](#statement-scoped-memory-release)
 does not cover. On `rmp web`, the node `LIMIT` the graph data endpoint injects
 bounds that cost for a statement that admits one; a statement that carries its
 own `LIMIT`, or that admits none, is not bounded by it
-(`WEB.md § Graph Data Endpoint`). The graph server is long-lived too, and three
+(`WEB.md § Graph Data Endpoint`). Every statement, on either receiver, is bounded
+by the received result ceiling, whether or not it admits that `LIMIT`. The graph
+server is long-lived too, and three
 consequences follow for the cost it bears, all three properties rather than
 figures:
 
@@ -5590,7 +5746,9 @@ concurrent cut writes that set properties on the same nodes do not accumulate at
 all, because all but one lose the serialisation conflict within milliseconds, so
 their cost never piles up; concurrent heavy reads leave the server at its
 baseline, because each read's rows are streamed to, and held by, the client that
-sent it. What follows is negative
+sent it; on `rmp web`, which receives the rows of every graph data request in
+flight, the received result ceiling bounds each request and not their sum
+([Received Result Ceiling](#received-result-ceiling), rule 9). What follows is negative
 and it is the point: peak resident memory in a server is not a connection ceiling
 multiplied by one statement's cost, and no arithmetic of that shape may be
 published here.
@@ -5648,7 +5806,9 @@ can still cost gigabytes at the budget in force, and far more given time; a
 writing statement's cost falls on the graph server, which MUST return it to the
 operating system when the statement ends
 ([Statement-Scoped Memory Release](#statement-scoped-memory-release)), and a
-reading statement's cost falls on the process that receives its rows.
+reading statement's cost falls on the process that receives its rows, where the
+received result ceiling bounds it per statement
+([Received Result Ceiling](#received-result-ceiling)).
 That requirement bounds how long the cost is held, not how large it grows. The
 bound on the size has to come from the engine, exactly as the bound on the hold does (see
 [Statement Time Budget](#statement-time-budget)), and it has to be a bound on the
@@ -5657,8 +5817,8 @@ byte budgets are its only memory-shaped guard and they account for the
 materialised result alone, so a write with no `RETURN` produces rows whose
 estimated size is zero and passes them untouched: a result-byte ceiling low enough
 to cut a returning read outright does not cut the equivalent write at all, which
-runs to its deadline. Groadmap does not bound this from its own side, and this
-specification does not claim it can.
+runs to its deadline. Groadmap does not bound that work from its own side, and
+this specification does not claim it can.
 
 ### Statement-Scoped Memory Release
 
@@ -7268,6 +7428,68 @@ read the model; they measure nothing
      reported the first attempt's condition fails the criterion (see
      [Concurrency Inside the Server](#concurrency-inside-the-server), rules 4
      and 9).
+111. **A result at the received result ceiling is published whole, and one byte
+     over it is not published at all.** Driven against a scripted server that
+     answers one statement with `RECORD` messages whose reassembled lengths total
+     exactly 268,435,456 bytes, `rmp graph client` exits 0 and writes every row,
+     in the order the server sent them; a result just under the ceiling is
+     therefore published too. Against the same server with one byte added to the
+     last record, so that the total is 268,435,457 bytes, it exits 1, writes zero
+     bytes to stdout, and writes on stderr exactly the ceiling line
+     `COMMANDS.md § Client Error Cases` publishes, compared character for
+     character. The criterion also asserts the declared value: the ceiling the
+     client reads is 268,435,456 bytes, read from one declaration, and the figure
+     in the line is rendered from that declaration (see
+     [Received Result Ceiling](#received-result-ceiling), rules 2 to 4).
+112. **A read that would exhaust the receiving process is stopped at the
+     ceiling.** Over a graph of 2000 `P` nodes, each carrying a key `k` of 200
+     characters so that the ceiling is crossed after a few hundred thousand rows,
+     `MATCH (a:P), (b:P), (c:P) RETURN a.k, b.k, c.k` sent through
+     `rmp graph client` exits 1, writes zero bytes to stdout, and writes on stderr
+     exactly the ceiling line, compared character for character. It does not write
+     the statement-budget line or the unanswered-server line, and it does not end
+     on a signal. Which line was written is the observable that establishes the
+     bound: the ceiling line is written only when the client stopped receiving at
+     the ceiling, so the criterion reads no resident-memory figure
+     (`BUILD.md § No Benchmarks and No Performance-Measurement Tests`). The server
+     goes on serving: a following `MATCH (n:P) RETURN count(n)` exits 0 and
+     returns `2000` (see [Received Result Ceiling](#received-result-ceiling),
+     rules 4, 6 and 8).
+113. **The result is pulled in batches of 1000 rows.** Driven against a
+     recording scripted server that answers a statement with 2500 rows, ending
+     the first two batches with `has_more` set to true and the third with
+     `has_more` set to false, `rmp graph client` sends exactly three `PULL`
+     messages, each with `n` equal to `1000`, sends no `PULL` whose `n` is `-1`,
+     and writes the 2500 rows in the order sent. Against a result of 1000 rows,
+     answered with `has_more` set to false, it sends exactly one `PULL`. The
+     number of `PULL` messages is a count of steps, not a measurement (see
+     [Received Result Ceiling](#received-result-ceiling), rule 1).
+114. **On the ceiling the client closes the connection, sends nothing more, and
+     does not retry.** Driven against the recording scripted server of
+     criterion 113, answering with more than the ceiling's worth of rows, the
+     client sends no message after the last `PULL` before it closes the
+     connection — no further `PULL`, no `DISCARD`, no `RESET` and no `GOODBYE` —
+     and the server receives exactly one `RUN` for the invocation (see
+     [Received Result Ceiling](#received-result-ceiling), rules 5 and 6).
+115. **A writing statement over the ceiling fails, and its write stays
+     committed.** Over the graph of criterion 112, the statement
+     `CREATE (m:Marker {k: 'over-ceiling'}) WITH m MATCH (a:P), (b:P) RETURN a.k, b.k LIMIT 700000`,
+     whose rows total more than the ceiling, sent through `rmp graph client`,
+     exits 1, writes zero bytes to stdout, and writes on stderr exactly the
+     ceiling line, which says that any change the statement made was committed.
+     A read-back in a separate invocation, `MATCH (m:Marker) RETURN count(m)`,
+     returns `1`: the write was committed before the first row was returned and
+     the close did not undo it. The criterion is re-run whenever the pin moves
+     (see [Received Result Ceiling](#received-result-ceiling), rule 7, and
+     [Dependency Maturity Risk](#dependency-maturity-risk), mitigation 3).
+116. **A failure that arrives before the ceiling is reported as itself.** Driven
+     against a scripted server that sends fewer bytes of records than the
+     ceiling and then a `FAILURE` carrying the statement-budget code,
+     `rmp graph client` exits 1 and writes the statement-budget line and not the
+     ceiling line; against one that sends more than the ceiling's worth of
+     records before that `FAILURE`, it writes the ceiling line and not the
+     budget line (see [Received Result Ceiling](#received-result-ceiling),
+     rule 8).
 
 
 ## See Also

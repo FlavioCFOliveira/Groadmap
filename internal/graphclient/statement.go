@@ -162,6 +162,41 @@ const userAgent = "rmp-graph-client/1.0"
 // the scheme name that says so.
 const authScheme = "none"
 
+// ReceivedResultCeiling is the most record bytes the client receives for one
+// statement: 268,435,456 bytes, 256 MiB (SPEC/GRAPH.md § Received Result
+// Ceiling, rule 2).
+//
+// It is the ONE declaration of the value. The client reads it, and both
+// published lines that report a result over it — the CLI's and the web graph
+// data endpoint's — render their figure from it through
+// [ReceivedResultCeilingFigure], so the value and the lines cannot disagree. It
+// is fixed: no flag, environment variable or request parameter changes it.
+const ReceivedResultCeiling int64 = 256 << 20
+
+// pullBatchSize is the number of rows one PULL asks for (SPEC/GRAPH.md
+// § Received Result Ceiling, rule 1). It decides how many records one round
+// trip carries and nothing about the ceiling, which is counted per record. The
+// client never sends a PULL whose n is -1: an unbounded PULL is what let a read
+// stream its whole result into this process.
+const pullBatchSize int64 = 1000
+
+// ReceivedResultCeilingFigure renders [ReceivedResultCeiling] as the published
+// lines write it: "256 MiB". A ceiling that is not a whole number of mebibytes
+// renders in bytes, so the figure is exact for whatever value is declared.
+func ReceivedResultCeilingFigure() string {
+	return ceilingFigure(ReceivedResultCeiling)
+}
+
+// ceilingFigure renders a byte count as a whole number of mebibytes when it is
+// one, and as a number of bytes otherwise.
+func ceilingFigure(n int64) string {
+	const mebibyte = 1 << 20
+	if n > 0 && n%mebibyte == 0 {
+		return strconv.FormatInt(n/mebibyte, 10) + " MiB"
+	}
+	return strconv.FormatInt(n, 10) + " bytes"
+}
+
 // Failure classifies why a statement did not produce a result, so that each
 // surface can report the outcome in its own terms without re-deciding what
 // happened.
@@ -261,6 +296,16 @@ const (
 	// SPEC/COMMANDS.md publishes a line of its own for it (SPEC/GRAPH.md
 	// § Concurrency Inside the Server, rules 3, 4 and 9).
 	FailureRevoked
+
+	// FailureResultCeiling is a result whose record bytes exceeded
+	// [ReceivedResultCeiling]. The client stopped receiving it at the first
+	// record that took the count above the ceiling, dropped that record
+	// unmapped, and closed the connection without sending anything more; no
+	// part of the result is returned. It is never retried: the same statement
+	// over the same graph returns the same result. A statement that writes has
+	// committed before its first row is returned, so its changes stand
+	// (SPEC/GRAPH.md § Received Result Ceiling, rules 4 to 7).
+	FailureResultCeiling
 )
 
 // SendError is a classified failure of [Send].
@@ -308,6 +353,8 @@ func (e *SendError) Error() string {
 		return "cannot represent a value the server returned: " + e.Diagnostic
 	case FailureRevoked:
 		return "read snapshot revoked on every attempt: " + e.Code + ": " + e.Diagnostic
+	case FailureResultCeiling:
+		return "result exceeded the " + ReceivedResultCeilingFigure() + " received result ceiling"
 	default:
 		return "graph server reported " + e.Code + ": " + e.Diagnostic
 	}
@@ -439,7 +486,22 @@ type Result struct {
 // line names a fixed duration rather than the elapsed time, so what a caller
 // reads is unaffected; what it costs is that much extra waiting on an invocation
 // that was going to fail.
+//
+// # The ceiling on what is received
+//
+// The result is pulled in batches of pullBatchSize rows, and at most
+// [ReceivedResultCeiling] bytes of records are received for the statement. A
+// result over the ceiling fails with FailureResultCeiling and is never returned
+// in part (SPEC/GRAPH.md § Received Result Ceiling).
 func Send(ctx context.Context, socketPath, statement string) (*Result, error) {
+	return send(ctx, socketPath, statement, ReceivedResultCeiling)
+}
+
+// send is [Send] with the received result ceiling as a parameter. Send passes
+// [ReceivedResultCeiling], the one declaration; the parameter exists so that the
+// boundary the ceiling draws can be exercised at a small value without
+// allocating the production ceiling's worth of records in a unit test.
+func send(ctx context.Context, socketPath, statement string, ceiling int64) (*Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, graphlock.WaitBudget())
 	defer cancel()
 
@@ -454,7 +516,7 @@ func Send(ctx context.Context, socketPath, statement string) (*Result, error) {
 	}
 
 	return backoff.RetryJitteredWithin(bound, func() (*Result, error) {
-		return sendOnce(ctx, socketPath, statement)
+		return sendOnce(ctx, socketPath, statement, ceiling)
 	}, isRetriable)
 }
 
@@ -490,7 +552,11 @@ func isRetriable(err error) bool {
 // a server that could not be reached and nothing has run; after it, the statement
 // is in flight and its outcome is unknown, which is a different failure with a
 // different line and a different rule about falling back.
-func sendOnce(ctx context.Context, socketPath, statement string) (*Result, error) {
+//
+// Each attempt counts the record bytes it receives from zero, because each runs
+// on a session of its own: the rows an abandoned attempt received are dropped
+// with it (SPEC/GRAPH.md § Received Result Ceiling, rule 3).
+func sendOnce(ctx context.Context, socketPath, statement string, ceiling int64) (*Result, error) {
 	if err := ctx.Err(); err != nil {
 		// The deadline expired while the retry policy was sleeping. Attempting
 		// the connection would only produce the same verdict a moment later.
@@ -534,7 +600,7 @@ func sendOnce(ctx context.Context, socketPath, statement string) (*Result, error
 	})
 	defer stopWatching()
 
-	result, err := runExchange(ctx, conn, socketPath, statement)
+	result, err := runExchange(ctx, conn, socketPath, statement, ceiling)
 	if err != nil && cancelled.Load() {
 		return nil, cancelledFailure(err, ctx.Err())
 	}
@@ -543,12 +609,13 @@ func sendOnce(ctx context.Context, socketPath, statement string) (*Result, error
 
 // runExchange runs one connection's Bolt exchange: handshake, authentication, and
 // the statement.
-func runExchange(ctx context.Context, conn net.Conn, socketPath, statement string) (*Result, error) {
+func runExchange(ctx context.Context, conn net.Conn, socketPath, statement string, ceiling int64) (*Result, error) {
 	s := &session{
-		socket: socketPath,
-		conn:   conn,
-		reader: proto.NewChunkedReader(conn),
-		writer: proto.NewChunkedWriter(conn),
+		socket:  socketPath,
+		conn:    conn,
+		reader:  proto.NewChunkedReader(conn),
+		writer:  proto.NewChunkedWriter(conn),
+		ceiling: ceiling,
 	}
 
 	version, err := handshake(ctx, conn)
@@ -590,6 +657,12 @@ type session struct {
 	reader *proto.ChunkedReader
 	writer *proto.ChunkedWriter
 	socket string
+
+	// ceiling is the most record bytes this attempt receives, and received the
+	// record bytes it has received so far (SPEC/GRAPH.md § Received Result
+	// Ceiling, rules 2 to 4).
+	ceiling  int64
+	received int64
 
 	// sent records that the statement has crossed the wire, which is what
 	// separates a server that could not be reached from a statement whose outcome
@@ -660,7 +733,9 @@ func (s *session) exchangeSuccess(request any) error {
 	}
 }
 
-// run sends the statement and streams its whole result back.
+// run sends the statement and streams its result back, a batch of
+// pullBatchSize rows per PULL, for as long as the record bytes stay within the
+// session's ceiling (SPEC/GRAPH.md § Received Result Ceiling).
 //
 // The statement executes at RUN and not at PULL, measured on rmp task #367: an
 // aggregating statement returned its RUN success only after its full budget had
@@ -690,11 +765,13 @@ func (s *session) run(ctx context.Context, statement string) (*Result, error) {
 
 	result := &Result{Columns: columnsOf(success.Metadata), Rows: [][]expr.Value{}}
 
-	if err := s.write(&proto.Pull{N: -1, QID: -1}); err != nil {
+	// The result is pulled a batch of pullBatchSize rows at a time, and never
+	// with n = -1 (SPEC/GRAPH.md § Received Result Ceiling, rule 1).
+	if err := s.write(&proto.Pull{N: pullBatchSize, QID: -1}); err != nil {
 		return nil, err
 	}
 	for {
-		response, err := s.read()
+		response, err := s.readStreamed()
 		if err != nil {
 			return nil, err
 		}
@@ -706,6 +783,15 @@ func (s *session) run(ctx context.Context, statement string) (*Result, error) {
 			}
 			result.Rows = append(result.Rows, row)
 		case *proto.Success:
+			if hasMore(m.Metadata) {
+				// The SUCCESS that ends a batch with more to come carries
+				// nothing the result needs: the notifications, the plan and the
+				// counters travel in the SUCCESS that ends the stream.
+				if err := s.write(&proto.Pull{N: pullBatchSize, QID: -1}); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			result.Notifications = notificationsOf(m.Metadata)
 			// The plan travels in the SUCCESS that terminates the stream, beside
 			// the notifications, because it is complete only once the statement
@@ -848,12 +934,66 @@ func (s *session) write(request any) error {
 	return nil
 }
 
+// hasMore reports whether a PULL's SUCCESS says the result has more rows to
+// pull. An absent or non-boolean has_more is a result that is complete.
+func hasMore(metadata map[string]packstream.Value) bool {
+	more, _ := metadata["has_more"].(bool)
+	return more
+}
+
+// readStreamed receives one response message in answer to a PULL, counting the
+// record bytes against the attempt's ceiling.
+//
+// What is counted is the length of each RECORD message as reassembled from its
+// chunks — the PackStream structure, its marker, signature and field list
+// included, the chunk headers and the end-of-message marker excluded — and
+// nothing else (SPEC/GRAPH.md § Received Result Ceiling, rule 3). The structure
+// is recognised by its marker and signature before it is decoded, so the record
+// that takes the count above the ceiling is dropped unread and unmapped: the
+// rows the attempt holds never amount to more than the ceiling (rule 4). A count
+// equal to the ceiling is within it.
+//
+// Returning the failure is all that ends the reception: the session sends
+// nothing more, and sendOnce closes the connection on its way out, with no
+// DISCARD, RESET or GOODBYE (rule 5). The failure is not retriable (rule 6).
+func (s *session) readStreamed() (any, error) {
+	msg, err := s.reader.ReadMessage()
+	if err != nil {
+		return nil, s.transportFailure(err)
+	}
+	if isRecordMessage(msg) {
+		s.received += int64(len(msg))
+		if s.received > s.ceiling {
+			return nil, &SendError{Kind: FailureResultCeiling, Socket: s.socket}
+		}
+	}
+	return s.decode(msg)
+}
+
+// recordMarker is the PackStream marker of a structure of one field, which is
+// what a RECORD is: TinyStruct (0xB0) with a field count of 1, its one field the
+// list of values.
+const recordMarker byte = 0xB1
+
+// isRecordMessage reports whether msg is a RECORD message, by the marker and
+// signature that open it. DecodeResponse selects the message type by the same
+// signature, so a message recognised here decodes as a RECORD and as nothing
+// else.
+func isRecordMessage(msg []byte) bool {
+	return len(msg) >= 2 && msg[0] == recordMarker && msg[1] == proto.TagRecord
+}
+
 // read receives one response message.
 func (s *session) read() (any, error) {
 	msg, err := s.reader.ReadMessage()
 	if err != nil {
 		return nil, s.transportFailure(err)
 	}
+	return s.decode(msg)
+}
+
+// decode decodes one response message the reader reassembled.
+func (s *session) decode(msg []byte) (any, error) {
 	response, err := proto.DecodeResponse(packstream.NewDecoder(bytes.NewReader(msg)))
 	if err != nil {
 		return nil, s.transportFailure(err)

@@ -4488,7 +4488,7 @@ This section does not restate them.
 | Exit Code | Cause |
 |-----------|-------|
 | 0 | The statement was sent to a server, ran, and its result was written to stdout. |
-| 1 | No server is listening for the roadmap; or a server could not be reached through the socket; or the connection was lost, or went unanswered, after the statement was sent; or a value the server returned could not be mapped onto the published result shape (`utils.ErrGraphServer`, see `DATA_FORMATS.md § Graph Client Result`, rule 3). Or the statement failed to parse or execute in the engine, or wrote a field the engine refused as too long for its durable format, or exhausted the 5-second statement time budget, or every attempt of the retry policy lost a serialisation conflict, or every attempt of the retry policy met a revoked snapshot, or committed in batches and stopped before completing, leaving the batches committed before the failure committed (`utils.ErrGraphEngine`). |
+| 1 | No server is listening for the roadmap; or a server could not be reached through the socket; or the connection was lost, or went unanswered, after the statement was sent; or a value the server returned could not be mapped onto the published result shape (`utils.ErrGraphServer`, see `DATA_FORMATS.md § Graph Client Result`, rule 3). Or the statement failed to parse or execute in the engine, or wrote a field the engine refused as too long for its durable format, or exhausted the 5-second statement time budget, or every attempt of the retry policy lost a serialisation conflict, or every attempt of the retry policy met a revoked snapshot, or committed in batches and stopped before completing, leaving the batches committed before the failure committed, or returned a result larger than the 256 MiB received result ceiling, so nothing was printed (`utils.ErrGraphEngine`). |
 | 2 | No statement supplied: `--query` absent and standard input empty, whitespace only, or a terminal; or `--query` present with an empty, whitespace-only, or absent value; or `--socket` supplied with an empty value (`utils.ErrRequired`). |
 | 2 | A positional argument was supplied. `graph client` accepts none: a bare Cypher statement on the command line, or any other token that is neither a flag nor a flag's value, is refused (`utils.ErrInvalidInput`). See `GRAPH.md § No Positional Query: A Stray Token Is Refused`. |
 | 3 | No roadmap selected and none provided via `-r` (`utils.ErrNoRoadmap`). |
@@ -4554,6 +4554,18 @@ the budget genuinely cut fails with exit code 1 and the budget line
 `GRAPH.md § Server Resolution`, rule 7, is canonical for the two deadlines and for
 why they differ.
 
+**The result is received in batches of 1000 rows, and at most 256 MiB of it.**
+The client pulls the result from the server a batch at a time and counts the
+bytes of the records it receives. A result that exceeds 256 MiB is not printed
+in part: the client stops receiving it, writes nothing to stdout, and fails with
+exit code 1 and the ceiling line `§ Client Error Cases` publishes. The remedy is
+to bound the result — add a `LIMIT`, or narrow the `RETURN` to fewer or smaller
+values. A statement that writes and returns rows is bound by the ceiling too, and
+its changes are already committed when the ceiling is reached, which the line
+says. The ceiling is fixed and no flag changes it.
+`GRAPH.md § Received Result Ceiling` is canonical for what is counted and for
+how the reception ends.
+
 ### Client Error Cases
 
 | Scenario | Exit Code | stderr Output |
@@ -4578,6 +4590,7 @@ why they differ.
 | Every attempt of the retry policy met a revoked snapshot: concurrent writes outpaced the read-only statement | 1 | "Error: graph engine error: graph read snapshot revoked: concurrent writes outpaced the read and its snapshot was revoked on every attempt within the 2.5s retry budget; nothing was written. The statement is valid — run it again, narrow the read, or run it when writes are quieter." |
 | A statement that commits in batches (`CALL { ... } IN TRANSACTIONS`) stopped before completing, and the engine's diagnostic states how many batches remain committed | 1 | "Error: graph engine error: graph batched write stopped before completing and was not retried; N batch(es) committed before the failure remain committed. Read the graph back before running the statement again: <engine diagnostic>" |
 | A statement that commits in batches stopped before completing, and the engine's diagnostic does not state how many batches remain committed | 1 | "Error: graph engine error: graph batched write stopped before completing and was not retried; some batches may have been committed before the failure, and their number is unknown. Read the graph back before running the statement again: <engine diagnostic>" |
+| The result the statement returns exceeds the 256 MiB received result ceiling, so the client stops receiving it | 1 | "Error: graph engine error: graph result exceeded the 256 MiB received result ceiling; nothing was printed, and any change the statement made was committed. Add a LIMIT, or narrow the RETURN to fewer or smaller values." |
 
 The parse/execution row carries the engine's own diagnostic after
 `graph query failed: `. The part `rmp` fixes is everything up to and including
@@ -4633,6 +4646,23 @@ neither the budget line, the conflict line nor the field-length line: each of
 those conditions, met inside a batch, arrives under the batched code.
 `GRAPH.md § Error Handling and Exit Codes`, rule 13, is canonical for the
 behaviour.
+
+**The ceiling row is `rmp`'s own text from end to end, and it is the one failure
+line that speaks of what was printed rather than of what was written.** No engine
+produced the failure: the client stopped receiving the result once its records
+exceeded 256 MiB, so there is no engine diagnostic to carry, and the line is
+compared in full. Its figure is rendered from the one declaration the client
+reads. "Nothing was printed" is true of every statement the line is written for:
+stdout holds zero bytes, and no notification diagnostic precedes the line. The
+line does not say that nothing was written, because it cannot: a statement that
+writes is committed whole before its first row is returned, so by the time its
+rows reach the ceiling its changes are durable, and "any change the statement
+made was committed" is what the line says instead. A read made no change, and
+the clause claims none for it. The remedy the line names bounds the result, which
+is the only thing that clears the failure: the same statement over the same graph
+returns the same result. `GRAPH.md § Received Result Ceiling` is canonical for
+the behaviour, and `GRAPH.md § Error Handling and Exit Codes`, rule 14, for the
+sentinel.
 
 **"Nothing was written" speaks of the graph's content.** The budget line, the
 conflict line, the revoked-snapshot line and the field-length line each say that

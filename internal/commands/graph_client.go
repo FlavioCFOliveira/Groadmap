@@ -78,6 +78,17 @@ import (
 // writes is no remedy for a statement that wrote nothing. It does not present
 // the condition as contention between writers, for the same reason.
 //
+// Item 13 adds the fifth remedy, for the received result ceiling: the statement
+// was valid and ran, and its result was larger than the client receives. Its
+// condition is in the registry's entry; its remedy here says that nothing was
+// printed and that any change the statement made was committed — never that
+// nothing was written, because a writing statement has committed before its
+// first row is returned — and gives the published line's remedy: add a LIMIT,
+// or narrow the RETURN to fewer or smaller values. It asks the caller to reduce
+// what the statement returns, where item 4's asks it to reduce the work. It
+// writes no figure for the ceiling, under item 10's prohibition: the published
+// line renders the figure from graphclient.ReceivedResultCeiling.
+//
 // The remedies do NOT write the retry budget's figure. graphWriteConflict
 // renders it from backoff.Total() so that one quantity keeps one expression, and
 // a figure spelled out here would be a second expression of it that disagreed
@@ -191,6 +202,9 @@ Output (stdout JSON):
 			"before the failure remain committed: read the graph back before running the " +
 			"statement again, because running it unchanged applies those batches a " +
 			"second time.",
+		"A statement whose result exceeded the received result ceiling was valid " +
+			"Cypher and ran; nothing was printed, and any change the statement made was " +
+			"committed: add a LIMIT, or narrow the RETURN to fewer or smaller values.",
 	}})+`Examples:
   rmp graph client -r myproject --query "MATCH (n:Spec) RETURN n.key"
   rmp graph client -r myproject --query "CREATE (n:Spec {key:'auth'})"

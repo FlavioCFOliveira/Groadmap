@@ -2077,6 +2077,20 @@ func servedGraphError(ctx context.Context, socket string, err error) error {
 		// this code, and this function returns rather than re-sending.
 		return newGraphQueryError(graphErrExecution, "query failed to execute: "+
 			graphBatchedWriteLine(sendErr.Committed, sendErr.Diagnostic))
+	case graphclient.FailureResultCeiling:
+		// The result exceeded the received result ceiling of the client this
+		// endpoint shares with the CLI, which stopped receiving it and returned
+		// nothing of it, so no node and no edge is rendered: a partial graph
+		// would be presented as the answer to the statement, which it is not.
+		// It is an execution failure, 400, like every failure that surfaced once
+		// the statement was running (rule 6), and its `error` is the ceiling line
+		// the CLI prints for the same condition (SPEC/WEB.md § Query-Bar Error
+		// Handling, rule 15).
+		//
+		// It is NOT re-sent: the same statement over the same graph returns the
+		// same result. The client never retries it, and this function returns
+		// rather than re-sending.
+		return newGraphQueryError(graphErrExecution, "query failed to execute: "+graphResultCeilingLine())
 	default:
 		return newGraphQueryError(graphErrExecution, "query failed to execute: "+sendErr.Diagnostic)
 	}
@@ -2097,6 +2111,17 @@ func graphBatchedWriteLine(committed int64, diagnostic string) string {
 	return "graph batched write stopped before completing and was not retried; " +
 		strconv.FormatInt(committed, 10) + " batch(es) committed before the failure remain " +
 		"committed. Read the graph back before running the statement again: " + diagnostic
+}
+
+// graphResultCeilingLine is the ceiling line of SPEC/COMMANDS.md § Client Error
+// Cases after its `Error: graph engine error: ` head, its figure rendered from
+// graphclient.ReceivedResultCeiling, the one declaration the client reads. The
+// CLI words the same line in internal/commands (graphResultCeiling), which this
+// package cannot import; the two are held to the same text by their tests.
+func graphResultCeilingLine() string {
+	return "graph result exceeded the " + graphclient.ReceivedResultCeilingFigure() + " received result " +
+		"ceiling; nothing was printed, and any change the statement made was committed. Add a LIMIT, " +
+		"or narrow the RETURN to fewer or smaller values."
 }
 
 // graphExecutionError words a statement the time budget cut as the single

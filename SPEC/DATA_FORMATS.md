@@ -1624,10 +1624,27 @@ Rules:
    statement cancelled for exhausting the endpoint's query time budget is an
    execution failure and carries the execution value; the budget adds no value of
    its own (see `WEB.md § Graph Query Time Budget`).
-3. `error` is written to be read by a person and is not parsed. For an execution
-   failure it carries the engine's own diagnostic text, so a given statement
-   produces the same diagnostic here as it produces on the CLI (see
-   `GRAPH.md § Error Handling and Exit Codes`, rule 2). For an invalid limit it
+3. `error` is written to be read by a person and is not parsed. An execution
+   failure carries one of two kinds of text, and `WEB.md § Query-Bar Error Handling`,
+   rule 7, is canonical for which failure carries which:
+   - **The engine's own diagnostic**, for a statement the engine failed —
+     including one cancelled for exhausting the query time budget and one that
+     wrote a field the engine refused as too long for its durable format — so a
+     given statement produces the same diagnostic here as it produces on the CLI
+     (see `GRAPH.md § Error Handling and Exit Codes`, rule 2).
+   - **Text of `rmp`'s own**, for a failure no engine diagnostic describes. Four
+     such failures carry the line `rmp graph client` writes for the same
+     condition, which `COMMANDS.md § Client Error Cases` defines, and each is
+     specified for this endpoint by its own rule of
+     `WEB.md § Query-Bar Error Handling`: a write conflict that exhausted the
+     retry policy (rule 11), a batched `CALL { ... } IN TRANSACTIONS` statement
+     that stopped before completing (rule 13), a read whose snapshot was revoked
+     on every attempt of the retry policy (rule 14), and a result over the
+     received result ceiling (rule 15). A fifth, a graph-server connection lost
+     or left unanswered after the statement was sent, carries text that names
+     the connection (rule 10).
+
+   For an invalid limit it
    names the rejected value. For a statement refused for an `EXPLAIN` or `PROFILE`
    prefix it is the one fixed line `WEB.md § Query-Bar Error Handling`, rule 12,
    publishes, which names neither the prefix nor the statement.

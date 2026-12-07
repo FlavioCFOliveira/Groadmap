@@ -358,6 +358,26 @@ func graphBatchedWrite(committed int64, diagnostic string) error {
 		"running the statement again: %s", utils.ErrGraphEngine, committed, diagnostic)
 }
 
+// graphResultCeiling is the published line for a statement whose result exceeded
+// the received result ceiling (SPEC/COMMANDS.md § Client Error Cases).
+//
+// It is `rmp`'s own text from end to end: no engine produced the failure — the
+// client stopped receiving the result — so there is no diagnostic to carry. It
+// says that nothing was printed, which is true of every statement it is written
+// for, and that any change the statement made was committed, because a statement
+// that writes is committed whole before its first row is returned. It never says
+// that nothing was written (SPEC/GRAPH.md § Received Result Ceiling, rule 7;
+// § Error Handling and Exit Codes, rule 14).
+//
+// The figure is rendered from graphclient.ReceivedResultCeiling, the one
+// declaration the client reads, so the line cannot name a ceiling the client
+// does not apply.
+func graphResultCeiling() error {
+	return fmt.Errorf("%w: graph result exceeded the %s received result ceiling; nothing was printed, "+
+		"and any change the statement made was committed. Add a LIMIT, or narrow the RETURN to fewer "+
+		"or smaller values.", utils.ErrGraphEngine, graphclient.ReceivedResultCeilingFigure())
+}
+
 // graphServerSilent is the published line for a server that stayed connected and
 // did not answer inside the caller's backstop deadline.
 //
@@ -503,6 +523,14 @@ func graphServerFailure(socket string, err error) error {
 		// was written are never written for it (SPEC/GRAPH.md § Error Handling
 		// and Exit Codes, rule 13).
 		return graphBatchedWrite(sendErr.Committed, sendErr.Diagnostic)
+	case graphclient.FailureResultCeiling:
+		// The result exceeded the received result ceiling. The client stopped
+		// receiving it and returned nothing of it, so nothing reaches stdout —
+		// not a row and not a notification — and the statement was not retried
+		// (SPEC/GRAPH.md § Received Result Ceiling, rule 6). The sentinel is the
+		// engine's because what the caller must act on is the statement
+		// (§ Error Handling and Exit Codes, rule 14).
+		return graphResultCeiling()
 	case graphclient.FailureFieldTooLong:
 		// The published field-length line, selected by the failure code the
 		// engine's server gives the refusal, as the conflict and the budget lines

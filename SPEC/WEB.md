@@ -840,27 +840,38 @@ work with an explicit time budget.
    undoes the recovery repair that opening performed (see
    [Knowledge Graph from the GoGraph Store](#knowledge-graph-from-the-gograph-store)
    and `GRAPH.md § What a Statement That Writes Nothing Changes on Disk`).
-8. **The budget is the whole of the bound this interface adds.** This version
-   bounds the work of a graph data request and adds nothing else to the web
-   interface: no request rate limit and no new endpoint. That the same budget also
-   binds `rmp graph client` is a property of the value, not a second bound on
-   this endpoint (see rule 1 and `GRAPH.md § Statement Time Budget`).
+8. **The budget is the whole of the bound this interface adds on the work.** This
+   version bounds the work of a graph data request and adds nothing else to the
+   web interface: no request rate limit and no new endpoint. That the same budget
+   also binds `rmp graph client` is a property of the value, not a second bound on
+   this endpoint (see rule 1 and `GRAPH.md § Statement Time Budget`). What a
+   request may **receive** is bounded separately, by the received result ceiling
+   the client this endpoint shares with the CLI applies to every statement (see
+   rule 9 and `GRAPH.md § Received Result Ceiling`); it bounds each request, not
+   the number of requests served at once. The interface applies no process-wide
+   limit on graph data requests served at once; this is a known limit, stated
+   with the ceiling's bounds (`GRAPH.md § Received Result Ceiling`, rule 9).
 9. **The budget bounds the work in time and not in memory, and which process
    bears the memory depends on whether the statement writes or reads.** A
    statement inside its budget can still cost gigabytes of resident memory. A
    writing statement's cost falls on `rmp graph serve`, which is the process that
    executes the statement, and it falls on a long-lived process with no exit to
    return it at. A reading statement's cost falls on this process: the engine
-   streams the rows, and this endpoint collects every row of the result before it
-   answers, so a read over a large Cartesian product costs this process memory of
-   the order a write costs the server, and this process keeps it after the request
-   has been answered. The node `LIMIT` this endpoint injects bounds that cost for a
-   statement that admits one; a statement that carries its own `LIMIT`, or that
-   admits none, is not bounded by it (see
-   [Graph Data Endpoint](#graph-data-endpoint)). Nothing else in this endpoint's
-   configuration bounds that cost, and the endpoint introduces no bound of its
-   own: `GRAPH.md § Peak Resident Memory` is canonical for what the memory is, for
-   what would bound it, and for why none of those levers is applied. The store on
+   streams the rows, and this endpoint collects the rows of the result before it
+   answers, up to the received result ceiling of 256 MiB of record bytes per
+   statement, and this process keeps what it collected after the request has been
+   answered. A result over the ceiling is not collected in part: the request fails
+   as an execution failure ([Query-Bar Error Handling](#query-bar-error-handling),
+   rule 15), so a read over a large Cartesian product costs this process an amount
+   proportional to the ceiling rather than to the rows the budget would have let it
+   receive (`GRAPH.md § Received Result Ceiling`). The node `LIMIT` this endpoint
+   injects bounds that cost further for a statement that admits one; a statement
+   that carries its own `LIMIT`, or that admits none, is bounded by the ceiling
+   alone (see [Graph Data Endpoint](#graph-data-endpoint)). The ceiling is the
+   shared client's and not this endpoint's own, and the endpoint introduces no
+   bound beside it: `GRAPH.md § Peak Resident Memory` is canonical for what the
+   memory is, for what would bound the graph server's share of it, and for why
+   none of those levers is applied. The store on
    disk is untouched either way (see
    `GRAPH.md § What a Statement That Writes Nothing Changes on Disk`).
 
@@ -4212,8 +4223,10 @@ of an internal read error, and what the body carries.
    and is surfaced with this same message; the budget is specified in
    [Graph Query Time Budget](#graph-query-time-budget). A statement sent to a
    graph server that then stopped answering is an execution failure of this same
-   case too, for the reason rule 10 gives. The endpoint answers HTTP
-   `400 Bad Request` with `kind` `execution` in every case of this rule.
+   case too, for the reason rule 10 gives, and so is a statement whose result
+   exceeds the received result ceiling, for the reason rule 15 gives. The
+   endpoint answers HTTP `400 Bad Request` with `kind` `execution` in every case
+   of this rule.
 
 3. **In-place, non-fatal.** In every case the message is shown in place on the
    page, the page does not crash, and the failure triggers no navigation, exactly
@@ -4341,16 +4354,22 @@ of an internal read error, and what the body carries.
    case 1's message requires; and the `error` of a plan-prefix refusal is the one
    fixed line rule 12 publishes. That line is `rmp`'s own text, because nothing ran
    to produce a diagnostic, and it has no CLI counterpart to read alike, because
-   `rmp graph client` publishes a plan rather than refusing the prefix. Two
+   `rmp graph client` publishes a plan rather than refusing the prefix. Five
    execution failures are the exception to the engine's diagnostic, and in
-   both of them the CLI prints its own text too, so the rule that the two surfaces
+   each of them the CLI prints its own text too, so the rule that the two surfaces
    read alike is kept rather than broken: a lost or silent server connection
    (rule 10) and an exhausted serialisation retry (rule 11) carry `rmp`'s own
    line, because no engine produced either failure and there is no engine
-   diagnostic to carry. A retry exhausted on revoked snapshots (rule 14) carries
+   diagnostic to carry. A batched statement that stopped before completing
+   (rule 13) carries `rmp`'s own line too, as the CLI does, because it must say
+   which batches remain committed, which an engine diagnostic naming only a
+   server session does not. A retry exhausted on revoked snapshots (rule 14) carries
    `rmp`'s own line too, as the CLI does, because the only diagnostic the
    engine's server forwards for it is a generic message naming a server session,
-   which tells the reader nothing to act on. A field the engine refuses as too long for its durable
+   which tells the reader nothing to act on. A result over the received result
+   ceiling (rule 15) carries `rmp`'s own line too, as the CLI does, because the
+   client stopped receiving the result and no engine produced a diagnostic. A
+   field the engine refuses as too long for its durable
    format is the one execution failure where the CLI prints a line of its own and
    the endpoint does not: the endpoint's `error` is `query failed to execute: `
    followed by the engine's diagnostic, as for any other engine failure, while
@@ -4561,6 +4580,33 @@ of an internal read error, and what the body carries.
     statement outside the retry policy. This is the sixth reason the
     `execution` kind arises, and it changes neither the status nor the kind set
     rule 4 enumerates.
+
+15. **A result over the received result ceiling is an execution failure, and
+    nothing of it is rendered.** The client this endpoint shares with the CLI
+    receives at most 256 MiB of record bytes for one statement and stops
+    receiving a result that exceeds that ceiling
+    (`GRAPH.md § Received Result Ceiling`). The endpoint renders no node and no
+    edge of such a result: a partial graph would be presented as the answer to
+    the statement, which it is not. The request fails as an execution failure,
+    HTTP `400` with `kind` `execution` — the status rule 4 settles, and the kind
+    rule 6 assigns to a failure that surfaced once the statement was running —
+    carrying as its `error` `query failed to execute: ` followed by the ceiling
+    line `rmp` prints for the same condition (`COMMANDS.md § Client Error Cases`),
+    taken from `graph result exceeded` to its end, without the sentinel prefix
+    that precedes it on stderr. The wording is the CLI's unchanged, its
+    "nothing was printed" included, so one condition reads the same on both
+    surfaces. That line is `rmp`'s own text,
+    and its remedy — add a `LIMIT`, or narrow the `RETURN` — is the correction
+    the `execution` kind names. It says that any change the statement made was
+    committed, because a statement that writes is committed whole before its
+    first row is returned, and the page's user must not read the failure as a
+    write that did not happen. `413` is not the status: RFC 9110, Section
+    15.5.14, defines it for request content larger than the server will process,
+    and what is too large here is the result, not the request. The ceiling
+    applies whether or not the endpoint injected its node `LIMIT`. The endpoint
+    MUST NOT re-send the statement. This is the seventh reason the `execution`
+    kind arises, and it changes neither the status nor the kind set rule 4
+    enumerates.
 
 ### Graph Labels Sidebar
 
@@ -7125,7 +7171,7 @@ states explicitly.
 | Level | Meaning | Examples |
 |-------|---------|----------|
 | `ERROR` | The server failed. The condition is answered with HTTP 500 and is a fault of the server or of the environment it cannot recover from. | A roadmap's database cannot be read; a page template fails to execute; a response body fails to encode; a roadmap's derived socket path is over the platform's bound, so no graph server can ever listen there. |
-| `WARN` | The server did not fail, but an operator needs to know what happened. The condition is caused by the client or by the environment and leaves the server serving. | A query-bar request refused for an invalid limit or for an `EXPLAIN` or `PROFILE` prefix, or whose statement failed in the engine (HTTP 400); a request refused for the host it names or for the site it comes from (HTTP 403); **a graph data request for a roadmap with no graph server running (HTTP 503)**; a roadmap skipped by the startup schema migration; the interface bound to a non-loopback address. |
+| `WARN` | The server did not fail, but an operator needs to know what happened. The condition is caused by the client or by the environment and leaves the server serving. | A query-bar request refused for an invalid limit or for an `EXPLAIN` or `PROFILE` prefix, or whose statement failed in the engine or returned a result over the received result ceiling (HTTP 400); a request refused for the host it names or for the site it comes from (HTTP 403); **a graph data request for a roadmap with no graph server running (HTTP 503)**; a roadmap skipped by the startup schema migration; the interface bound to a non-loopback address. |
 | `INFO` | Nothing failed and nothing calls for action, but the record states how a request ended. A successful request and a successful startup write no record. | A request abandoned by its client before the server answered it (HTTP 499; see [Requests Abandoned by the Client](#requests-abandoned-by-the-client)). |
 
 ### What Is Logged
@@ -7184,7 +7230,7 @@ original meaning and its original scope: a fault the server cannot recover from.
 | `GET /roadmaps/{name}/audit` | the audit page cannot be loaded | `ERROR` | 500 |
 | `GET /roadmaps/{name}/sprints/{id}` | the sprint cannot be loaded for a reason other than not-found | `ERROR` | 500 |
 | `GET /roadmaps/{name}/tasks/{id}` | the task page cannot be loaded for a reason other than not-found | `ERROR` | 500 |
-| `GET /roadmaps/{name}/graph/data` | the request's limit was invalid, its statement carried an `EXPLAIN` or `PROFILE` prefix, or its statement failed in the engine | `WARN` | 400 |
+| `GET /roadmaps/{name}/graph/data` | the request's limit was invalid, its statement carried an `EXPLAIN` or `PROFILE` prefix, or its statement failed in the engine or returned a result over the received result ceiling | `WARN` | 400 |
 | `GET /roadmaps/{name}/graph/data` | no graph server is listening for the roadmap, or a server answered but could not be reached | `WARN` | 503 |
 | `GET /roadmaps/{name}/graph/data` | the roadmap's derived socket path is over the platform's bound, or the graph cannot be reached for any other reason | `ERROR` | 500 |
 | HTML rendering | the page template fails to execute | `ERROR` | 500 |
@@ -11500,6 +11546,33 @@ Rules:
     the contention line and not the revoked-snapshot line (see
     [Query-Bar Error Handling](#query-bar-error-handling), rules 11 and 14, and
     `GRAPH.md § Acceptance Criteria`, criteria 106 to 109).
+308. **A result over the received result ceiling is answered `400` and renders
+    nothing.** Over a graph of 2000 `P` nodes, each carrying a key `k` of 200
+    characters, a `GET` of `/roadmaps/<roadmap>/graph/data` whose `q` is
+    `MATCH (a:P), (b:P), (c:P) RETURN a, b, c LIMIT 100000000` — a statement
+    carrying its own `LIMIT`, so the endpoint injects none — is answered HTTP
+    `400` with `kind` `execution`, and its `error` is exactly
+    `query failed to execute: ` followed by the ceiling line of
+    `COMMANDS.md § Client Error Cases` taken from `graph result exceeded` to its
+    end, compared character for character. The body carries no `nodes` and no
+    `edges` member. Which `error` was written is the observable that establishes
+    the bound: it is written only when the client stopped receiving at the
+    ceiling, and it is neither the budget's nor the unanswered server's, so the
+    criterion reads no resident-memory figure
+    (`BUILD.md § No Benchmarks and No Performance-Measurement Tests`). `rmp web`
+    goes on serving: a following request for the same roadmap's graph with the
+    default query is answered HTTP `200`. Against a scripted server whose
+    records total exactly the ceiling, the request is answered HTTP `200` (see
+    [Query-Bar Error Handling](#query-bar-error-handling), rule 15, and
+    `GRAPH.md § Received Result Ceiling`, rules 4 and 6).
+309. **The endpoint pulls a result in batches of 1000 rows, as the CLI does.**
+    Driven against the recording scripted server of
+    `GRAPH.md § Acceptance Criteria`, criterion 113, answering with 2500 rows in
+    three batches, a
+    `GET` of the graph data endpoint makes the server receive exactly three
+    `PULL` messages, each with `n` equal to `1000`, and no `PULL` whose `n` is
+    `-1`, because the endpoint receives through the client the CLI uses (see
+    `GRAPH.md § Received Result Ceiling`, rule 1).
 
 ## See Also
 

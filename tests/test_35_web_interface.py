@@ -6178,6 +6178,60 @@ class TestWebInterface:
             f"{len(view['edges'])} edges"
         )
 
+    def test_graph_query_over_the_received_result_ceiling_renders_nothing(self):
+        """AC308 (SPEC/WEB.md), against the real engine: over a graph of 2000 P
+        nodes, each carrying a key of 200 characters, a three-way Cartesian read
+        carrying its own LIMIT -- so the endpoint injects none -- is answered
+        HTTP 400 with kind execution and exactly the ceiling line, and the body
+        carries no nodes and no edges member. Which error was written is the
+        observable that establishes the bound: it is neither the budget's nor
+        the unanswered server's, so no resident-memory figure is read
+        (SPEC/BUILD.md "No Benchmarks and No Performance-Measurement Tests").
+        The same rmp web process goes on serving: the default query for the same
+        roadmap is answered 200 (SPEC/WEB.md section Query-Bar Error Handling,
+        rule 15; SPEC/GRAPH.md section Received Result Ceiling, rules 4 and 6).
+
+        The scripted half of the criterion -- records totalling exactly the
+        ceiling answered 200 -- is internal/web's
+        TestHandleGraphData_AResultOverTheCeilingIsAnswered400AndRendersNothing.
+        """
+        ceiling_error = (
+            "query failed to execute: graph result exceeded the 256 MiB received "
+            "result ceiling; nothing was printed, and any change the statement made "
+            "was committed. Add a LIMIT, or narrow the RETURN to fewer or smaller values."
+        )
+        name = "ceiling-train"
+        self._run(["roadmap", "create", name])
+        self._serve_graph(
+            name,
+            "UNWIND range(1, 2000) AS i CREATE (:P {k: 'release-train-' + "
+            "right('0000' + toString(i), 4) + '-' + "
+            "substring(reduce(s = '', x IN range(1, 40) | s + 'abcde'), 0, 181)})",
+        )
+        seeded = self._graph(
+            "MATCH (n:P) RETURN count(n), min(size(n.k)), max(size(n.k))", roadmap=name)
+        assert seeded["rows"] == [[2000, 200, 200]], seeded
+
+        proc, port = self._start(["--port", "0"])
+        status, _, body = self._req(
+            port,
+            self._graph_data(
+                port, q="MATCH (a:P), (b:P), (c:P) RETURN a, b, c LIMIT 100000000",
+                limit="100", roadmap=name),
+            timeout=30,
+        )
+        assert status == 400, f"a result over the ceiling is answered 400; got {status}: {body[:300]!r}"
+        err = json.loads(body)
+        assert err.get("kind") == "execution", f"kind must be execution: {err}"
+        assert err.get("error") == ceiling_error, (
+            f"the error must be the ceiling line, character for character:\n"
+            f"  got:  {err.get('error')!r}\n  want: {ceiling_error!r}")
+        assert "nodes" not in err and "edges" not in err, (
+            f"nothing of a result over the ceiling is rendered: {sorted(err)}")
+
+        status, _, body = self._req(port, self._graph_data(port, roadmap=name), timeout=30)
+        assert status == 200, f"rmp web must go on serving; got {status}: {body[:300]!r}"
+
     def test_query_bar_invalid_limit_is_resolved_before_the_statement_runs(self):
         """AC123: the limit is resolved BEFORE the statement runs, so a request
         carrying both an invalid limit and a statement that would have written is

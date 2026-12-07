@@ -474,6 +474,12 @@ func TestGraphServerFailure_MapsEveryClientFailureOntoAPublishedLine(t *testing.
 			want: errorLine(graphReadSnapshotRevoked()),
 		},
 		{
+			name:     "a result over the received result ceiling carries a line of its own",
+			sentinel: utils.ErrGraphEngine,
+			err:      &graphclient.SendError{Kind: graphclient.FailureResultCeiling, Socket: socket},
+			want:     errorLine(graphResultCeiling()),
+		},
+		{
 			name:     "a field too long for a durable format carries a line of its own",
 			sentinel: utils.ErrGraphEngine,
 			err: &graphclient.SendError{
@@ -600,6 +606,36 @@ func TestGraphReadSnapshotRevoked_MatchesThePublishedLineAndIsNotTheConflictLine
 	}
 	if strings.Contains(err.Error(), "graph query failed: ") {
 		t.Error("the revoked-snapshot line carries the parse/execution prefix")
+	}
+}
+
+// TestGraphResultCeiling_MatchesThePublishedLineAndRendersTheDeclaredFigure pins
+// the ceiling line character for character against SPEC/COMMANDS.md § Client
+// Error Cases, its sentinel, and the source of its figure: the declaration the
+// client reads (SPEC/GRAPH.md § Received Result Ceiling, rules 2 and 6;
+// § Error Handling and Exit Codes, rule 14; § Acceptance Criteria, criterion
+// 111).
+func TestGraphResultCeiling_MatchesThePublishedLineAndRendersTheDeclaredFigure(t *testing.T) {
+	const published = "Error: graph engine error: graph result exceeded the 256 MiB received result " +
+		"ceiling; nothing was printed, and any change the statement made was committed. Add a LIMIT, " +
+		"or narrow the RETURN to fewer or smaller values."
+
+	err := graphResultCeiling()
+
+	if got := errorLine(err); got != published {
+		t.Errorf("the ceiling line does not match SPEC/COMMANDS.md § Client Error Cases character "+
+			"for character:\n got %q\nwant %q", got, published)
+	}
+	if !errors.Is(err, utils.ErrGraphEngine) {
+		t.Errorf("error = %v, want it to wrap utils.ErrGraphEngine (exit code 1)", err)
+	}
+	if !strings.Contains(err.Error(), " "+graphclient.ReceivedResultCeilingFigure()+" ") {
+		t.Errorf("the line does not carry the figure rendered from graphclient.ReceivedResultCeiling "+
+			"(%q): %q", graphclient.ReceivedResultCeilingFigure(), err.Error())
+	}
+	if conflictNothingWritten.MatchString(err.Error()) {
+		t.Error("the ceiling line says that nothing was written; a writing statement has committed " +
+			"before its first row is returned (SPEC/GRAPH.md § Received Result Ceiling, rule 7)")
 	}
 }
 
