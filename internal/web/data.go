@@ -2036,6 +2036,27 @@ func servedGraphError(ctx context.Context, socket string, err error) error {
 				"every attempt within the "+backoff.Total().String()+" retry budget; nothing was "+
 				"written. The statement is valid — run it again, and spread concurrent writes "+
 				"across distinct nodes.")
+	case graphclient.FailureRevoked:
+		// A read-only statement whose snapshot the server revoked on every
+		// attempt, because concurrent writes outpaced it. It arrives under the
+		// conflict's code, and the client this endpoint shares with the CLI told
+		// the two apart by the message; the `error` is the line of the condition
+		// the last attempt met, exactly as the CLI's is (SPEC/WEB.md § Query-Bar
+		// Error Handling, rule 14).
+		//
+		// It is a 400 with the execution kind for rule 11's reasons: the server
+		// was reached, ran the statement, and went on serving. Its `error` is
+		// `rmp`'s own revoked-snapshot line rather than the engine's diagnostic,
+		// because the only diagnostic the engine's server forwards for it is a
+		// generic message naming a server session (rule 7), and it is not the
+		// contention line, whose remedy of spreading writes does not apply to a
+		// statement that wrote nothing. The statement is NOT re-sent outside the
+		// retry policy.
+		return newGraphQueryError(graphErrExecution,
+			"query failed to execute: graph read snapshot revoked: concurrent writes outpaced the "+
+				"read and its snapshot was revoked on every attempt within the "+
+				backoff.Total().String()+" retry budget; nothing was written. The statement is "+
+				"valid — run it again, narrow the read, or run it when writes are quieter.")
 	case graphclient.FailureBudget:
 		// The budget line, produced by the one function that owns it, so the two
 		// paths report an exhausted budget in the same words.

@@ -239,16 +239,28 @@ _TAG_SUCCESS = 0x70
 _TAG_FAILURE = 0x7F
 
 # bolt/server/errors.go maps a first-updater-wins MVCC collision onto this
-# code, and internal/graphclient/statement.go matches exactly it. Nothing else
-# in the product is retried.
+# code, and a snapshot revoked under the engine's MVCC retention budget onto
+# the same code; internal/graphclient/statement.go retries exactly it, and
+# tells the two conditions apart by the message (GRAPH.md "Concurrency Inside
+# the Server", rules 3 and 4). Nothing else in the product is retried.
 _CONFLICT_CODE = "Neo.TransientError.Transaction.Outdated"
 
-# The engine's own diagnostic for the collision. It is deliberately NOT
-# asserted anywhere: the whole point of the published line is that `rmp`
-# stopped making the caller read this text to find out what happened.
+# The engine's own diagnostic for the collision, as captured from the real
+# engine: internal/graphserve's
+# TestServer_TheOutdatedSplitIsPinnedAgainstTheRealEngine re-captures it on
+# every run and fails if the engine sends anything else, so this listener
+# answers with what the engine sends (criterion 108). The client selects the
+# conflict line by the substring `mvcc: serialization conflict` in it.
 _CONFLICT_MESSAGE = (
-    "mvcc: serialization conflict in node properties: another transaction "
-    "committed first"
+    REPO_ROOT / "internal" / "graphclient" / "testdata" / "engine_conflict_message.txt"
+).read_text(encoding="utf-8").rstrip("\n")
+
+# The generic message the engine's server forwards for a snapshot it revoked
+# (bolt/server/session.go, sanitiseErr): it names a server session and nothing
+# else, and it does not contain the conflict's text.
+_REVOKED_MESSAGE = (
+    "An internal error occurred. See server logs for details "
+    "(session: 7c1e0a94b2d35f68)."
 )
 
 # A Unix domain socket path is bounded by sun_path. The derived path here is
@@ -350,7 +362,8 @@ class ConflictingBoltServer:
     """
 
     def __init__(self, socket_path, failure_code=_CONFLICT_CODE,
-                 failure_message=_CONFLICT_MESSAGE, on_run="fail"):
+                 failure_message=_CONFLICT_MESSAGE, on_run="fail",
+                 message_for_run=None):
         self.socket_path = socket_path
         # What the listener does with a RUN. "fail" answers the failure below;
         # "close" drops the connection without answering, which is a
@@ -367,6 +380,11 @@ class ConflictingBoltServer:
         # is what makes the contrast between the two published lines drivable
         # end to end rather than merely arguable.
         self._failure = _failure_message(failure_code, failure_message)
+        # When given, message_for_run(n) is the message answered to the RUN
+        # numbered n (one-based), under the same code, so one listener can
+        # answer a run whose attempts meet different conditions.
+        self._failure_code = failure_code
+        self._message_for_run = message_for_run
         self.runs = 0
         self.connections = 0
         self._lock = threading.Lock()
@@ -443,11 +461,16 @@ class ConflictingBoltServer:
                 if tag == _TAG_RUN:
                     with self._lock:
                         self.runs += 1
+                        run = self.runs
                     if self._on_run == "close":
                         return
                     if self._on_run == "silent":
                         self._stop.wait(30)
                         return
+                    if self._message_for_run is not None:
+                        conn.sendall(_failure_message(
+                            self._failure_code, self._message_for_run(run)))
+                        continue
                     conn.sendall(self._failure)
                     continue
                 if tag in (_TAG_HELLO, _TAG_LOGON):
@@ -4438,6 +4461,84 @@ class TestErrorStringParity:
         )
 
         REACHED.add(key)
+
+    def test_graph_read_snapshot_revoked_line_when_every_attempt_is_revoked(self):
+        """SPEC/GRAPH.md acceptance criteria 107 and 110.
+
+        Driven against a listener that answers every attempt of a read-only
+        statement with the shared code and the generic message the engine's
+        server forwards for a revoked snapshot, `rmp graph client` exits 1
+        once the retry policy is spent, writes zero bytes to stdout, and
+        writes on stderr exactly the revoked-snapshot line COMMANDS.md
+        publishes -- not the conflict line, and not the parse/execution line.
+
+        Criterion 110 is driven by the same listener: each run alternates the
+        two messages over its first four attempts and then holds the
+        condition it must end on, so its last attempt's condition is known
+        whatever number of attempts the jittered walk makes, and each run met
+        the other condition before its last attempt. The line written is the
+        one of the last attempt's condition in both directions.
+        """
+        revoked = (
+            "Error: graph engine error: graph read snapshot revoked: concurrent "
+            "writes outpaced the read and its snapshot was revoked on every "
+            "attempt within the 2.5s retry budget; nothing was written. The "
+            "statement is valid \u2014 run it again, narrow the read, or run it "
+            "when writes are quieter."
+        )
+        conflict = (
+            "Error: graph engine error: graph write conflict: another writer "
+            "committed first on every attempt within the 2.5s retry budget; "
+            "nothing was written. The statement is valid \u2014 run it again, "
+            "and spread concurrent writes across distinct nodes."
+        )
+        for key in (revoked, conflict):
+            assert key in CORPUS, (
+                f"SPEC/COMMANDS.md no longer publishes {key!r} in these words")
+
+        socket_path = str(
+            self.test.home_dir / ".roadmaps" / self.roadmap / "graph.sock"
+        )
+        args = ["graph", "client", "-r", self.roadmap, "--query",
+                "MATCH (s:Spec) RETURN s.key ORDER BY s.key"]
+
+        def ending_on(last, other):
+            return lambda run: other if run in (1, 3) else last
+
+        runs = [
+            ("every attempt revoked", lambda run: _REVOKED_MESSAGE, revoked, conflict),
+            ("conflicts, then revoked to the end",
+             ending_on(_REVOKED_MESSAGE, _CONFLICT_MESSAGE), revoked, conflict),
+            ("revoked, then conflicts to the end",
+             ending_on(_CONFLICT_MESSAGE, _REVOKED_MESSAGE), conflict, revoked),
+        ]
+        for label, messages, want, not_want in runs:
+            with ConflictingBoltServer(socket_path, message_for_run=messages) as server:
+                rc, out, err = self.run_stdin(args)
+            actual_line = err.splitlines()[0] if err else ""
+
+            assert rc == 1, f"{label}: exit code {rc}, want 1; stderr={err!r}"
+            assert out == "", f"{label}: a failing invocation wrote to stdout: {out!r}"
+            assert actual_line == want, (
+                f"{label}: the line does not match SPEC/COMMANDS.md\n"
+                f"  published at: {_where(want)}\n"
+                f"  published: {want!r}\n"
+                f"  captured:  {actual_line!r}\n"
+                f"  full stderr: {err!r}"
+            )
+            assert not_want not in err, (
+                f"{label}: the other condition's line was written: {err!r}")
+            assert "graph query failed: " not in err, (
+                f"{label}: the parse/execution line was written for a valid "
+                f"statement: {err!r}")
+            # The same number of attempts criterion 55 drives for the
+            # conflict: the policy's jittered walk, more than the fixed
+            # ladder's six (internal/backoff).
+            assert server.runs > 6, (
+                f"{label}: the listener saw {server.runs} RUN message(s); both "
+                f"conditions are retried under the retry policy's full walk")
+
+        REACHED.add(revoked)
 
     def test_graph_client_words_contention_and_a_bad_statement_differently(self):
         """The property the contention line was published FOR, driven end to

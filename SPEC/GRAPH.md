@@ -2803,11 +2803,14 @@ Behaviour:
    relationship type, a property key or a schema identifier — longer than the
    engine's token limit, and `Neo.ClientError.Data.DataUnsupportedByStoreFormat`
    for any other field a durable format cannot carry. `rmp` recognises the class
-   by those two codes and by nothing else, as it recognises the conflict and the
-   budget classes by theirs. It MUST NOT be recognised by matching the engine's
-   message text: that text is the engine's to reword, a match on it fails
-   silently at the next version bump, and the whole point of a code is that it
-   survives the wording.
+   by those two codes and by nothing else, as it recognises the budget class by
+   its code. The conflict class is the one exception in the product: its code is
+   shared with the revoked snapshot, so the message decides between the two, and
+   [Concurrency Inside the Server](#concurrency-inside-the-server), rule 4,
+   states why and how a rewording is caught. The field-length class MUST NOT be
+   recognised by matching the engine's message text: that text is the engine's
+   to reword, a match on it fails silently at the next version bump, and the
+   whole point of a code is that it survives the wording.
 4. **The published line ends in the engine's diagnostic, and the resulting echo
    is deliberate.** The engine formats every such refusal with the field kind and
    both figures — the length the field occupies and the maximum in force — and
@@ -3034,6 +3037,7 @@ graph subcommand can reach would be incomplete without it.
 | A label, relationship type or property key the statement writes is longer than the engine's token limit, or another field it writes is longer than a durable format can carry, and the engine refuses the statement (see [Field Length Limits](#field-length-limits)) | `utils.ErrGraphEngine` | 1 |
 | The statement exhausts the statement time budget and is cancelled (see [Statement Time Budget](#statement-time-budget)) | `utils.ErrGraphEngine` | 1 |
 | Every attempt of the client's retry policy loses a serialisation conflict against a graph server (see [Concurrency Inside the Server](#concurrency-inside-the-server), rule 9) | `utils.ErrGraphEngine` | 1 |
+| Every attempt of the client's retry policy meets a revoked snapshot: the server refuses a read-only statement because concurrent writes outpaced it (see [Concurrency Inside the Server](#concurrency-inside-the-server), rules 3, 4 and 9) | `utils.ErrGraphEngine` | 1 |
 | A statement that commits in batches, through `CALL { ... } IN TRANSACTIONS`, stops before completing; the batches committed before the failure remain committed (see rule 13 below) | `utils.ErrGraphEngine` | 1 |
 | `graph serve` cannot open, recover, read, or write the graph store, or cannot create its directory (I/O or corruption), or cannot bring the graph directory or an entry below it to the mode `0700` or `0600` it requires (see [Persistence Layout](#persistence-layout), rule 4) | `utils.ErrGraphStore` | 1 |
 | `graph serve` recovers the graph store without an error, but the recovery reports that it did not replay the log cleanly; the write-ahead log is left unchanged and the store is not served (see [Concurrency and Recovery](#concurrency-and-recovery), and rule 11 below) | `utils.ErrGraphStore` | 1 |
@@ -3127,6 +3131,20 @@ Rules:
    `COMMANDS.md § Graph Management` publishes the exact line, and
    [Concurrency Inside the Server](#concurrency-inside-the-server) states the
    behaviour behind it.
+
+   **A retry exhausted on revoked snapshots belongs to this rule and publishes a
+   second line.** The engine's server reports a revoked snapshot under the code
+   it gives a lost conflict, the client retries both under the same policy, and
+   it tells them apart by the message alone
+   ([Concurrency Inside the Server](#concurrency-inside-the-server), rules 3
+   and 4). The failure carries `utils.ErrGraphEngine` and exit code 1, for the
+   reason the conflict does: the statement reached the engine, and the engine
+   refused every attempt of it. It introduces no new exit code. Its message is
+   not the conflict line: the whole of it is `rmp`'s own text; it names the
+   revoked snapshot rather than the statement or a contending writer, it states
+   that nothing was written, and it names the remedy — run the statement again,
+   narrow the read, or run it when writes are quieter.
+   `COMMANDS.md § Client Error Cases` publishes the exact line.
 
 8. **An over-long field fails in the same class and publishes a line of its own
    too, and it is the fourth that does.** It carries
@@ -4463,7 +4481,25 @@ process. What that means is fixed by the engine and is not Groadmap's to choose:
 3. **A write-write collision is detected rather than prevented.** The first
    updater wins, and the loser's transaction fails with a retriable serialisation
    conflict, reported as `Neo.TransientError.Transaction.Outdated`.
-4. **That conflict is a normal outcome and MUST be retried.** It is not a fault,
+
+   **The same code carries a second condition, a revoked snapshot, and only the
+   message tells the two apart.** The engine retains, for every pinned snapshot,
+   the versions that snapshot can still see, and it bounds that retention by its
+   MVCC retention budget. When concurrent writes push the retained versions past
+   that budget, the engine revokes pinned snapshots, and a statement reading
+   under a revoked snapshot fails. The engine's Bolt server reports that failure
+   under the same code, `Neo.TransientError.Transaction.Outdated`, and a failure
+   crosses the protocol as a code and a message and nothing else. Only the
+   message differs: for a lost conflict the server forwards the engine's own
+   text, which contains `mvcc: serialization conflict`, possibly inside a longer
+   message; for a revoked snapshot it forwards its generic internal-error
+   message, which names the server session and nothing else. Groadmap does not
+   set the retention budget, so the engine's default is in force. Every Groadmap
+   surface sends each statement outside an explicit transaction, and under that
+   mode only a read-only statement can have its snapshot revoked; a statement
+   that writes cannot.
+4. **That code is a normal outcome and MUST be retried, whichever of its two
+   conditions it carries.** It is not a fault,
    it does not indicate a defect in the statement, and it MUST NOT be surfaced to
    the caller on its first occurrence. Every client this product ships retries it,
    under the loop of the project's single retry policy and under that policy's
@@ -4474,6 +4510,35 @@ process. What that means is fixed by the engine and is not Groadmap's to choose:
    The shape is a second entry point of the one package that owns retrying,
    selected by the caller; it is never a constant moved out of that package for
    this caller's benefit, and never a loop the client keeps privately.
+
+   **The client splits the code by its message, and that split is the one place a
+   Groadmap surface reads the engine's message to classify a failure.** A failure
+   under `Neo.TransientError.Transaction.Outdated` whose message contains the
+   substring `mvcc: serialization conflict` is a write conflict; every other
+   failure under that code is a revoked snapshot. The match is a substring match,
+   so a conflict text the server wraps in a longer message is still a conflict.
+   Both conditions are retried under the same policy — the same attempts, the
+   same delay shape and the same total — because neither committed anything and
+   a retry of either runs against a fresh snapshot. The split decides one thing
+   only: which line reports a retry that is exhausted (rule 9). It is applied to
+   each attempt, and the attempts of one run need not agree: a run can meet a
+   conflict on one attempt and a revoked snapshot on the next. **The last
+   attempt decides.** When the policy is exhausted, the line written is the one
+   of the condition the last attempt was refused with — the conflict line if
+   that attempt lost a conflict, the revoked-snapshot line if its snapshot was
+   revoked — whatever the earlier attempts met. The code alone
+   cannot decide it, because the engine's server gives both conditions that code,
+   and the message is all that remains.
+
+   **The default falls on the revoked snapshot, and that is the safe direction.**
+   Were the engine to reword its conflict text, a conflict would be reported as a
+   revoked snapshot, and a revoked snapshot would never be reported as a
+   conflict. Both lines state that nothing was written and that the statement is
+   valid and may be run again, so such a misreport changes only the second half
+   of the remedy. A rewording does not pass unnoticed: a test against the real
+   engine, with the retention budget forced to one byte so that a revocation is
+   produced on demand, pins the split
+   ([Acceptance Criteria](#acceptance-criteria), criterion 109).
 
    **One concurrent refusal is retriable in fact and is still not retried.** A
    transaction that frees a `UNIQUE` value — for example by deleting the node
@@ -4487,8 +4552,9 @@ process. What that means is fixed by the engine and is not Groadmap's to choose:
    longer briefly see two holders of a `UNIQUE` value": the release was moved
    after publication so that no reader ever sees a value held twice. The clients
    this product ships do **not** retry it. They retry
-   `Neo.TransientError.Transaction.Outdated` and nothing else, because that code
-   means only a lost conflict, while `ConstraintValidationFailed` is equally the
+   `Neo.TransientError.Transaction.Outdated` and nothing else, because both
+   conditions that code carries committed nothing and succeed when run again,
+   while `ConstraintValidationFailed` is equally the
    code of a genuine violation — a write of a value another node still holds —
    and the two arrive identical, so a client cannot tell which one it has. A
    retry of a genuine violation would only fail again, under a delay, and a
@@ -4503,6 +4569,8 @@ process. What that means is fixed by the engine and is not Groadmap's to choose:
    applied.** The losing transaction committed nothing, so re-running its
    statement runs it against a graph that never saw it. A statement that is not
    idempotent is therefore no less safe to retry here than it was to run once. A
+   statement whose snapshot was revoked is safe to retry for a plainer reason: it
+   is read-only, so it wrote nothing, and its retry takes a fresh snapshot. A
    statement that commits in batches is outside this rule: the conflict of one of
    its batches arrives under a code of its own, after earlier batches may have
    committed, and is never retried
@@ -4536,7 +4604,9 @@ process. What that means is fixed by the engine and is not Groadmap's to choose:
    node — which is the shape this project produces itself when several agents
    stamp provenance on the same node — and the remedy that removes the failure,
    rather than moving the threshold at which it appears, is to spread those
-   writes across distinct nodes.
+   writes across distinct nodes. The rule speaks of the conflict alone: a
+   revoked snapshot is not a hot-node shape, because the statement that meets it
+   writes nothing, and its remedy is the read's own (rule 9).
 9. **An exhausted retry is reported as itself, and is not left to be inferred
    from the engine's diagnostic.** A caller that has spent the whole retry budget
    losing conflicts has exactly one decision to make — run the statement again,
@@ -4548,6 +4618,23 @@ process. What that means is fixed by the engine and is not Groadmap's to choose:
    `COMMANDS.md § Graph Management` publishes the exact line, and
    [Error Handling and Exit Codes](#error-handling-and-exit-codes), rule 7,
    states the class it carries.
+
+   **A retry exhausted on revoked snapshots carries a line of its own too, and
+   not the conflict's.** The conflict line tells the caller to spread concurrent
+   writes across distinct nodes, which is no remedy for a read-only statement:
+   it wrote nothing to spread. Its line is `rmp`'s own text from end to end as
+   well: it states that concurrent writes outpaced the read and that its
+   snapshot was revoked on every attempt, states that nothing was written, and
+   names the remedy — run the statement again, narrow the read, or run it when
+   writes are quieter. `COMMANDS.md § Client Error Cases` publishes the exact
+   line.
+
+   **A run whose attempts met both conditions reports the last one.** Every
+   attempt of such a run was refused under the same code, and the line written
+   is the one of the condition the last attempt met, as rule 4 states: a run
+   that ends on a lost conflict writes the conflict line, and a run that ends on
+   a revoked snapshot writes the revoked-snapshot line. The condition that
+   stopped the statement is the one whose remedy the caller is given.
 
 ### Durability and Checkpointing in a Long-Lived Process
 
@@ -4890,7 +4977,12 @@ Rules:
    conflict is the outcome and a caller unable to tell it from an invalid
    statement would have nothing to act on; `COMMANDS.md § Graph Management`
    publishes that line. A caller whose **deadline** expires first fails as that
-   deadline requires, under rule 7.
+   deadline requires, under rule 7. A revoked snapshot arrives under the same
+   code as the conflict and is retried under the same policy and the same
+   deadline; a caller whose retry policy is exhausted on it fails with the
+   revoked-snapshot line instead, which `COMMANDS.md § Client Error Cases`
+   publishes (see [Concurrency Inside the Server](#concurrency-inside-the-server),
+   rules 3, 4 and 9).
 
    **The retry gives up with most of the caller's deadline unspent, and that is
    deliberate rather than an oversight.** The retry policy's total is 2500 ms and
@@ -6432,8 +6524,10 @@ what is compared is a store no process holds open.
     `IMPLEMENTATION.md § Retry Logic`).
 55. **An exhausted retry prints the published contention line, in full.** Driven
     against a server that answers every statement with the serialisation
-    conflict, `rmp graph client` exits 1 once the retry policy's total is spent,
-    writes zero bytes to stdout, and writes on stderr exactly the line
+    conflict — the code `Neo.TransientError.Transaction.Outdated` with a message
+    that contains `mvcc: serialization conflict` — `rmp graph client` exits 1
+    once the retry policy's total is spent, writes zero bytes to stdout, and
+    writes on stderr exactly the line
     `COMMANDS.md § Client Error Cases` publishes, compared character for
     character. The criterion MUST compare the whole line rather than a prefix,
     because the distinction it exists to establish — contention as against an
@@ -7101,6 +7195,68 @@ read the model; they measure nothing
      committed: the line is a batched-statement line and not the field-length
      line (see [Error Handling and Exit Codes](#error-handling-and-exit-codes),
      rules 6, 8, 9 and 13).
+106. **A revoked snapshot is retried and is not surfaced on its first
+     occurrence.** Against a server whose engine's MVCC retention budget is
+     forced to one byte, a read-only statement sent through `rmp graph client`
+     while a concurrent writer commits has its snapshot revoked, and the client
+     exits 0 and writes the statement's result to stdout. The criterion MUST
+     establish that at least one attempt was refused with a revoked snapshot,
+     so that a pass is never a read that met no revocation at all, and MUST
+     assert the result against the graph's committed content (see
+     [Concurrency Inside the Server](#concurrency-inside-the-server), rules 3,
+     4 and 5).
+107. **A retry exhausted on revoked snapshots prints the revoked-snapshot line,
+     in full, and nothing is written.** Driven against a server that answers
+     every attempt of a read-only statement with
+     `Neo.TransientError.Transaction.Outdated` and the generic message the
+     engine's server forwards for a revoked snapshot, `rmp graph client` exits
+     1 once the retry policy's total is spent, writes zero bytes to stdout, and
+     writes on stderr exactly the revoked-snapshot line
+     `COMMANDS.md § Client Error Cases` publishes, compared character for
+     character. It does not write the conflict line and does not write the
+     `graph query failed: ` line. The number of attempts made is the retry
+     policy's, the same number criterion 55 drives for the conflict. In the
+     test against the real engine, a read-back afterwards finds the graph's
+     content unchanged; the read-back applies to that test only, because a
+     scripted server holds no graph to read back (see
+     [Concurrency Inside the Server](#concurrency-inside-the-server), rule 9,
+     and [Error Handling and Exit Codes](#error-handling-and-exit-codes),
+     rule 7).
+108. **A conflict still prints the conflict line.** Driven against a server
+     that answers every attempt with `Neo.TransientError.Transaction.Outdated`
+     and the message the real engine forwards for a lost serialisation
+     conflict, captured from that engine rather than written by the test,
+     `rmp graph client` exits 1 and writes on stderr exactly the conflict line
+     `COMMANDS.md § Client Error Cases` publishes, and not the revoked-snapshot
+     line (see [Concurrency Inside the Server](#concurrency-inside-the-server),
+     rules 4 and 9).
+109. **The split between the two conditions is pinned against the real engine,
+     and survives a wrapped conflict message.** The client's classification is
+     applied to failures the real engine produced, and the criterion asserts
+     three outcomes: a failure the engine gave a read-only statement whose
+     snapshot it revoked, with the retention budget forced to one byte, is a
+     revoked snapshot; a failure it gave a transaction that lost a
+     serialisation conflict is a conflict; and that conflict message with
+     further text placed before and after it is still a conflict. A rewording
+     of the engine's conflict text therefore fails this criterion rather than
+     turning conflicts into revoked snapshots unnoticed (see
+     [Concurrency Inside the Server](#concurrency-inside-the-server), rule 4).
+110. **A mixed run reports the condition of its last attempt.** Driven against
+     a server that answers every attempt with
+     `Neo.TransientError.Transaction.Outdated`, `rmp graph client` exits 1 once
+     the retry policy is exhausted and writes zero bytes to stdout. The number
+     of attempts is random, because the retry policy jitters it, so the server
+     cannot script which attempt is the last: it answers early attempts with
+     the message of the other condition and then holds the message of the
+     final condition on every attempt that follows, so that every run meets the
+     other condition before its last attempt. In a run that holds the message
+     of a lost serialisation conflict, stderr holds exactly the conflict line of
+     `COMMANDS.md § Client Error Cases`; in a run that holds the generic message
+     of a revoked snapshot, it holds exactly the revoked-snapshot line. Both
+     lines are compared character for character, so that a client that
+     reported the first attempt's condition fails the criterion (see
+     [Concurrency Inside the Server](#concurrency-inside-the-server), rules 4
+     and 9).
 
 
 ## See Also

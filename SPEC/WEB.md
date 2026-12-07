@@ -4278,6 +4278,10 @@ of an internal read error, and what the body carries.
    boundary this endpoint classifies by. The distinction the caller needs is
    carried in the body, by an `error` that names the contention (rule 11), and not
    by a status that would have to assert something else in order to carry it.
+   A request whose retry is exhausted on revoked snapshots carries this same
+   `400` and this same `execution` kind, for the same reasons: the server was
+   reached and ran the statement, and the failure surfaced once it was running
+   (rule 14).
 
 5. **The `limit` is resolved first and the prefix is examined second, so no two
    kinds can both apply.** One request can carry an invalid `limit` together with
@@ -4336,7 +4340,10 @@ of an internal read error, and what the body carries.
    read alike is kept rather than broken: a lost or silent server connection
    (rule 10) and an exhausted serialisation retry (rule 11) carry `rmp`'s own
    line, because no engine produced either failure and there is no engine
-   diagnostic to carry. A field the engine refuses as too long for its durable
+   diagnostic to carry. A retry exhausted on revoked snapshots (rule 14) carries
+   `rmp`'s own line too, as the CLI does, because the only diagnostic the
+   engine's server forwards for it is a generic message naming a server session,
+   which tells the reader nothing to act on. A field the engine refuses as too long for its durable
    format is the one execution failure where the CLI prints a line of its own and
    the endpoint does not: the endpoint's `error` is `query failed to execute: `
    followed by the engine's diagnostic, as for any other engine failure, while
@@ -4522,6 +4529,31 @@ of an internal read error, and what the body carries.
     graph stored, which an engine diagnostic naming only a server session would
     not tell it. This is the fifth reason the `execution` kind arises, and it
     changes neither the status nor the kind set rule 4 enumerates.
+
+14. **A retry exhausted on revoked snapshots is an execution failure, and its
+    `error` names the revoked snapshot rather than the contention or the
+    engine.** A read-only statement that concurrent writes outpace inside the
+    server can have its snapshot revoked, and the engine's server reports that
+    under the code it gives a lost conflict. The client this endpoint shares
+    with the CLI tells the two apart by the message the server forwards and
+    re-sends the statement under the same retry policy
+    (`GRAPH.md § Concurrency Inside the Server`, rules 3 and 4). Nothing of that
+    reaches the page while a retry succeeds: a request whose retry eventually
+    succeeds is answered HTTP `200` like any other. Only when every attempt of
+    the policy meets a revoked snapshot does the request fail. It then fails as
+    an execution failure, HTTP `400` with `kind` `execution` — the status rule 4
+    settles — carrying as its `error` the same revoked-snapshot line `rmp`
+    prints for the same condition (`COMMANDS.md § Client Error Cases`), and not
+    the contention line of rule 11, whose remedy of spreading writes does not
+    apply to a statement that wrote nothing. When the attempts of one request
+    met both conditions, the `error` is the line of the condition the last
+    attempt met — the contention line of rule 11 if it lost a conflict, the
+    revoked-snapshot line if its snapshot was revoked — exactly as the client
+    decides for the CLI (`GRAPH.md § Concurrency Inside the Server`, rules 4
+    and 9). The endpoint MUST NOT re-send the
+    statement outside the retry policy. This is the sixth reason the
+    `execution` kind arises, and it changes neither the status nor the kind set
+    rule 4 enumerates.
 
 ### Graph Labels Sidebar
 
@@ -5253,8 +5285,9 @@ re-presents an earlier, now-stale response in its place.
      `GRAPH.md § Concurrency Inside the Server`). A slow statement submitted
      through one query bar no longer delays another request against the same
      roadmap on this side of the socket. What a request may still meet is a
-     serialisation conflict, which the client retries and surfaces only when the
-     retry policy is exhausted.
+     serialisation conflict, or a revoked snapshot for a read-only statement,
+     which the client retries and surfaces only when the retry policy is
+     exhausted.
    - **The write-timeout invariant is easier to satisfy than it was, and it is
      restated rather than assumed.** Everything a request may spend before its
      response must fit inside the server's 30-second `WriteTimeout` (see
@@ -11432,6 +11465,34 @@ Rules:
     committed, and a read-back finds the nodes of the two committed batches
     exactly once each (see [Query-Bar Error Handling](#query-bar-error-handling),
     rule 13, and `GRAPH.md § Acceptance Criteria`, criteria 103 and 104).
+307. **A revoked snapshot is retried by the graph data endpoint, and an
+    exhausted retry of it is answered with the revoked-snapshot line.** Against
+    a server whose engine's MVCC retention budget is forced to one byte, a `GET`
+    of `/roadmaps/<roadmap>/graph/data` whose `q` is a read-only statement,
+    sent while a concurrent writer commits so that at least one attempt meets a
+    revoked snapshot, is answered HTTP `200` with the graph the statement
+    reads. This first half is met as criterion 306 is: the revocation by the
+    real engine is proven by the graph server's own tests (`GRAPH.md §
+    Acceptance Criteria`, criteria 106 and 109), and the endpoint is tested
+    against a scripted server that answers its first attempt with
+    `Neo.TransientError.Transaction.Outdated` and the generic message the
+    engine's server forwards for a revoked snapshot, and its second with
+    success; the request is answered HTTP `200` with the graph that second
+    attempt read, and the server receives exactly two `RUN` messages. Against
+    a server that answers every attempt with
+    `Neo.TransientError.Transaction.Outdated` and the generic message the
+    engine's server forwards for a revoked snapshot, the same request is
+    answered HTTP `400` with `kind` `execution`, and its `error` is exactly the
+    revoked-snapshot line of `COMMANDS.md § Client Error Cases`, compared
+    character for character; it is not the contention line. The read-back
+    that finds the graph's content unchanged applies to the test against the
+    real engine only, as it does for `GRAPH.md § Acceptance Criteria`,
+    criterion 107: a scripted server holds no graph to read back. Against a
+    server that answers every attempt with that code and the message the real
+    engine forwards for a lost serialisation conflict, the request's `error` is
+    the contention line and not the revoked-snapshot line (see
+    [Query-Bar Error Handling](#query-bar-error-handling), rules 11 and 14, and
+    `GRAPH.md § Acceptance Criteria`, criteria 106 to 109).
 
 ## See Also
 

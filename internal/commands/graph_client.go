@@ -70,6 +70,14 @@ import (
 // about what was written and states no number of batches: the number belongs to
 // the error line, which carries it when the engine transmits it.
 //
+// Item 12 adds the fourth remedy, for the retry exhausted on revoked snapshots:
+// a read-only statement that concurrent writes outpaced on every attempt. It is
+// the other cause of exit 1 whose remedy includes running the statement again,
+// and its remedy is the published line's own — run it again, narrow the read,
+// or run it when writes are quieter — and not the conflict's, because spreading
+// writes is no remedy for a statement that wrote nothing. It does not present
+// the condition as contention between writers, for the same reason.
+//
 // The remedies do NOT write the retry budget's figure. graphWriteConflict
 // renders it from backoff.Total() so that one quantity keeps one expression, and
 // a figure spelled out here would be a second expression of it that disagreed
@@ -174,6 +182,10 @@ Output (stdout JSON):
 			"conflict against the server was valid Cypher against a healthy store and " +
 			"wrote nothing: run the same statement again -- it needs no change -- and " +
 			"spread concurrent writes across distinct nodes.",
+		"A read-only statement for which every attempt of the retry policy met a " +
+			"snapshot the server revoked, because concurrent writes outpaced the read, " +
+			"was valid Cypher and wrote nothing: run the statement again, narrow the " +
+			"read, or run it when writes are quieter.",
 		"A statement that committed in batches with CALL { ... } IN TRANSACTIONS and " +
 			"stopped before completing was not retried by rmp, and the batches committed " +
 			"before the failure remain committed: read the graph back before running the " +

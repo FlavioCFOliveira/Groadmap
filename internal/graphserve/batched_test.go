@@ -76,6 +76,29 @@ func (g *batchGate) impl(ctx context.Context, args []expr.Value) ([][]expr.Value
 // store's engine.
 func startGatedServer(t *testing.T, gate *batchGate) (socket string, stop func()) {
 	t.Helper()
+	socket, _, stop = startConfiguredServer(t, func(st *graphstore.Store) {
+		if gate == nil {
+			return
+		}
+		err := st.Engine().Procs().Register(procs.Signature{
+			Namespace: []string{"groadmap", "test"},
+			Name:      "gate",
+			Inputs:    []expr.Kind{expr.KindInteger},
+			Outputs:   []procs.NamedType{{Name: "ok", Kind: expr.KindInteger}},
+		}, gate.impl)
+		if err != nil {
+			t.Fatalf("registering the batch gate: %v", err)
+		}
+	})
+	return socket, stop
+}
+
+// startConfiguredServer assembles a real server over a fresh store, exactly as
+// startRealServerOver does, after handing the open store to configure — where a
+// test registers a fixture procedure or sets an engine bound — and returns the
+// store so the test can read the engine's own counters.
+func startConfiguredServer(t *testing.T, configure func(*graphstore.Store)) (socket string, st *graphstore.Store, stop func()) {
+	t.Helper()
 
 	root := t.TempDir()
 	graphDir := filepath.Join(root, "graph")
@@ -88,20 +111,12 @@ func startGatedServer(t *testing.T, gate *batchGate) (socket string, stop func()
 	if err != nil {
 		t.Fatalf("taking the graph store lock: %v", err)
 	}
-	st, err := hold.Open()
+	st, err = hold.Open()
 	if err != nil {
 		t.Fatalf("opening the graph store: %v", err)
 	}
-	if gate != nil {
-		err := st.Engine().Procs().Register(procs.Signature{
-			Namespace: []string{"groadmap", "test"},
-			Name:      "gate",
-			Inputs:    []expr.Kind{expr.KindInteger},
-			Outputs:   []procs.NamedType{{Name: "ok", Kind: expr.KindInteger}},
-		}, gate.impl)
-		if err != nil {
-			t.Fatalf("registering the batch gate: %v", err)
-		}
+	if configure != nil {
+		configure(st)
 	}
 
 	closer, srv, err := build(st, graphDir, productionCadence(), logger, nil)
@@ -119,7 +134,7 @@ func startGatedServer(t *testing.T, gate *batchGate) (socket string, stop func()
 	var once sync.Once
 	stop = func() { once.Do(func() { teardown(t, srv, ln, st, closer, serveErr) }) }
 	t.Cleanup(stop)
-	return socket, stop
+	return socket, st, stop
 }
 
 // batchedFailure runs a statement that must fail as a batched statement, and

@@ -48,6 +48,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -60,9 +61,12 @@ import (
 	"github.com/FlavioCFOliveira/Groadmap/internal/graphlock"
 )
 
-// conflictCode is the engine's code for a retriable serialisation conflict:
+// outdatedCode is the engine's code for the two retriable conditions a server
+// reports for a statement that committed nothing: a serialisation conflict —
 // two write transactions overlapped and the loser's snapshot no longer covered
-// what it tried to change (SPEC/GRAPH.md § Concurrency Inside the Server, rule 3).
+// what it tried to change — and a snapshot the engine revoked because
+// concurrent writes pushed the versions it retained past the MVCC retention
+// budget (SPEC/GRAPH.md § Concurrency Inside the Server, rule 3).
 //
 // It is matched as a STRING because that is the only form it arrives in: the
 // failure crosses the protocol as a code and a message, and the typed error the
@@ -71,7 +75,24 @@ import (
 // there over the plausible-looking Neo.TransientError.Transaction.Terminated
 // precisely because the latter is silently demoted out of the transient family by
 // the reference driver.
-const conflictCode = "Neo.TransientError.Transaction.Outdated"
+const outdatedCode = "Neo.TransientError.Transaction.Outdated"
+
+// conflictMarker is the text that separates the two conditions outdatedCode
+// carries. The engine's server forwards its own description of a lost
+// serialisation conflict, which contains this text, and replaces its description
+// of a revoked snapshot with its generic internal-error message, which names a
+// server session and nothing else (bolt/server/session.go, sanitiseErr).
+//
+// It is the one place a Groadmap surface reads the engine's message to classify
+// a failure, and only because the code cannot decide it (SPEC/GRAPH.md
+// § Concurrency Inside the Server, rule 4). The match is a substring match, so a
+// conflict description the server wraps in a longer message is still a
+// conflict. Every other message under outdatedCode is a revoked snapshot, and
+// that default is the safe direction: an engine that reworded its conflict text
+// would have its conflicts reported as revoked snapshots, both of whose lines
+// say that nothing was written and that the statement may be run again, and a
+// test against the real engine (internal/graphserve) fails on the rewording.
+const conflictMarker = "mvcc: serialization conflict"
 
 // timeoutCode is the engine's code for a statement its own deadline cut. The
 // server bounds every statement at the statement budget
@@ -225,6 +246,21 @@ const (
 	// the one the graph holds (SPEC/DATA_FORMATS.md § Graph Client Result,
 	// rule 3).
 	FailureMapping
+
+	// FailureRevoked is a read-only statement whose snapshot the engine revoked
+	// on the last attempt the retry policy allowed: concurrent writes pushed the
+	// versions the snapshot retained past the engine's MVCC retention budget.
+	// Nothing was written — the statement wrote nothing, and a revoked statement
+	// returns no row — and a retry takes a fresh snapshot, so it is retried under
+	// the same policy as FailureConflict.
+	//
+	// It arrives under the conflict's code and is told apart from it by the
+	// message alone (conflictMarker). It is kept apart from FailureConflict
+	// because the conflict's remedy — spread concurrent writes across distinct
+	// nodes — is no remedy for a statement that wrote nothing, and
+	// SPEC/COMMANDS.md publishes a line of its own for it (SPEC/GRAPH.md
+	// § Concurrency Inside the Server, rules 3, 4 and 9).
+	FailureRevoked
 )
 
 // SendError is a classified failure of [Send].
@@ -270,6 +306,8 @@ func (e *SendError) Error() string {
 		return "batched statement stopped before completing: " + e.Code + ": " + e.Diagnostic
 	case FailureMapping:
 		return "cannot represent a value the server returned: " + e.Diagnostic
+	case FailureRevoked:
+		return "read snapshot revoked on every attempt: " + e.Code + ": " + e.Diagnostic
 	default:
 		return "graph server reported " + e.Code + ": " + e.Diagnostic
 	}
@@ -371,7 +409,10 @@ type Result struct {
 // a defect where the store reported ordinary concurrency, so the statement is
 // re-sent under the project's single retry policy. Re-sending is safe because the
 // losing transaction committed nothing (rule 5), and it is bounded by the policy
-// and by the deadline above, whichever ends first.
+// and by the deadline above, whichever ends first. A read-only statement whose
+// snapshot the engine revoked under concurrent writes arrives under the same code
+// and is re-sent under the same policy, for a plainer reason: it wrote nothing,
+// and the retry takes a fresh snapshot (rules 3 and 4).
 //
 // # Which of the policy's two shapes, and why it is not the ladder
 //
@@ -428,8 +469,10 @@ func timeUntilDeadline(ctx context.Context) time.Duration {
 	return time.Until(deadline)
 }
 
-// isRetriable reports whether err is the one failure the policy re-sends: a
-// serialisation conflict the server detected.
+// isRetriable reports whether err is the one failure code the policy re-sends:
+// the code a server gives a serialisation conflict and a revoked snapshot alike.
+// Neither committed anything, and a retry of either runs against a fresh
+// snapshot (SPEC/GRAPH.md § Concurrency Inside the Server, rules 4 and 5).
 //
 // Nothing else is retried, and the omissions are deliberate. A statement the
 // engine refused fails the same way every time. A connection lost after the
@@ -698,9 +741,9 @@ func (s *session) mapRow(data []packstream.Value) ([]expr.Value, error) {
 // responseFailure classifies a server response that is not the one the exchange
 // expected.
 //
-// A FAILURE carries the server's own code, which is what separates the three
-// outcomes a caller reports differently: the budget, a retriable conflict, and
-// everything else. An IGNORED or an unexpected message type is neither the
+// A FAILURE carries the server's own code, which is what separates the outcomes
+// a caller reports differently: the budget, the retriable code of a conflict or
+// a revoked snapshot — split by its message — and everything else. An IGNORED or an unexpected message type is neither the
 // statement's failure nor the connection's, so it is reported as the connection
 // having become unusable, which is what it is.
 func (s *session) responseFailure(ctx context.Context, response any) error {
@@ -722,14 +765,19 @@ func (s *session) responseFailure(ctx context.Context, response any) error {
 			Kind: FailureBudget, Socket: s.socket,
 			Code: failure.Code, Diagnostic: failure.Message,
 		}
-	case conflictCode:
+	case outdatedCode:
 		return &SendError{
-			Kind: FailureConflict, Socket: s.socket,
+			// The code carries two conditions and the message decides which, on
+			// THIS attempt. The policy returns the last attempt's error, so an
+			// exhausted run reports the condition its last attempt met, whatever
+			// the earlier ones met (SPEC/GRAPH.md § Concurrency Inside the
+			// Server, rule 4).
+			Kind: outdatedKind(failure.Message), Socket: s.socket,
 			Code: failure.Code, Diagnostic: failure.Message,
-			// Retried while the policy and the deadline allow it. Once neither
-			// does, this same value reaches the caller as the contention it is,
-			// under a kind and a published line of its own
-			// (SPEC/GRAPH.md § Server Resolution, rule 8).
+			// Retried while the policy and the deadline allow it, whichever
+			// condition it is. Once neither does, this same value reaches the
+			// caller as the condition it is, under a kind and a published line
+			// of its own (SPEC/GRAPH.md § Server Resolution, rule 8).
 			retriable: ctx.Err() == nil,
 		}
 	case batchedCode:
@@ -756,6 +804,16 @@ func (s *session) responseFailure(ctx context.Context, response any) error {
 			Code: failure.Code, Diagnostic: failure.Message,
 		}
 	}
+}
+
+// outdatedKind splits a failure under outdatedCode by its message: a message
+// that contains conflictMarker is a serialisation conflict, and every other one
+// is a revoked snapshot (SPEC/GRAPH.md § Concurrency Inside the Server, rule 4).
+func outdatedKind(message string) Failure {
+	if strings.Contains(message, conflictMarker) {
+		return FailureConflict
+	}
+	return FailureRevoked
 }
 
 // committedBatches returns the number of batches the engine's diagnostic states

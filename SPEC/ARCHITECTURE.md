@@ -917,8 +917,9 @@ do not settle on their own, so the specification fixes them here.
    carries exactly one of them:
 
    - `utils.ErrGraphEngine` — the statement reached the graph engine and did not
-     complete there. The engine refused it, the statement time budget cut it, or
-     every attempt of its retry policy lost a serialisation conflict. What the
+     complete there. The engine refused it, the statement time budget cut it,
+     every attempt of its retry policy lost a serialisation conflict, or every
+     attempt met a snapshot the engine revoked under concurrent writes. What the
      reader must act on is the statement: correct it, narrow it, or run it again.
    - `utils.ErrGraphStore` — the roadmap's graph store, the directory it lives
      in, or the exclusive advisory lock over it. The store could not be opened,
@@ -1051,7 +1052,7 @@ Each layer of the stack has a designated wrapping responsibility:
 | `internal/commands/`, `internal/models/` | A failed read of standard input | `utils.ErrIO` |
 | `internal/graphstore/`, `internal/graphlock/` | Any graph store, graph directory or store-lock failure | `utils.ErrGraphStore` |
 | `internal/graphserve/`, `internal/graphclient/` | Any graph server, socket or connection failure | `utils.ErrGraphServer` |
-| `internal/commands/` | A statement the graph engine refused, cut, or lost to a conflict | `utils.ErrGraphEngine` |
+| `internal/commands/` | A statement the graph engine refused, cut, lost to a conflict, or whose snapshot it revoked | `utils.ErrGraphEngine` |
 | `internal/commands/` | Field length exceeded | `utils.ErrFieldTooLarge` |
 | `internal/commands/` | Missing required flag | `utils.ErrRequired` |
 | `internal/commands/` | Invalid flag value / enum | `utils.ErrValidation` or `utils.ErrInvalidInput` |
@@ -1174,7 +1175,7 @@ These two subcommands are the whole of the `graph` command, so this section is t
 |-----------|----------|-------|
 | `0` | — | The statement was sent to a server, ran, and its result was written to stdout. |
 | `1` | `utils.ErrGraphServer` | The resolved socket path is longer than the platform allows, so no server can be listening there; or no server is listening for the roadmap; or a server could not be reached through the socket; or the connection was lost, or went unanswered, after the statement was sent; or a value the server returned could not be mapped onto the published result shape. |
-| `1` | `utils.ErrGraphEngine` | The statement failed to parse or execute in the engine; or it exhausted the statement time budget; or every attempt of its retry policy lost a serialisation conflict; or it committed in batches and stopped before completing, with the batches committed before the failure remaining committed. |
+| `1` | `utils.ErrGraphEngine` | The statement failed to parse or execute in the engine; or it exhausted the statement time budget; or every attempt of its retry policy lost a serialisation conflict; or every attempt of its retry policy met a revoked snapshot; or it committed in batches and stopped before completing, with the batches committed before the failure remaining committed. |
 | `2` | `utils.ErrRequired` | No statement supplied, or `--socket` supplied with an empty value. |
 | `2` | `utils.ErrInvalidInput` | An unknown flag, or a positional argument: the subcommand accepts none. |
 | `3` | `utils.ErrNoRoadmap` | No roadmap selected and none provided via `-r`. |

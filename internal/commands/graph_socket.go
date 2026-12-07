@@ -306,6 +306,30 @@ func graphWriteConflict() error {
 		"and spread concurrent writes across distinct nodes.", utils.ErrGraphEngine, backoff.Total())
 }
 
+// graphReadSnapshotRevoked is the published line for a read-only statement whose
+// snapshot the server revoked on every attempt of the retry policy, because
+// concurrent writes outpaced it (SPEC/COMMANDS.md § Client Error Cases).
+//
+// It is `rmp`'s own text from end to end, for the conflict line's reason and one
+// more: the only diagnostic the engine's server forwards for this condition is
+// its generic internal-error message naming a server session, which tells the
+// reader nothing to act on. It is not the conflict line, although the server
+// reports both conditions under one code, because the conflict line's remedy —
+// spread concurrent writes across distinct nodes — is no remedy for a statement
+// that wrote nothing (SPEC/GRAPH.md § Concurrency Inside the Server, rules 4
+// and 9).
+//
+// Its claim that nothing was written is true: the statement is read-only, and a
+// revoked statement returns no row read after its versions were freed. The
+// budget it names is read from the policy, as graphWriteConflict's is, so the two
+// lines render one quantity in one expression.
+func graphReadSnapshotRevoked() error {
+	return fmt.Errorf("%w: graph read snapshot revoked: concurrent writes outpaced the read and its "+
+		"snapshot was revoked on every attempt within the %s retry budget; nothing was written. "+
+		"The statement is valid — run it again, narrow the read, or run it when writes are quieter.",
+		utils.ErrGraphEngine, backoff.Total())
+}
+
 // graphBatchedWrite is the published line for a statement that commits in
 // batches — `CALL { ... } IN TRANSACTIONS` — and stopped before completing
 // (SPEC/COMMANDS.md § Client Error Cases, the two batched-statement rows).
@@ -427,7 +451,9 @@ func runOnGraphServer(socket, query string) (any, error) {
 // The exhausted serialisation retry is the fourth line this file holds, and it is
 // the one that is neither the connection's nor the statement's: it reports
 // contention INSIDE a server, between two clients writing at once
-// (SPEC/COMMANDS.md § Client Error Cases).
+// (SPEC/COMMANDS.md § Client Error Cases). The retry exhausted on revoked
+// snapshots is its sibling: the same code and the same policy, a read outpaced
+// by concurrent writes rather than a write that lost to another.
 func graphServerFailure(socket string, err error) error {
 	var sendErr *graphclient.SendError
 	if !errors.As(err, &sendErr) {
@@ -455,6 +481,13 @@ func graphServerFailure(socket string, err error) error {
 		// SPEC/IMPLEMENTATION.md § Transactional Model and Writer Serialisation
 		// for the retry policy it runs under).
 		return graphWriteConflict()
+	case graphclient.FailureRevoked:
+		// A read-only statement outpaced by concurrent writes on every attempt.
+		// The client told it from a conflict by the message the server forwards,
+		// since the two share one code, and the line is the one of the condition
+		// the last attempt met (SPEC/GRAPH.md § Concurrency Inside the Server,
+		// rules 4 and 9).
+		return graphReadSnapshotRevoked()
 	case graphclient.FailureBudget:
 		// The published budget line, produced by the one function that owns it.
 		// context.DeadlineExceeded is the value that selects it, and it is the

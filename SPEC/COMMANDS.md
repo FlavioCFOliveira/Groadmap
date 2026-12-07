@@ -4488,7 +4488,7 @@ This section does not restate them.
 | Exit Code | Cause |
 |-----------|-------|
 | 0 | The statement was sent to a server, ran, and its result was written to stdout. |
-| 1 | No server is listening for the roadmap; or a server could not be reached through the socket; or the connection was lost, or went unanswered, after the statement was sent; or a value the server returned could not be mapped onto the published result shape (`utils.ErrGraphServer`, see `DATA_FORMATS.md § Graph Client Result`, rule 3). Or the statement failed to parse or execute in the engine, or wrote a field the engine refused as too long for its durable format, or exhausted the 5-second statement time budget, or every attempt of the retry policy lost a serialisation conflict, or committed in batches and stopped before completing, leaving the batches committed before the failure committed (`utils.ErrGraphEngine`). |
+| 1 | No server is listening for the roadmap; or a server could not be reached through the socket; or the connection was lost, or went unanswered, after the statement was sent; or a value the server returned could not be mapped onto the published result shape (`utils.ErrGraphServer`, see `DATA_FORMATS.md § Graph Client Result`, rule 3). Or the statement failed to parse or execute in the engine, or wrote a field the engine refused as too long for its durable format, or exhausted the 5-second statement time budget, or every attempt of the retry policy lost a serialisation conflict, or every attempt of the retry policy met a revoked snapshot, or committed in batches and stopped before completing, leaving the batches committed before the failure committed (`utils.ErrGraphEngine`). |
 | 2 | No statement supplied: `--query` absent and standard input empty, whitespace only, or a terminal; or `--query` present with an empty, whitespace-only, or absent value; or `--socket` supplied with an empty value (`utils.ErrRequired`). |
 | 2 | A positional argument was supplied. `graph client` accepts none: a bare Cypher statement on the command line, or any other token that is neither a flag nor a flag's value, is refused (`utils.ErrInvalidInput`). See `GRAPH.md § No Positional Query: A Stray Token Is Refused`. |
 | 3 | No roadmap selected and none provided via `-r` (`utils.ErrNoRoadmap`). |
@@ -4533,6 +4533,18 @@ the statement again, and to spread concurrent writes across distinct nodes, whic
 is what removes the collisions rather than moving the point at which they start
 (`GRAPH.md § Concurrency Inside the Server`, rule 8).
 
+**A revoked snapshot is retried too, and its exhaustion has a line of its own.**
+A read-only statement that concurrent writes outpace can have its snapshot
+revoked by the server, which reports that under the same failure code as a lost
+conflict. The client re-sends it under the same retry policy, because it wrote
+nothing and a retry takes a fresh snapshot, and tells the two conditions apart by
+the message the server forwards
+(`GRAPH.md § Concurrency Inside the Server`, rules 3 and 4). When every attempt
+meets a revoked snapshot, the client writes the revoked-snapshot line
+`§ Client Error Cases` publishes, not the conflict line: spreading writes is no
+remedy for a statement that wrote nothing. The remedy that line names is to run
+the statement again, to narrow the read, or to run it when writes are quieter.
+
 **The statement runs under a 5-second time budget.** The server is the end that
 enforces it, and the client keeps a later deadline of its own purely as a backstop
 against a server that answers nothing, so that a statement which committed just
@@ -4563,6 +4575,7 @@ why they differ.
 | The engine refuses a field the statement writes as too long for its durable format: see the note below | 1 | "Error: graph engine error: graph field too long; nothing was written. Shorten the field the engine names: <engine diagnostic>" |
 | Statement cancelled for exhausting the 5-second statement time budget | 1 | "Error: graph engine error: graph query exceeded the 5s statement time budget; nothing was written. Narrow the statement — add a label, an indexed property filter, or a LIMIT — or split it into smaller statements." |
 | Every attempt of the retry policy lost a serialisation conflict | 1 | "Error: graph engine error: graph write conflict: another writer committed first on every attempt within the 2.5s retry budget; nothing was written. The statement is valid — run it again, and spread concurrent writes across distinct nodes." |
+| Every attempt of the retry policy met a revoked snapshot: concurrent writes outpaced the read-only statement | 1 | "Error: graph engine error: graph read snapshot revoked: concurrent writes outpaced the read and its snapshot was revoked on every attempt within the 2.5s retry budget; nothing was written. The statement is valid — run it again, narrow the read, or run it when writes are quieter." |
 | A statement that commits in batches (`CALL { ... } IN TRANSACTIONS`) stopped before completing, and the engine's diagnostic states how many batches remain committed | 1 | "Error: graph engine error: graph batched write stopped before completing and was not retried; N batch(es) committed before the failure remain committed. Read the graph back before running the statement again: <engine diagnostic>" |
 | A statement that commits in batches stopped before completing, and the engine's diagnostic does not state how many batches remain committed | 1 | "Error: graph engine error: graph batched write stopped before completing and was not retried; some batches may have been committed before the failure, and their number is unknown. Read the graph back before running the statement again: <engine diagnostic>" |
 
@@ -4592,8 +4605,11 @@ nothing else.** Every statement crosses a server, and the pinned engine's server
 gives this refusal a code of its own — one for an over-long label, relationship
 type or property key, and one for any other field a durable format cannot
 carry — and forwards the engine's diagnostic unchanged. `rmp` selects this line
-by those two codes, as it selects the budget and the conflict lines by theirs,
-and never by the diagnostic's text. An earlier pinned engine gave the refusal the
+by those two codes, as it selects the budget line by its code, and never by the
+diagnostic's text. The conflict and revoked-snapshot lines are the one exception:
+the server gives both conditions one code, so the client selects between them by
+whether the forwarded message contains `mvcc: serialization conflict`
+(`GRAPH.md § Concurrency Inside the Server`, rule 4). An earlier pinned engine gave the refusal the
 code it gave every other refused argument, so against that engine — and against a
 store restored for it — the condition arrives through the parse/execution row
 above instead; the sentinel, `utils.ErrGraphEngine`, and the exit code, 1, are
@@ -4619,7 +4635,8 @@ those conditions, met inside a batch, arrives under the batched code.
 behaviour.
 
 **"Nothing was written" speaks of the graph's content.** The budget line, the
-conflict line and the field-length line each say that nothing was written, which
+conflict line, the revoked-snapshot line and the field-length line each say that
+nothing was written, which
 is what the engine's transaction guarantees: a failed statement leaves every node,
 relationship, property, label, index and constraint as it found them, including
 one that had created a relationship between two nodes already joined in the same

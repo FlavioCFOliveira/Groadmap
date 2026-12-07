@@ -898,9 +898,10 @@ introduces; item 11 adds the statement that commits in batches.
     about contention does not discharge this obligation, because the
     exit-codes block is where a caller goes to learn why a command exited 1.
 
-    **It is the one cause of exit code 1 whose remedy is to run the SAME
-    statement again**, and the help MUST state that, because it is what
-    separates this cause from every other one in the block: a parse or
+    **It is one of the two causes of exit code 1 whose remedy is to run the
+    SAME statement again, item 12's being the other**, and the help MUST state
+    that, because it is what separates this cause from every other one in the
+    block but item 12's: a parse or
     execution error asks the caller to correct a broken statement, the
     statement time budget of item 4 asks it to rewrite a working one, and this
     cause asks it to change nothing. The help states the second half of the
@@ -957,6 +958,31 @@ introduces; item 11 adds the statement that commits in batches.
     `COMMANDS.md § Client Error Cases`. See
     `GRAPH.md § Error Handling and Exit Codes`, rule 13, canonical for the
     behaviour.
+12. **The retry exhausted on revoked snapshots, for item 10's reason and with
+    a remedy of its own.** It is a further cause of exit code 1 that a caller
+    cannot infer from "a Cypher parse or execution error": the statement was
+    valid, it was read-only, and concurrent writes outpaced it until the
+    server revoked its snapshot on every attempt of the retry policy. The
+    exit-code-1 line of the `client` help MUST therefore name it, stating that
+    every attempt met a revoked snapshot and that nothing was written. It MUST
+    NOT present it as contention between writers, because the statement that
+    meets it writes nothing.
+
+    **Its remedy is to run the statement again, to narrow the read, or to run
+    it when writes are quieter**, and the help MUST state it in the same terms
+    as the published error line, because it is what separates this cause from
+    item 10's: spreading concurrent writes across distinct nodes is no remedy
+    for a statement that wrote nothing. Item 10's prohibition holds here
+    unchanged: the help MUST NOT write the retry budget's figure into its own
+    text.
+
+    It introduces no new exit code, so no line is added to either block — the
+    exit-code-1 line gains a clause, as items 4, 10 and 11 do. The command
+    contract states the cause in a clause of the single exit-code-1 row in
+    `COMMANDS.md § Client Exit Codes`, and in a row of its own in
+    `COMMANDS.md § Client Error Cases`. See
+    `GRAPH.md § Concurrency Inside the Server`, rules 3, 4 and 9, canonical
+    for the behaviour.
 
 The `graph serve` and `graph client` helps carry an `Exit codes:` block like
 every other subcommand help, listing only the codes each can emit;

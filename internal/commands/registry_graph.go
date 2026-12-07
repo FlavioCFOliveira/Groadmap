@@ -136,7 +136,7 @@ func buildGraphCommand() Command {
 						"No server is listening on the resolved socket, or the resolved socket path is longer than the platform allows.",
 						"A server could not be reached through a socket that answered, or the connection was lost or went unanswered after the statement was sent.",
 						"The statement failed to parse or to execute in the engine, which is where a duplicate or unknown schema object is reported.",
-						"The statement exhausted the 5-second statement time budget, or every attempt of the retry policy lost a serialisation conflict; nothing was written.",
+						"The statement exhausted the 5-second statement time budget, or every attempt of the retry policy lost a serialisation conflict, or every attempt of the retry policy met a snapshot the server revoked because concurrent writes outpaced a read-only statement; nothing was written.",
 						"The statement committed in batches (CALL { ... } IN TRANSACTIONS) and stopped before completing; the batches committed before the failure remain committed.",
 						"The statement was to be read from standard input and the read of the stream failed.",
 						"A value the server returned could not be mapped onto the published result shape.",

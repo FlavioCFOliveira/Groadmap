@@ -228,7 +228,7 @@ condition, and the delay that is right for one is wrong for the other:
 | Shape | Delay before each retry | Retried under it |
 |-------|-------------------------|------------------|
 | **The fixed ladder** | The next rung of the ladder below, taken in order | A SQLite busy or locked error; a wait for the graph store's exclusive advisory lock |
-| **Full jitter** | A duration drawn uniformly at random between zero and a ceiling, the ceiling doubling from 5ms and then held at 250ms | A retriable serialisation conflict returned by a graph server |
+| **Full jitter** | A duration drawn uniformly at random between zero and a ceiling, the ceiling doubling from 5ms and then held at 250ms | A retriable serialisation conflict, or a revoked snapshot, returned by a graph server under the one code the server gives both |
 
 The two shapes share everything else: the loop, the wait ordering, the rule that
 a caller supplies the classifier and nothing more, and the **maximum total wait
@@ -289,8 +289,9 @@ These conditions are the classifier of the SQLite caller. Every other caller
 supplies its own and takes nothing else from this one: the graph store lock
 retries on lock contention alone (see
 [Write Contention and Recovery](#write-contention-and-recovery), rule 3), and the
-graph client retries on the serialisation conflict alone
-(`GRAPH.md § Concurrency Inside the Server`).
+graph client retries on the code a graph server gives a serialisation conflict
+and a revoked snapshot alike, and on nothing else
+(`GRAPH.md § Concurrency Inside the Server`, rules 3 and 4).
 
 **Full jitter:**
 
@@ -373,7 +374,8 @@ proven against the delay source the policy is given: a test supplies that source
 drives the loop to exhaustion, and asserts the **sequence of delays the policy
 asked for** and the number of attempts it made. A caller's selection of a shape is
 proven by which entry point it calls, and the derived figures — the wait budget of
-`GRAPH.md § Lock Contention`, the retry figure the conflict line renders — are
+`GRAPH.md § Lock Contention`, the retry figure the conflict and the
+revoked-snapshot lines render — are
 proven by comparing declarations, never by observing a clock
 (`BUILD.md § No Benchmarks and No Performance-Measurement Tests`).
 

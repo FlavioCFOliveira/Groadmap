@@ -86,8 +86,9 @@ var (
 
 	// ErrGraphEngine indicates the statement reached the graph engine and did
 	// not complete there -- a parse failure, a refusal, an exhausted time
-	// budget, a lost write conflict, a batched statement that stopped with
-	// its earlier batches committed. ACT ON THE STATEMENT.
+	// budget, a lost write conflict, a read snapshot revoked on every attempt,
+	// a batched statement that stopped with its earlier batches committed.
+	// ACT ON THE STATEMENT.
 	ErrGraphEngine = errors.New("graph engine error")
 
 	// ErrGraphStore indicates the graph store itself, its directory, or its

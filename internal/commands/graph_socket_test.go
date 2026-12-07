@@ -464,6 +464,16 @@ func TestGraphServerFailure_MapsEveryClientFailureOntoAPublishedLine(t *testing.
 			want: errorLine(graphWriteConflict()),
 		},
 		{
+			name:     "a retry exhausted on revoked snapshots carries a line of its own",
+			sentinel: utils.ErrGraphEngine,
+			err: &graphclient.SendError{
+				Kind: graphclient.FailureRevoked, Socket: socket,
+				Code:       "Neo.TransientError.Transaction.Outdated",
+				Diagnostic: "An internal error occurred. See server logs for details (session: 7c1e0a94b2d35f68).",
+			},
+			want: errorLine(graphReadSnapshotRevoked()),
+		},
+		{
 			name:     "a field too long for a durable format carries a line of its own",
 			sentinel: utils.ErrGraphEngine,
 			err: &graphclient.SendError{
@@ -559,6 +569,37 @@ func TestGraphWriteConflict_MatchesThePublishedLineAndIsNotTheStatementLine(t *t
 		t.Errorf("backoff.Total() renders %q, but SPEC/COMMANDS.md publishes %q inside the "+
 			"contention line. Either the policy moved and the specification must follow, or the "+
 			"line has stopped naming the policy", got, want)
+	}
+}
+
+// TestGraphReadSnapshotRevoked_MatchesThePublishedLineAndIsNotTheConflictLine
+// pins the revoked-snapshot line character for character against
+// SPEC/COMMANDS.md § Client Error Cases, and pins what separates it from its
+// two neighbours: it is not the conflict line, whose remedy of spreading writes
+// is no remedy for a statement that wrote nothing, and it is not the
+// parse/execution line (SPEC/GRAPH.md § Concurrency Inside the Server, rule 9;
+// § Acceptance Criteria, criterion 107).
+func TestGraphReadSnapshotRevoked_MatchesThePublishedLineAndIsNotTheConflictLine(t *testing.T) {
+	const published = "Error: graph engine error: graph read snapshot revoked: concurrent writes outpaced " +
+		"the read and its snapshot was revoked on every attempt within the 2.5s retry budget; nothing " +
+		"was written. The statement is valid — run it again, narrow the read, or run it when writes " +
+		"are quieter."
+
+	err := graphReadSnapshotRevoked()
+
+	if got := errorLine(err); got != published {
+		t.Errorf("the revoked-snapshot line does not match SPEC/COMMANDS.md § Client Error Cases "+
+			"character for character:\n got %q\nwant %q", got, published)
+	}
+	if !errors.Is(err, utils.ErrGraphEngine) {
+		t.Errorf("error = %v, want it to wrap utils.ErrGraphEngine (exit code 1)", err)
+	}
+	if errorLine(err) == errorLine(graphWriteConflict()) || strings.Contains(err.Error(), "spread concurrent writes") {
+		t.Error("the revoked-snapshot line reads as the conflict line, or names its remedy. A " +
+			"read-only statement wrote nothing to spread")
+	}
+	if strings.Contains(err.Error(), "graph query failed: ") {
+		t.Error("the revoked-snapshot line carries the parse/execution prefix")
 	}
 }
 
