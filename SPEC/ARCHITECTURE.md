@@ -920,8 +920,10 @@ do not settle on their own, so the specification fixes them here.
      complete there, or completed with a result larger than the client receives.
      The engine refused it, the statement time budget cut it, every attempt of
      its retry policy lost a serialisation conflict, every attempt met a snapshot
-     the engine revoked under concurrent writes, or the result it returned
-     exceeded the received result ceiling (`GRAPH.md § Received Result Ceiling`).
+     the engine revoked under concurrent writes, the result it returned
+     exceeded the received result ceiling, or a single row of that result was
+     larger than the client accepts in one message
+     (`GRAPH.md § Received Result Ceiling`).
      What the reader must act on is the statement: correct it, narrow it, or run
      it again.
    - `utils.ErrGraphStore` — the roadmap's graph store, the directory it lives
@@ -1054,8 +1056,8 @@ Each layer of the stack has a designated wrapping responsibility:
 | `internal/web/` | A listener that cannot be bound, or that stops accepting once the server is serving | `utils.ErrIO` |
 | `internal/commands/`, `internal/models/` | A failed read of standard input | `utils.ErrIO` |
 | `internal/graphstore/`, `internal/graphlock/` | Any graph store, graph directory or store-lock failure | `utils.ErrGraphStore` |
-| `internal/graphserve/`, `internal/graphclient/` | Any graph server, socket or connection failure | `utils.ErrGraphServer` |
-| `internal/commands/` | A statement the graph engine refused, cut, lost to a conflict, or whose snapshot it revoked, or whose result exceeded the received result ceiling | `utils.ErrGraphEngine` |
+| `internal/graphserve/`, `internal/graphclient/` | Any graph server, socket or connection failure, except the two closes the client makes itself — on the received result ceiling and on a single message larger than it accepts — which carry `utils.ErrGraphEngine` (`GRAPH.md § Received Result Ceiling`; `GRAPH.md § Error Handling and Exit Codes`, rules 14 and 15) | `utils.ErrGraphServer` |
+| `internal/commands/` | A statement the graph engine refused, cut, lost to a conflict, or whose snapshot it revoked, or whose result exceeded the received result ceiling or carried a single row larger than the client accepts in one message | `utils.ErrGraphEngine` |
 | `internal/commands/` | Field length exceeded | `utils.ErrFieldTooLarge` |
 | `internal/commands/` | Missing required flag | `utils.ErrRequired` |
 | `internal/commands/` | Invalid flag value / enum | `utils.ErrValidation` or `utils.ErrInvalidInput` |
@@ -1178,7 +1180,7 @@ These two subcommands are the whole of the `graph` command, so this section is t
 |-----------|----------|-------|
 | `0` | — | The statement was sent to a server, ran, and its result was written to stdout. |
 | `1` | `utils.ErrGraphServer` | The resolved socket path is longer than the platform allows, so no server can be listening there; or no server is listening for the roadmap; or a server could not be reached through the socket; or the connection was lost, or went unanswered, after the statement was sent; or a value the server returned could not be mapped onto the published result shape. |
-| `1` | `utils.ErrGraphEngine` | The statement failed to parse or execute in the engine; or it exhausted the statement time budget; or every attempt of its retry policy lost a serialisation conflict; or every attempt of its retry policy met a revoked snapshot; or it committed in batches and stopped before completing, with the batches committed before the failure remaining committed; or the result it returned exceeded the 256 MiB received result ceiling, so nothing was printed. |
+| `1` | `utils.ErrGraphEngine` | The statement failed to parse or execute in the engine; or it exhausted the statement time budget; or every attempt of its retry policy lost a serialisation conflict; or every attempt of its retry policy met a revoked snapshot; or it committed in batches and stopped before completing, with the batches committed before the failure remaining committed; or the result it returned exceeded the 256 MiB received result ceiling, so nothing was printed; or a single row of the result it returned was larger than the client accepts in one message, so nothing was printed. |
 | `2` | `utils.ErrRequired` | No statement supplied, or `--socket` supplied with an empty value. |
 | `2` | `utils.ErrInvalidInput` | An unknown flag, or a positional argument: the subcommand accepts none. |
 | `3` | `utils.ErrNoRoadmap` | No roadmap selected and none provided via `-r`. |

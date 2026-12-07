@@ -66,6 +66,7 @@ Three consequences follow, and they hold for every table and every code block in
 | `<sentinel>` | The sentinel text of the failure class the surface reports, in the one published string whose sentinel varies by surface, resolved by `§ Entity Identifier Range (All Positional Ids and --entity-id)`. |
 | `<detail>` | Text at the end of a line whose wording the line does not fix. It is usually the diagnostic of a component other than `rmp` — the operating system, or the SQLite driver — and it may carry context `rmp` writes ahead of that diagnostic, or be a description `rmp` composes where one line stands for more than one message. A section that publishes a line carrying `<detail>` may state what it carries in that line. Nothing follows it. |
 | `<engine diagnostic>` | The Cypher engine's own diagnostic text. Not specified here. |
+| `<protocol diagnostic>` | The text of the error the Bolt protocol library of the engine's module returns when a message the client reads exceeds that library's limit on one message or its decoder's budget for one message. Not specified here. `GRAPH.md § Received Result Ceiling`, rule 4, names the two limits. |
 | `<socket>` | The filesystem path of a graph server's Unix domain socket, as the invocation resolved it: the default derived from the roadmap, or the value of `--socket`. Resolved by `GRAPH.md § Socket Path and Permissions`. |
 | `<path>` | The absolute path at which `rmp` addresses the file a message names. The section that publishes the line names the file. |
 | `<version>` | The target schema version of the migration a message names, in its dotted form, such as `1.13.0`. |
@@ -4488,7 +4489,7 @@ This section does not restate them.
 | Exit Code | Cause |
 |-----------|-------|
 | 0 | The statement was sent to a server, ran, and its result was written to stdout. |
-| 1 | No server is listening for the roadmap; or a server could not be reached through the socket; or the connection was lost, or went unanswered, after the statement was sent; or a value the server returned could not be mapped onto the published result shape (`utils.ErrGraphServer`, see `DATA_FORMATS.md § Graph Client Result`, rule 3). Or the statement failed to parse or execute in the engine, or wrote a field the engine refused as too long for its durable format, or exhausted the 5-second statement time budget, or every attempt of the retry policy lost a serialisation conflict, or every attempt of the retry policy met a revoked snapshot, or committed in batches and stopped before completing, leaving the batches committed before the failure committed, or returned a result larger than the 256 MiB received result ceiling, so nothing was printed (`utils.ErrGraphEngine`). |
+| 1 | No server is listening for the roadmap; or a server could not be reached through the socket; or the connection was lost, or went unanswered, after the statement was sent; or a value the server returned could not be mapped onto the published result shape (`utils.ErrGraphServer`, see `DATA_FORMATS.md § Graph Client Result`, rule 3). Or the statement failed to parse or execute in the engine, or wrote a field the engine refused as too long for its durable format, or exhausted the 5-second statement time budget, or every attempt of the retry policy lost a serialisation conflict, or every attempt of the retry policy met a revoked snapshot, or committed in batches and stopped before completing, leaving the batches committed before the failure committed, or returned a result larger than the 256 MiB received result ceiling, so nothing was printed, or returned a single row larger than the client accepts in one message, so nothing was printed (`utils.ErrGraphEngine`). |
 | 2 | No statement supplied: `--query` absent and standard input empty, whitespace only, or a terminal; or `--query` present with an empty, whitespace-only, or absent value; or `--socket` supplied with an empty value (`utils.ErrRequired`). |
 | 2 | A positional argument was supplied. `graph client` accepts none: a bare Cypher statement on the command line, or any other token that is neither a flag nor a flag's value, is refused (`utils.ErrInvalidInput`). See `GRAPH.md § No Positional Query: A Stray Token Is Refused`. |
 | 3 | No roadmap selected and none provided via `-r` (`utils.ErrNoRoadmap`). |
@@ -4591,6 +4592,7 @@ how the reception ends.
 | A statement that commits in batches (`CALL { ... } IN TRANSACTIONS`) stopped before completing, and the engine's diagnostic states how many batches remain committed | 1 | "Error: graph engine error: graph batched write stopped before completing and was not retried; N batch(es) committed before the failure remain committed. Read the graph back before running the statement again: <engine diagnostic>" |
 | A statement that commits in batches stopped before completing, and the engine's diagnostic does not state how many batches remain committed | 1 | "Error: graph engine error: graph batched write stopped before completing and was not retried; some batches may have been committed before the failure, and their number is unknown. Read the graph back before running the statement again: <engine diagnostic>" |
 | The result the statement returns exceeds the 256 MiB received result ceiling, so the client stops receiving it | 1 | "Error: graph engine error: graph result exceeded the 256 MiB received result ceiling; nothing was printed, and any change the statement made was committed. Add a LIMIT, or narrow the RETURN to fewer or smaller values." |
+| A single message of the statement's answer, in practice one row of its result, exceeds the protocol library's limit on one message or its decoder's budget for one message, so the client closes the connection | 1 | "Error: graph engine error: graph result has a single row larger than the client accepts in one message; nothing was printed, and any change the statement made was committed. Narrow the RETURN to fewer or smaller values: <protocol diagnostic>" |
 
 The parse/execution row carries the engine's own diagnostic after
 `graph query failed: `. The part `rmp` fixes is everything up to and including
@@ -4647,8 +4649,9 @@ those conditions, met inside a batch, arrives under the batched code.
 `GRAPH.md § Error Handling and Exit Codes`, rule 13, is canonical for the
 behaviour.
 
-**The ceiling row is `rmp`'s own text from end to end, and it is the one failure
-line that speaks of what was printed rather than of what was written.** No engine
+**The ceiling row is `rmp`'s own text from end to end, and it is one of the two
+failure lines that speak of what was printed rather than of what was written; the
+single-row line below is the other.** No engine
 produced the failure: the client stopped receiving the result once its records
 exceeded 256 MiB, so there is no engine diagnostic to carry, and the line is
 compared in full. Its figure is rendered from the one declaration the client
@@ -4663,6 +4666,24 @@ is the only thing that clears the failure: the same statement over the same grap
 returns the same result. `GRAPH.md § Received Result Ceiling` is canonical for
 the behaviour, and `GRAPH.md § Error Handling and Exit Codes`, rule 14, for the
 sentinel.
+
+**The single-row row is a hybrid line, and it is not the lost-connection line.**
+The part `rmp` fixes is everything up to and including
+`Narrow the RETURN to fewer or smaller values: `, and the protocol library's
+error text ends the line, because that text states which of the library's two
+per-message limits was met — the chunk reader's limit on one message or the
+decoder's budget for one message — and by how much. The line is selected by
+matching the library's error against the two sentinels of those limits, and never
+by its text. The client closed the connection itself, so the lost-connection line
+of `§ Graph Server Socket Error Lines`, which says that the outcome is unknown,
+would be false: the statement ran, and any change it made was committed before
+its first row was returned, which is what this line says, together with the fact
+that nothing was printed. The statement is not retried. The remedy names no
+`LIMIT`, because one row is at fault and a `LIMIT` bounds the number of rows, and
+the ceiling row's figure does not apply, because the result was stopped on one
+message and not on the bytes received. No flag raises either limit.
+`GRAPH.md § Received Result Ceiling`, rule 4, is canonical for the behaviour, and
+`GRAPH.md § Error Handling and Exit Codes`, rule 15, for the sentinel.
 
 **"Nothing was written" speaks of the graph's content.** The budget line, the
 conflict line, the revoked-snapshot line and the field-length line each say that

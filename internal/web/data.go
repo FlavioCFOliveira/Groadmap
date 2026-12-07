@@ -2091,6 +2091,21 @@ func servedGraphError(ctx context.Context, socket string, err error) error {
 		// same result. The client never retries it, and this function returns
 		// rather than re-sending.
 		return newGraphQueryError(graphErrExecution, "query failed to execute: "+graphResultCeilingLine())
+	case graphclient.FailureMessageTooLarge:
+		// A message of the answer — one row, in practice — that the protocol
+		// library of the client this endpoint shares with the CLI refused for
+		// its size. The client closed the connection and returned nothing of
+		// the result, so no node and no edge is rendered, for the ceiling's
+		// reason. It is an execution failure, 400 (rule 6), and its `error` is
+		// the single-row line the CLI prints for the same condition, ending with
+		// the library's own error text. It is not the lost-connection text: the
+		// client closed the connection itself and the outcome is known
+		// (SPEC/WEB.md § Query-Bar Error Handling, rule 16).
+		//
+		// It is NOT re-sent: the client never retries it, and this function
+		// returns rather than re-sending.
+		return newGraphQueryError(graphErrExecution, "query failed to execute: "+
+			graphSingleRowTooLargeLine(sendErr.Diagnostic))
 	default:
 		return newGraphQueryError(graphErrExecution, "query failed to execute: "+sendErr.Diagnostic)
 	}
@@ -2122,6 +2137,17 @@ func graphResultCeilingLine() string {
 	return "graph result exceeded the " + graphclient.ReceivedResultCeilingFigure() + " received result " +
 		"ceiling; nothing was printed, and any change the statement made was committed. Add a LIMIT, " +
 		"or narrow the RETURN to fewer or smaller values."
+}
+
+// graphSingleRowTooLargeLine is the single-row line of SPEC/COMMANDS.md § Client
+// Error Cases after its `Error: graph engine error: ` head, ending with
+// diagnostic, the protocol library's own error text. The CLI words the same line
+// in internal/commands (graphSingleRowTooLarge), which this package cannot
+// import; the two are held to the same text by their tests.
+func graphSingleRowTooLargeLine(diagnostic string) string {
+	return "graph result has a single row larger than the client accepts in one message; nothing " +
+		"was printed, and any change the statement made was committed. Narrow the RETURN to fewer or " +
+		"smaller values: " + diagnostic
 }
 
 // graphExecutionError words a statement the time budget cut as the single

@@ -139,6 +139,7 @@ func buildGraphCommand() Command {
 						"The statement exhausted the 5-second statement time budget, or every attempt of the retry policy lost a serialisation conflict, or every attempt of the retry policy met a snapshot the server revoked because concurrent writes outpaced a read-only statement; nothing was written.",
 						"The statement committed in batches (CALL { ... } IN TRANSACTIONS) and stopped before completing; the batches committed before the failure remain committed.",
 						"The result the statement returned exceeded the received result ceiling, so the client stopped receiving it and nothing was printed; any change the statement made was committed.",
+						"A single row of the result the statement returned was larger than the client accepts in one message, so nothing was printed; any change the statement made was committed.",
 						"The statement was to be read from standard input and the read of the stream failed.",
 						"A value the server returned could not be mapped onto the published result shape.",
 					),

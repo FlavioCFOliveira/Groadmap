@@ -1632,15 +1632,17 @@ Rules:
      wrote a field the engine refused as too long for its durable format — so a
      given statement produces the same diagnostic here as it produces on the CLI
      (see `GRAPH.md § Error Handling and Exit Codes`, rule 2).
-   - **Text of `rmp`'s own**, for a failure no engine diagnostic describes. Four
+   - **Text of `rmp`'s own**, for a failure no engine diagnostic describes. Five
      such failures carry the line `rmp graph client` writes for the same
      condition, which `COMMANDS.md § Client Error Cases` defines, and each is
      specified for this endpoint by its own rule of
      `WEB.md § Query-Bar Error Handling`: a write conflict that exhausted the
      retry policy (rule 11), a batched `CALL { ... } IN TRANSACTIONS` statement
      that stopped before completing (rule 13), a read whose snapshot was revoked
-     on every attempt of the retry policy (rule 14), and a result over the
-     received result ceiling (rule 15). A fifth, a graph-server connection lost
+     on every attempt of the retry policy (rule 14), a result over the
+     received result ceiling (rule 15), and a result with a single row larger
+     than the client accepts in one message (rule 16), whose line ends with the
+     protocol library's own error text. A sixth, a graph-server connection lost
      or left unanswered after the statement was sent, carries text that names
      the connection (rule 10).
 

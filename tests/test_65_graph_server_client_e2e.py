@@ -1836,6 +1836,53 @@ class TestReceivedResultCeiling(GraphServerTestBase):
             f"the store holds {out}; want exactly one Marker, committed before the first row "
             f"was returned and not undone by the close")
 
+
+# The fixed part of the single-row line of SPEC/COMMANDS.md "Client Error
+# Cases", which tests/test_55_error_string_parity.py compares against the
+# corpus; the protocol library's own error text follows it.
+SINGLE_ROW_HEAD = (
+    "Error: graph engine error: graph result has a single row larger than the client "
+    "accepts in one message; nothing was printed, and any change the statement made was "
+    "committed. Narrow the RETURN to fewer or smaller values: "
+)
+
+
+class TestSingleRowTooLarge(GraphServerTestBase):
+    """SPEC/GRAPH.md "Received Result Ceiling", rule 4, against the real engine
+    (acceptance criterion 119)."""
+
+    def test_a_writing_statement_whose_row_exceeds_the_limit_keeps_its_write(self):
+        """Criterion 119: a statement that writes a marker and returns one row
+        carrying a string of 16,777,216 characters -- longer than the chunk
+        reader's limit on one message -- exits 1 with an empty stdout and the
+        single-row line, not the lost-connection line, and a read-back in a
+        separate invocation finds the marker once: the write committed before
+        the row was returned, and the client's close did not undo it."""
+        name = "oversized-row-write"
+        self.test.create_roadmap(name)
+        self.start_server(name)
+        rc, out, err = self.run_cli(
+            ["graph", "client", "-r", name, "--query",
+             "CREATE (m:Marker {k: 'oversized-row'}) "
+             "RETURN reduce(s = 'x', i IN range(1, 24) | s + s) AS s"], timeout=60)
+        first = err.splitlines()[0] if err else ""
+        assert rc == 1, f"exit code {rc}, want 1 (and not a signal); stderr={err[:500]!r}"
+        assert out == "", f"stdout holds {len(out)} byte(s), want none"
+        assert first.startswith(SINGLE_ROW_HEAD), (
+            f"stderr's first line is {first[:300]!r}, want the single-row line {SINGLE_ROW_HEAD!r}...")
+        assert first[len(SINGLE_ROW_HEAD):], f"the single-row line carries no protocol diagnostic: {first!r}"
+        assert "was lost" not in err and "outcome is unknown" not in err, (
+            f"the lost-connection line was written: {err[:500]!r}")
+
+        rc, out, err = self.run_cli(
+            ["graph", "client", "-r", name, "--query",
+             "MATCH (m:Marker {k: 'oversized-row'}) RETURN count(m)"], timeout=60)
+        assert rc == EXIT_OK, f"the read-back failed ({rc}): {err}"
+        assert json.loads(out)["rows"] == [[1]], (
+            f"the store holds {out}; want exactly one Marker, committed before the row was "
+            f"returned and not undone by the client's close")
+
+
 def _run_all():
     """Discover and run every Test* class defined in this module.
 

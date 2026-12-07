@@ -480,6 +480,16 @@ func TestGraphServerFailure_MapsEveryClientFailureOntoAPublishedLine(t *testing.
 			want:     errorLine(graphResultCeiling()),
 		},
 		{
+			name:     "a single row larger than the client accepts carries a line of its own, not the lost-connection line",
+			sentinel: utils.ErrGraphEngine,
+			err: &graphclient.SendError{
+				Kind: graphclient.FailureMessageTooLarge, Socket: socket,
+				Diagnostic: "bolt chunk: cumulative message size exceeds MaxMessageBytes: cap=16777216, attempted=16777220",
+			},
+			want: errorLine(graphSingleRowTooLarge(
+				"bolt chunk: cumulative message size exceeds MaxMessageBytes: cap=16777216, attempted=16777220")),
+		},
+		{
 			name:     "a field too long for a durable format carries a line of its own",
 			sentinel: utils.ErrGraphEngine,
 			err: &graphclient.SendError{
@@ -635,6 +645,43 @@ func TestGraphResultCeiling_MatchesThePublishedLineAndRendersTheDeclaredFigure(t
 	}
 	if conflictNothingWritten.MatchString(err.Error()) {
 		t.Error("the ceiling line says that nothing was written; a writing statement has committed " +
+			"before its first row is returned (SPEC/GRAPH.md § Received Result Ceiling, rule 7)")
+	}
+}
+
+// TestGraphSingleRowTooLarge_MatchesThePublishedLineAndIsNotTheLostConnection
+// pins the single-row line against SPEC/COMMANDS.md § Client Error Cases: its
+// fixed part character for character, the protocol library's error text ending
+// it, its sentinel, and what it must not be — the lost-connection line, or a
+// remedy offering a LIMIT (SPEC/GRAPH.md § Received Result Ceiling, rule 4;
+// § Error Handling and Exit Codes, rule 15; criteria 117 and 118).
+func TestGraphSingleRowTooLarge_MatchesThePublishedLineAndIsNotTheLostConnection(t *testing.T) {
+	const fixed = "Error: graph engine error: graph result has a single row larger than the client " +
+		"accepts in one message; nothing was printed, and any change the statement made was " +
+		"committed. Narrow the RETURN to fewer or smaller values: "
+	const diagnostic = "packstream: decoded collection size exceeds memory budget: List count 8388608 " +
+		"at 48 bytes per decoded element, 134217728 budget bytes remaining"
+
+	err := graphSingleRowTooLarge(diagnostic)
+
+	if got := errorLine(err); got != fixed+diagnostic {
+		t.Errorf("the single-row line does not match SPEC/COMMANDS.md § Client Error Cases:\n got %q\nwant %q",
+			got, fixed+diagnostic)
+	}
+	if !errors.Is(err, utils.ErrGraphEngine) {
+		t.Errorf("error = %v, want it to wrap utils.ErrGraphEngine (exit code 1)", err)
+	}
+	if errors.Is(err, utils.ErrGraphServer) {
+		t.Errorf("error = %v wraps utils.ErrGraphServer; the client closed the connection itself", err)
+	}
+	head := strings.TrimSuffix(err.Error(), diagnostic)
+	for _, forbidden := range []string{"LIMIT", "lost", "unknown"} {
+		if strings.Contains(head, forbidden) {
+			t.Errorf("the single-row line's own text carries %q: %q", forbidden, head)
+		}
+	}
+	if conflictNothingWritten.MatchString(err.Error()) {
+		t.Error("the single-row line says that nothing was written; a writing statement has committed " +
 			"before its first row is returned (SPEC/GRAPH.md § Received Result Ceiling, rule 7)")
 	}
 }

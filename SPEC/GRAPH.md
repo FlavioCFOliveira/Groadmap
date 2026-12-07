@@ -3049,13 +3049,14 @@ graph subcommand can reach would be incomplete without it.
 | Every attempt of the client's retry policy meets a revoked snapshot: the server refuses a read-only statement because concurrent writes outpaced it (see [Concurrency Inside the Server](#concurrency-inside-the-server), rules 3, 4 and 9) | `utils.ErrGraphEngine` | 1 |
 | A statement that commits in batches, through `CALL { ... } IN TRANSACTIONS`, stops before completing; the batches committed before the failure remain committed (see rule 13 below) | `utils.ErrGraphEngine` | 1 |
 | The result the statement returns exceeds the received result ceiling of 256 MiB, so the client stops receiving it and publishes nothing of it (see [Received Result Ceiling](#received-result-ceiling), and rule 14 below) | `utils.ErrGraphEngine` | 1 |
+| A single message of the statement's answer, in practice one row of its result, exceeds the protocol library's limit on one message or its decoder's budget for one message, so the client closes the connection and publishes nothing of the result (see [Received Result Ceiling](#received-result-ceiling), rule 4, and rule 15 below) | `utils.ErrGraphEngine` | 1 |
 | `graph serve` cannot open, recover, read, or write the graph store, or cannot create its directory (I/O or corruption), or cannot bring the graph directory or an entry below it to the mode `0700` or `0600` it requires (see [Persistence Layout](#persistence-layout), rule 4) | `utils.ErrGraphStore` | 1 |
 | `graph serve` recovers the graph store without an error, but the recovery reports that it did not replay the log cleanly; the write-ahead log is left unchanged and the store is not served (see [Concurrency and Recovery](#concurrency-and-recovery), and rule 11 below) | `utils.ErrGraphStore` | 1 |
 | `graph serve` finds the graph store in an earlier on-disk format and cannot complete the backup that must precede its conversion; the store is neither opened nor converted (see [Graph Store Format Migration](#graph-store-format-migration), rule 7) | `utils.ErrGraphStore` | 1 |
 | `graph serve` cannot bring the data directory `~/.roadmaps/` or the roadmap home directory `~/.roadmaps/<name>/` to `0700`, or cannot verify it (see [Server Startup](#server-startup), step 1) | `utils.ErrIO` | 1 |
 | `graph serve` finds the graph store's exclusive lock still held when the bounded wait is exhausted, so another server is likely already running for the roadmap (see [Lock Contention](#lock-contention), rule 3) | `utils.ErrGraphStore` | 1 |
 | The roadmap's socket answers but no server can be reached through it, or the connection fails for a reason other than the socket being absent or refusing (see [Server Resolution](#server-resolution)) | `utils.ErrGraphServer` | 1 |
-| The connection to a server is lost after the statement has been sent (see [Server Resolution](#server-resolution), rule 4) | `utils.ErrGraphServer` | 1 |
+| The connection to a server is lost after the statement has been sent, other than by the client's own close on a message larger than it accepts (see [Server Resolution](#server-resolution), rule 4) | `utils.ErrGraphServer` | 1 |
 | A server does not answer within the caller's backstop deadline (see [Server Resolution](#server-resolution), rule 7) | `utils.ErrGraphServer` | 1 |
 | `graph client` finds no server listening for the selected roadmap (see [The Bolt Client](#the-bolt-client)) | `utils.ErrGraphServer` | 1 |
 | A resolved socket path is longer than the platform's bound, whether derived from the roadmap or supplied through `--socket` (see [Socket Path Length](#socket-path-length)) | `utils.ErrGraphServer` | 1 |
@@ -3324,6 +3325,33 @@ Rules:
     `RETURN`. It never states that nothing was written, because a writing
     statement has committed before its first row is returned
     ([Received Result Ceiling](#received-result-ceiling), rule 7).
+    `COMMANDS.md § Client Error Cases` publishes the exact line.
+15. **A single row larger than the client accepts in one message fails in the
+    same class and publishes a line of its own.** It carries
+    `utils.ErrGraphEngine` and exit code 1, for rule 14's reason: the server
+    and the connection were healthy until the client closed the connection
+    itself, and what the caller must act on is the statement, by narrowing what
+    its rows carry. It is not reported as a lost connection with an unknown
+    outcome, under `utils.ErrGraphServer`, because neither half of that report
+    would be true: the connection was closed by this side, and the outcome is
+    known — the statement ran, and any change it made was committed before its
+    first row was returned ([Received Result Ceiling](#received-result-ceiling),
+    rule 7). It introduces no new exit code. It is recognised by matching the
+    protocol library's error, through `errors.Is`, against the chunk reader's
+    message-too-large sentinel and the decoder's decoded-memory sentinel, and
+    never by the error's text; it is not retried, under the retry policy or
+    otherwise. Its message is a hybrid line, as rule 8's is: `rmp` writes the
+    class, states that nothing was printed and that any change the statement
+    made was committed, and names the remedy — narrow the `RETURN` to fewer or
+    smaller values — and then ends the line with the library's own error text,
+    because that text states which limit was met and by how much, and no text
+    `rmp` could write would know it. The remedy names no `LIMIT`, because a
+    `LIMIT` bounds the number of rows and one row is at fault. It is not the
+    ceiling's line either: that line names a figure the result did not reach
+    and a `LIMIT` that would not clear the failure. Raising either limit is not a remedy
+    Groadmap offers: no flag, environment variable or request parameter
+    changes them on either surface
+    ([Received Result Ceiling](#received-result-ceiling), rule 4).
     `COMMANDS.md § Client Error Cases` publishes the exact line.
 
 ## The Dedicated Graph Server
@@ -4951,7 +4979,11 @@ Rules:
    `rmp graph client` fails with `utils.ErrGraphServer` and exit code 1. The web
    graph data endpoint answers HTTP `400` with the `execution` kind, because the
    failure surfaced once the statement was running, which is where
-   `WEB.md § Query-Bar Error Handling` already draws that boundary.
+   `WEB.md § Query-Bar Error Handling` already draws that boundary. A connection
+   the client closed itself is not lost: neither the close on the received
+   result ceiling nor the close on a message larger than the client accepts
+   falls under this rule, and each is reported by its own line
+   ([Received Result Ceiling](#received-result-ceiling), rules 4 to 6).
 5. **The statement crosses unchanged.** The caller sends the statement it was
    given. The node-`LIMIT` injection the web endpoint performs is applied before
    the statement is sent (see `WEB.md § Graph Data Endpoint`). Resolution decides
@@ -5142,9 +5174,42 @@ states a rule of its own; each states only how it reports the failure.
    whole. The first `RECORD` that takes the count above that value ends the
    reception: the record is dropped without being mapped, so the rows the client
    holds never amount to more than the ceiling. The client holds that one record
-   transiently while it reads it, and a single message is bounded by the
-   protocol reader's own limit on a reassembled message, a value the engine owns
-   and this specification does not restate.
+   transiently while it reads it.
+
+   **A single message is bounded twice more, by the protocol library the client
+   reads with, and a row larger than either bound fails on its own.** The
+   library's chunk reader refuses a message whose reassembled length exceeds its
+   limit on one message, and its PackStream decoder refuses a message whose
+   decoded collections — lists and maps — exceed its budget for one message.
+   Both values belong to the engine's module, and this specification does not
+   restate them: at the pinned engine each is below the ceiling, so no single
+   record can reach the ceiling on its own, and a row the engine can produce —
+   the engine admits strings and lists far larger than either bound — meets
+   these limits first. Every Groadmap surface reads with them unchanged; neither
+   surface raises them. When either refuses a message the client reads for the
+   statement, the outcome is the ceiling's in everything but its line: the
+   client closes the connection and sends nothing more, as rule 5 states;
+   nothing of the result is published, as rule 6 states; the statement is not
+   retried; and a statement that writes keeps its committed changes, as rule 7
+   states. The failure is recognised by matching the error the library returns,
+   through `errors.Is`, against the chunk reader's message-too-large sentinel
+   (`proto.ErrMessageTooLarge`) and against the decoder's decoded-memory
+   sentinel (`packstream.ErrDecodedMemoryExceeded`), and never by the error's
+   text. It is not a lost connection: the client closed the connection itself,
+   the server was healthy, and the outcome is known, which is why
+   [Server Resolution](#server-resolution), rule 4, does not apply to it.
+   `rmp graph client` fails with `utils.ErrGraphEngine` and exit code 1 and
+   writes the single-row line `COMMANDS.md § Client Error Cases` publishes,
+   which ends with the library's own error text;
+   [Error Handling and Exit Codes](#error-handling-and-exit-codes), rule 15,
+   states why. The web graph data endpoint answers HTTP `400` with `kind`
+   `execution` and that line as its `error`
+   (`WEB.md § Query-Bar Error Handling`, rule 16). A row of a result is the
+   message that reaches these limits in practice; another message of the
+   statement's answer that exceeded one would be recognised and reported the
+   same way. That both values stay below the ceiling is re-validated whenever
+   the pin moves ([Dependency Maturity Risk](#dependency-maturity-risk),
+   mitigation 3).
 5. **On reaching the ceiling, the client closes the connection and sends nothing
    more.** It sends no `DISCARD`, no `RESET` and no `GOODBYE`. Bolt lets a client
    end its connection at any point, and each of the three messages would cost
@@ -5196,6 +5261,14 @@ states a rule of its own; each states only how it reports the failure.
    whatever the server would have reported later. The caller's backstop deadline
    ([Server Resolution](#server-resolution), rule 7) is decided the same way: it
    is reported only when it fires before the count exceeds the ceiling.
+   Within one record, the client applies three checks in a fixed order: the
+   chunk reader's limit on one message while it reassembles the record, then
+   the count, then the decoder's budget while it decodes the record (rule 4). A
+   record longer than the reader's limit is therefore reported as a single row
+   too large, whatever the count would have become, because it is never counted;
+   and a record that takes the count above the ceiling is reported as the
+   ceiling, even when its collections would also have exceeded the decoder's
+   budget, because it is never decoded.
 9. **What the ceiling bounds, and what it does not.** It bounds the bytes the
    receiving process accepts for one statement, and with them the memory that
    process holds for the result, to a quantity proportional to the ceiling and
@@ -7490,6 +7563,47 @@ read the model; they measure nothing
      records before that `FAILURE`, it writes the ceiling line and not the
      budget line (see [Received Result Ceiling](#received-result-ceiling),
      rule 8).
+117. **A row one byte over the protocol library's limit on one message fails
+     with the single-row line, and a row at that limit is published.** Driven
+     against a recording scripted server that answers one statement with a
+     single `RECORD` whose reassembled length is one byte more than the chunk
+     reader's limit — the value read from the library's own declaration,
+     `proto.DefaultMaxMessageBytes`, and not written into the test as a figure —
+     `rmp graph client` exits 1, writes zero bytes to stdout, and writes on
+     stderr the single-row line `COMMANDS.md § Client Error Cases` publishes:
+     everything up to and including `Narrow the RETURN to fewer or smaller values: `
+     is compared character for character, and what follows is the text of the
+     error the chunk reader returned. It does not write the lost-connection
+     line. The server receives exactly one `RUN` for the invocation, and no
+     message after the last `PULL` before the connection closes. Against the
+     same server with the `RECORD`'s reassembled length equal to the limit, the
+     client exits 0 and writes the row (see
+     [Received Result Ceiling](#received-result-ceiling), rule 4, and
+     [Error Handling and Exit Codes](#error-handling-and-exit-codes), rule 15).
+118. **A row whose collections exceed the decoder's budget fails with the same
+     line.** Driven against the recording scripted server of criterion 117,
+     answering with a single `RECORD` whose reassembled length is within the
+     chunk reader's limit and whose one field is a list long enough that
+     decoding it exceeds the decoder's budget for one message,
+     `rmp graph client` exits 1, writes zero bytes to stdout, and writes on
+     stderr the single-row line, its fixed part compared character for
+     character and followed by the text of the error the decoder returned. It
+     does not write the lost-connection line, and the server receives exactly
+     one `RUN` for the invocation (see
+     [Received Result Ceiling](#received-result-ceiling), rules 4 and 8).
+119. **A writing statement whose row exceeds the limit fails, and its write
+     stays committed.** Against a running graph server, the statement
+     `CREATE (m:Marker {k: 'oversized-row'}) RETURN reduce(s = 'x', i IN range(1, 24) | s + s) AS s`,
+     whose one row carries a string of 16,777,216 characters and is therefore
+     longer than the chunk reader's limit, sent through `rmp graph client`,
+     exits 1, writes zero bytes to stdout, and writes on stderr the single-row
+     line, its fixed part compared character for character. A read-back in a
+     separate invocation, `MATCH (m:Marker {k: 'oversized-row'}) RETURN count(m)`,
+     exits 0 and returns `1`: the write was committed before the row was
+     returned, and the client's close did not undo it. The criterion is re-run
+     whenever the pin moves (see
+     [Received Result Ceiling](#received-result-ceiling), rules 4 and 7, and
+     [Dependency Maturity Risk](#dependency-maturity-risk), mitigation 3).
 
 
 ## See Also

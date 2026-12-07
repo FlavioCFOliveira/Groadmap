@@ -666,7 +666,11 @@ class StreamingBoltServer:
             while True:
                 try:
                     payload = _recv_bolt_message(conn)
-                except EOFError:
+                except (EOFError, ConnectionResetError):
+                    # A client that closes with a message of ours still unread
+                    # -- the SUCCESS behind a row it refused to decode -- resets
+                    # the connection rather than ending it cleanly; both are the
+                    # client having closed it.
                     if statement:
                         self.closed_by_client.set()
                     return
@@ -714,6 +718,71 @@ class StreamingBoltServer:
                     self._record(payload[1])
         except (EOFError, OSError):
             self.closed_by_client.set()
+
+
+# ---------------------------------------------------------------------------
+# A single message larger than the client accepts (GRAPH.md "Received Result
+# Ceiling", rule 4; "Error Handling and Exit Codes", rule 15)
+#
+# The chunk reader's limit is read from the protocol library's own declaration,
+# proto.DefaultMaxMessageBytes, in the source of the module go.mod pins, and is
+# never written here as a figure (criterion 117). The decoder's budget is not
+# exported, so the list that exceeds it is sized from the reader's limit: half
+# of it in one-byte elements, which no budget below eight times that limit
+# admits, and the case requires the line to end with the decoder's own error
+# text, so a budget that grew past it fails here rather than passing on another
+# cause (criterion 118).
+# ---------------------------------------------------------------------------
+
+_SINGLE_ROW_KEY = (
+    "Error: graph engine error: graph result has a single row larger than the client "
+    "accepts in one message; nothing was printed, and any change the statement made was "
+    "committed. Narrow the RETURN to fewer or smaller values: <protocol diagnostic>"
+)
+
+# The right-hand side of an integer constant declaration this module evaluates:
+# a literal, optionally shifted or multiplied by another, and a trailing comment.
+_GO_INT_EXPR = re.compile(r"^\s*(\d+)\s*(?:(<<|\*)\s*(\d+))?\s*(?://.*)?$")
+
+
+def _gograph_source(relative):
+    """The text of a file of the GoGraph module go.mod pins."""
+    directory = subprocess.run(
+        ["go", "list", "-m", "-f", "{{.Dir}}", "github.com/FlavioCFOliveira/GoGraph"],
+        cwd=REPO_ROOT, capture_output=True, text=True, check=True, timeout=120,
+    ).stdout.strip()
+    assert directory, "go list did not resolve the GoGraph module directory"
+    with open(os.path.join(directory, relative), encoding="utf-8") as handle:
+        return handle.read()
+
+
+def _gograph_int_constant(relative, name):
+    """The value of `const <name> = <a> [<< or *] <b>` in a GoGraph source file."""
+    match = re.search(r"^const " + re.escape(name) + r" = (.*)$", _gograph_source(relative), re.M)
+    assert match, f"{relative} no longer declares const {name}"
+    expr = _GO_INT_EXPR.match(match.group(1))
+    assert expr, f"const {name} = {match.group(1)!r} is not an expression this reader evaluates"
+    value = int(expr.group(1))
+    if expr.group(2) == "<<":
+        value <<= int(expr.group(3))
+    elif expr.group(2) == "*":
+        value *= int(expr.group(3))
+    return value
+
+
+def _gograph_sentinel_text(relative, name):
+    """The text of `var <name> = errors.New("...")` in a GoGraph source file."""
+    match = re.search(r"^var " + re.escape(name) + r' = errors\.New\("([^"]+)"\)',
+                      _gograph_source(relative), re.M)
+    assert match, f"{relative} no longer declares var {name} with errors.New"
+    return match.group(1)
+
+
+def _list_record(count):
+    """A one-column RECORD whose one field is a LIST32 of `count` TinyInt 1
+    elements: `count` + 8 bytes reassembled, `count` decoded elements."""
+    return (bytes([0xB1, _TAG_RECORD, 0x91, 0xD6]) + count.to_bytes(4, "big")
+            + b"\x01" * count)
 
 
 # ---------------------------------------------------------------------------
@@ -1619,6 +1688,17 @@ TAIL_EXEMPT_KEYS = {
         "description the engine's server replaces with a generic text naming "
         "only a server session. The head is asserted exactly; the tail is that "
         "generic text, which names a session identifier no test can predict."
+    ),
+    "Error: graph engine error: graph result has a single row larger than the client accepts in one message; nothing was printed, and any change the statement made was committed. Narrow the RETURN to fewer or smaller values: <protocol diagnostic>": (
+        "<protocol diagnostic>",
+        "COMMANDS.md § Client Error Cases: the single-row line is a hybrid. rmp "
+        "writes everything up to and including `Narrow the RETURN to fewer or "
+        "smaller values: `, and that head is asserted exactly; the Bolt protocol "
+        "library's own error text ends the line, because only it states which of "
+        "its two per-message limits was met and by how much, and its wording is "
+        "the library's (GRAPH.md \"Received Result Ceiling\", rule 4; \"Error "
+        "Handling and Exit Codes\", rule 15). The tail is required to carry the "
+        "text of the library's sentinel for the limit the case drives."
     ),
     "Error: graph store error: graph store backup failed; the store was not migrated: <detail>": (
         "<detail>",
@@ -5292,6 +5372,68 @@ class TestErrorStringParity:
             assert out == "", f"{label}: stdout holds {len(out)} byte(s), want none"
             assert actual_line == want, f"{label}: line {actual_line!r}, want {want!r}"
             assert not_want not in err, f"{label}: the other line was written: {err!r}"
+
+    def _single_row_case(self, label, record, sentinel_text, statement):
+        """Drive one single-row case against the streaming listener: exit 1,
+        zero bytes on stdout, the single-row line with its head compared
+        exactly and the library's sentinel text in its tail, never the
+        lost-connection line (check_head compares the first line's head, which
+        the lost-connection line does not carry), one RUN, nothing after the
+        last PULL, and the connection closed by the client."""
+        def on_pull(_k, _n):
+            yield _chunked_fast(record)
+            yield _pull_success(False)
+
+        roadmap, socket_path = self._streaming_socket(label)
+        args = ["graph", "client", "-r", roadmap, "--query", statement]
+        with StreamingBoltServer(socket_path, on_pull) as server:
+            self.check_head(_SINGLE_ROW_KEY, args, 1, (sentinel_text,), note=label, timeout=120)
+            closed = server.closed_by_client.wait(10)
+        assert closed, f"{label}: the client did not close the connection"
+        assert server.runs == 1, f"{label}: the listener saw {server.runs} RUN message(s), want 1"
+        assert server.after_last_pull() == [], (
+            f"{label}: the client sent tags {server.after_last_pull()} after its last PULL")
+
+    def test_graph_single_row_too_large_line(self):
+        """GRAPH.md acceptance criteria 117 and 118, and the single-row line of
+        COMMANDS.md "Client Error Cases".
+
+        A RECORD one byte longer than the chunk reader's limit -- the limit read
+        from proto.DefaultMaxMessageBytes -- exits 1 with zero bytes on stdout
+        and the single-row line, ending with the chunk reader's error text, and
+        not the lost-connection line; the listener sees one RUN and nothing
+        after the last PULL. The same RECORD at exactly the limit exits 0 and
+        prints the row. A RECORD within the limit whose list exceeds the
+        decoder's budget exits 1 with the same line, ending with the decoder's
+        error text."""
+        limit = _gograph_int_constant("bolt/proto/chunking.go", "DefaultMaxMessageBytes")
+        too_large = _gograph_sentinel_text("bolt/proto/chunking.go", "ErrMessageTooLarge")
+        over_budget = _gograph_sentinel_text("bolt/packstream/decoder.go", "ErrDecodedMemoryExceeded")
+        assert _SINGLE_ROW_KEY in CORPUS, (
+            f"SPEC/COMMANDS.md no longer publishes {_SINGLE_ROW_KEY!r} in these words")
+
+        self._single_row_case("row_over_reader_limit", _record_of_length(limit + 1, "row-over-"),
+                              too_large, "RETURN reduce(s = 'x', i IN range(1, 24) | s + s) AS s")
+
+        def at_limit(_k, _n):
+            yield _chunked_fast(_record_of_length(limit, "row-at-limit-"))
+            yield _pull_success(False)
+
+        roadmap, socket_path = self._streaming_socket("row_at_reader_limit")
+        with StreamingBoltServer(socket_path, at_limit):
+            rc, out, err = self.run_stdin(
+                ["graph", "client", "-r", roadmap, "--query",
+                 "RETURN reduce(s = 'x', i IN range(1, 23) | s + s) AS s"], timeout=120)
+        assert rc == 0, f"a row exactly at the reader's limit: exit code {rc}, want 0; stderr={err[:500]!r}"
+        rows = json.loads(out)["rows"]
+        assert len(rows) == 1 and rows[0][0].startswith("row-at-limit-") and len(rows[0][0]) == limit - 8, (
+            f"a row exactly at the reader's limit: {len(rows)} row(s), want the one row sent")
+        del out, rows
+
+        record = _list_record(limit // 2)
+        assert len(record) <= limit, (len(record), limit)
+        self._single_row_case("row_over_decoder_budget", record, over_budget,
+                              "RETURN range(1, 8388608) AS r")
 
     def test_graph_store_recovery_not_clean_line(self):
         """The line of a store whose recovery returned no error and still did

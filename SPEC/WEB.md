@@ -4224,7 +4224,9 @@ of an internal read error, and what the body carries.
    [Graph Query Time Budget](#graph-query-time-budget). A statement sent to a
    graph server that then stopped answering is an execution failure of this same
    case too, for the reason rule 10 gives, and so is a statement whose result
-   exceeds the received result ceiling, for the reason rule 15 gives. The
+   exceeds the received result ceiling, for the reason rule 15 gives, and a
+   statement whose result has a single row larger than the client accepts in one
+   message, for the reason rule 16 gives. The
    endpoint answers HTTP `400 Bad Request` with `kind` `execution` in every case
    of this rule.
 
@@ -4354,7 +4356,7 @@ of an internal read error, and what the body carries.
    case 1's message requires; and the `error` of a plan-prefix refusal is the one
    fixed line rule 12 publishes. That line is `rmp`'s own text, because nothing ran
    to produce a diagnostic, and it has no CLI counterpart to read alike, because
-   `rmp graph client` publishes a plan rather than refusing the prefix. Five
+   `rmp graph client` publishes a plan rather than refusing the prefix. Six
    execution failures are the exception to the engine's diagnostic, and in
    each of them the CLI prints its own text too, so the rule that the two surfaces
    read alike is kept rather than broken: a lost or silent server connection
@@ -4369,6 +4371,10 @@ of an internal read error, and what the body carries.
    which tells the reader nothing to act on. A result over the received result
    ceiling (rule 15) carries `rmp`'s own line too, as the CLI does, because the
    client stopped receiving the result and no engine produced a diagnostic. A
+   result with a single row larger than the client accepts in one message
+   (rule 16) carries `rmp`'s own line too, as the CLI does, ending with the
+   protocol library's error text rather than an engine diagnostic, because the
+   client refused the message and no engine produced a diagnostic. A
    field the engine refuses as too long for its durable
    format is the one execution failure where the CLI prints a line of its own and
    the endpoint does not: the endpoint's `error` is `query failed to execute: `
@@ -4424,7 +4430,9 @@ of an internal read error, and what the body carries.
     endpoint's backstop deadline, which is what a statement the budget cut
     mid-write looks like from outside (`GRAPH.md § Server Resolution`, rule 7).
     A connection that the request's own cancellation closed belongs to neither: it
-    is rule 8's abandoned request. Each of the two leaves the endpoint unable to
+    is rule 8's abandoned request. Nor does a connection the client closed itself,
+    on the received result ceiling or on a message larger than it accepts: those
+    are rules 15 and 16, whose outcome is known. Each of the two leaves the endpoint unable to
     say whether the statement committed,
     because a commit is made durable before it is acknowledged. The endpoint
     answers `400` with `kind` `execution`, and its `error` names the lost or silent
@@ -4607,6 +4615,39 @@ of an internal read error, and what the body carries.
     MUST NOT re-send the statement. This is the seventh reason the `execution`
     kind arises, and it changes neither the status nor the kind set rule 4
     enumerates.
+
+16. **A result with a single row larger than the client accepts in one message
+    is an execution failure, and nothing of it is rendered.** The client this
+    endpoint shares with the CLI reads each message with the protocol library's
+    limit on one message and its decoder's budget for one message, and closes
+    the connection when either refuses one
+    (`GRAPH.md § Received Result Ceiling`, rule 4). The endpoint renders no node
+    and no edge of such a result, for rule 15's reason. The request fails as an
+    execution failure, HTTP `400` with `kind` `execution` — the status rule 4
+    settles, and the kind rule 6 assigns to a failure that surfaced once the
+    statement was running — carrying as its `error` `query failed to execute: `
+    followed by the single-row line `rmp` prints for the same condition
+    (`COMMANDS.md § Client Error Cases`), taken from
+    `graph result has a single row` to its end, without the sentinel prefix
+    that precedes it on stderr. The wording is the CLI's unchanged, its
+    "nothing was printed" and the protocol library's error text at its end
+    included, so one condition reads the same on both surfaces. It is not the
+    lost-connection text of rule 10: the client closed the connection itself,
+    and the outcome is known — any change the statement made was committed,
+    which the line says. Its remedy — narrow the `RETURN` to fewer or smaller
+    values — is the correction the `execution` kind names; a `LIMIT`, injected
+    or written, does not clear it, because one row is at fault. The endpoint
+    MUST NOT re-send the statement.
+
+    **The default query meets this failure as any other statement does.** A
+    node or relationship holding a property value that makes its row larger
+    than the client accepts fails the request for the default query too, and
+    the page shows this rule's message in place, as rule 3 requires, for as
+    long as the graph holds that value. The endpoint does not change the
+    default query, and does not skip, truncate or omit the element, to avoid
+    the failure: the page reports the condition, and the graph is corrected
+    through the CLI. This is the eighth reason the `execution` kind arises, and
+    it changes neither the status nor the kind set rule 4 enumerates.
 
 ### Graph Labels Sidebar
 
@@ -7171,7 +7212,7 @@ states explicitly.
 | Level | Meaning | Examples |
 |-------|---------|----------|
 | `ERROR` | The server failed. The condition is answered with HTTP 500 and is a fault of the server or of the environment it cannot recover from. | A roadmap's database cannot be read; a page template fails to execute; a response body fails to encode; a roadmap's derived socket path is over the platform's bound, so no graph server can ever listen there. |
-| `WARN` | The server did not fail, but an operator needs to know what happened. The condition is caused by the client or by the environment and leaves the server serving. | A query-bar request refused for an invalid limit or for an `EXPLAIN` or `PROFILE` prefix, or whose statement failed in the engine or returned a result over the received result ceiling (HTTP 400); a request refused for the host it names or for the site it comes from (HTTP 403); **a graph data request for a roadmap with no graph server running (HTTP 503)**; a roadmap skipped by the startup schema migration; the interface bound to a non-loopback address. |
+| `WARN` | The server did not fail, but an operator needs to know what happened. The condition is caused by the client or by the environment and leaves the server serving. | A query-bar request refused for an invalid limit or for an `EXPLAIN` or `PROFILE` prefix, or whose statement failed in the engine, returned a result over the received result ceiling, or returned a single row larger than the client accepts in one message (HTTP 400); a request refused for the host it names or for the site it comes from (HTTP 403); **a graph data request for a roadmap with no graph server running (HTTP 503)**; a roadmap skipped by the startup schema migration; the interface bound to a non-loopback address. |
 | `INFO` | Nothing failed and nothing calls for action, but the record states how a request ended. A successful request and a successful startup write no record. | A request abandoned by its client before the server answered it (HTTP 499; see [Requests Abandoned by the Client](#requests-abandoned-by-the-client)). |
 
 ### What Is Logged
@@ -7230,7 +7271,7 @@ original meaning and its original scope: a fault the server cannot recover from.
 | `GET /roadmaps/{name}/audit` | the audit page cannot be loaded | `ERROR` | 500 |
 | `GET /roadmaps/{name}/sprints/{id}` | the sprint cannot be loaded for a reason other than not-found | `ERROR` | 500 |
 | `GET /roadmaps/{name}/tasks/{id}` | the task page cannot be loaded for a reason other than not-found | `ERROR` | 500 |
-| `GET /roadmaps/{name}/graph/data` | the request's limit was invalid, its statement carried an `EXPLAIN` or `PROFILE` prefix, or its statement failed in the engine or returned a result over the received result ceiling | `WARN` | 400 |
+| `GET /roadmaps/{name}/graph/data` | the request's limit was invalid, its statement carried an `EXPLAIN` or `PROFILE` prefix, or its statement failed in the engine, returned a result over the received result ceiling, or returned a single row larger than the client accepts in one message | `WARN` | 400 |
 | `GET /roadmaps/{name}/graph/data` | no graph server is listening for the roadmap, or a server answered but could not be reached | `WARN` | 503 |
 | `GET /roadmaps/{name}/graph/data` | the roadmap's derived socket path is over the platform's bound, or the graph cannot be reached for any other reason | `ERROR` | 500 |
 | HTML rendering | the page template fails to execute | `ERROR` | 500 |
@@ -11573,6 +11614,21 @@ Rules:
     `PULL` messages, each with `n` equal to `1000`, and no `PULL` whose `n` is
     `-1`, because the endpoint receives through the client the CLI uses (see
     `GRAPH.md § Received Result Ceiling`, rule 1).
+310. **A row larger than the client accepts in one message is answered `400`
+    and renders nothing.** Against a running graph server, a `GET` of
+    `/roadmaps/<roadmap>/graph/data` whose `q` is
+    `RETURN reduce(s = 'x', i IN range(1, 24) | s + s) AS s`, whose one row
+    carries a string of 16,777,216 characters, is answered HTTP `400` with
+    `kind` `execution`, and its `error` is `query failed to execute: ` followed
+    by the single-row line of `COMMANDS.md § Client Error Cases` taken from
+    `graph result has a single row` to its end: everything up to and including
+    `Narrow the RETURN to fewer or smaller values: ` is compared character for
+    character, and what follows is the protocol library's error text. The body
+    carries no `nodes` and no `edges` member, and the `error` is not the
+    lost-connection text of rule 10. `rmp web` goes on serving: a following
+    request for the same roadmap's graph with the default query is answered
+    HTTP `200` (see [Query-Bar Error Handling](#query-bar-error-handling),
+    rule 16, and `GRAPH.md § Received Result Ceiling`, rule 4).
 
 ## See Also
 

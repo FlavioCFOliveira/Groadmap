@@ -803,8 +803,8 @@ graph-specific behaviours explicit, because an agent cannot infer them from
 the generic template. Items 1 to 4 govern `client`, the subcommand that runs
 a statement; items 5 to 10 add the behaviours the client/server pair
 introduces; item 11 adds the statement that commits in batches, item 12 the
-retry exhausted on revoked snapshots, and item 13 the received result
-ceiling.
+retry exhausted on revoked snapshots, item 13 the received result ceiling,
+and item 14 the single row larger than the client accepts in one message.
 
 1. **Query input.** State that the Cypher statement comes from the `-q` /
    `--query` flag or, when the flag is absent, from standard input, and that
@@ -1012,6 +1012,35 @@ ceiling.
     `COMMANDS.md § Client Exit Codes`, and in a row of its own in
     `COMMANDS.md § Client Error Cases`. See
     `GRAPH.md § Received Result Ceiling`, canonical for the behaviour.
+14. **The single row larger than the client accepts in one message, for item
+    13's reason and with a remedy that narrows the row.** It is a further cause
+    of exit code 1 that a caller cannot infer from "a Cypher parse or execution
+    error": the statement was valid and it ran, and one row of its result was
+    larger than the client accepts in one message. The exit-code-1 line of the
+    `client` help MUST therefore name it, stating that a single row was larger
+    than the client accepts in one message and that nothing was printed. It
+    MUST NOT claim that nothing was written, for item 13's reason: the help
+    states, as the published line does, that any change the statement made was
+    committed. It MUST NOT present the failure as a lost connection or as an
+    unknown outcome, because the client closed the connection itself and the
+    outcome is known.
+
+    **Its remedy is to narrow the `RETURN` to fewer or smaller values**, and the
+    help MUST state it in the same terms as the published error line, because
+    it is what separates this cause from item 13's: a `LIMIT` bounds the number
+    of rows, and here one row is at fault, so the help MUST NOT offer a `LIMIT`
+    as the remedy. Item 10's prohibition applies to these limits too: the help
+    MUST NOT write a figure for either per-message limit into its own text. The
+    limits belong to the engine's protocol library, and the error line carries
+    the library's own account of which limit was met and by how much at the
+    moment it is relevant.
+
+    It introduces no new exit code, so no line is added to either block — the
+    exit-code-1 line gains a clause, as items 4, 10, 11, 12 and 13 do. The
+    command contract states the cause in a clause of the single exit-code-1 row
+    in `COMMANDS.md § Client Exit Codes`, and in a row of its own in
+    `COMMANDS.md § Client Error Cases`. See
+    `GRAPH.md § Received Result Ceiling`, rule 4, canonical for the behaviour.
 
 The `graph serve` and `graph client` helps carry an `Exit codes:` block like
 every other subcommand help, listing only the codes each can emit;

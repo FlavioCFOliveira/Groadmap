@@ -6232,6 +6232,52 @@ class TestWebInterface:
         status, _, body = self._req(port, self._graph_data(port, roadmap=name), timeout=30)
         assert status == 200, f"rmp web must go on serving; got {status}: {body[:300]!r}"
 
+    def test_graph_query_with_a_row_over_the_message_limit_renders_nothing(self):
+        """AC310 (SPEC/WEB.md), against the real engine: a statement whose one
+        row carries a string of 16,777,216 characters -- longer than the
+        protocol library's limit on one message -- is answered HTTP 400 with
+        kind execution, and its error is the single-row line behind
+        "query failed to execute: ", its fixed part compared exactly and the
+        library's error text after it; it is not the lost-connection text, and
+        the body carries no nodes and no edges member. The same rmp web process
+        goes on serving: the default query for the same roadmap is answered 200
+        (SPEC/WEB.md section Query-Bar Error Handling, rule 16; SPEC/GRAPH.md
+        section Received Result Ceiling, rule 4).
+
+        The scripted half -- a RECORD one byte over the limit -- is internal/web's
+        TestHandleGraphData_ARowOverTheReadersLimitIsAnswered400AndRendersNothing.
+        """
+        head = (
+            "query failed to execute: graph result has a single row larger than the "
+            "client accepts in one message; nothing was printed, and any change the "
+            "statement made was committed. Narrow the RETURN to fewer or smaller values: "
+        )
+        name = "oversized-row-train"
+        self._run(["roadmap", "create", name])
+        self._serve_graph(name, "CREATE (:Spec {key: 'release-train-oversized-row'})")
+
+        proc, port = self._start(["--port", "0"])
+        status, _, body = self._req(
+            port,
+            self._graph_data(port, q="RETURN reduce(s = 'x', i IN range(1, 24) | s + s) AS s",
+                             roadmap=name),
+            timeout=30,
+        )
+        assert status == 400, f"a row over the message limit is answered 400; got {status}: {body[:300]!r}"
+        err = json.loads(body)
+        assert err.get("kind") == "execution", f"kind must be execution: {err}"
+        message = err.get("error", "")
+        assert message.startswith(head), (
+            f"the error must be the single-row line:\n  got:  {message[:300]!r}\n  want: {head!r}...")
+        assert message[len(head):], f"the single-row line carries no protocol diagnostic: {message!r}"
+        assert "was lost" not in message and "outcome is unknown" not in message, (
+            f"the error is the lost-connection text: {message!r}")
+        assert "nodes" not in err and "edges" not in err, (
+            f"nothing of the result is rendered: {sorted(err)}")
+
+        status, _, body = self._req(port, self._graph_data(port, roadmap=name), timeout=30)
+        assert status == 200, f"rmp web must go on serving; got {status}: {body[:300]!r}"
+
     def test_query_bar_invalid_limit_is_resolved_before_the_statement_runs(self):
         """AC123: the limit is resolved BEFORE the statement runs, so a request
         carrying both an invalid limit and a statement that would have written is

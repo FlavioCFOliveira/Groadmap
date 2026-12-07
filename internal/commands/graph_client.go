@@ -89,6 +89,17 @@ import (
 // writes no figure for the ceiling, under item 10's prohibition: the published
 // line renders the figure from graphclient.ReceivedResultCeiling.
 //
+// Item 14 adds the sixth remedy, for a single row larger than the client accepts
+// in one message: the statement was valid and ran, and one row of its result was
+// refused by the protocol library's limit on one message or its decoder's budget
+// for one message. Its condition is in the registry's entry; its remedy here says
+// that nothing was printed and that any change the statement made was committed,
+// and gives the published line's remedy — narrow the RETURN to fewer or smaller
+// values — and NOT a LIMIT, because one row is at fault and a LIMIT bounds the
+// number of rows. It does not present the failure as a lost connection, and it
+// writes no figure for either limit, under item 10's prohibition: the published
+// line ends with the library's own account of which limit was met.
+//
 // The remedies do NOT write the retry budget's figure. graphWriteConflict
 // renders it from backoff.Total() so that one quantity keeps one expression, and
 // a figure spelled out here would be a second expression of it that disagreed
@@ -205,6 +216,10 @@ Output (stdout JSON):
 		"A statement whose result exceeded the received result ceiling was valid " +
 			"Cypher and ran; nothing was printed, and any change the statement made was " +
 			"committed: add a LIMIT, or narrow the RETURN to fewer or smaller values.",
+		"A statement whose result had a single row larger than the client accepts in " +
+			"one message was valid Cypher and ran; nothing was printed, and any change " +
+			"the statement made was committed: narrow the RETURN to fewer or smaller " +
+			"values.",
 	}})+`Examples:
   rmp graph client -r myproject --query "MATCH (n:Spec) RETURN n.key"
   rmp graph client -r myproject --query "CREATE (n:Spec {key:'auth'})"

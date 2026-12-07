@@ -306,6 +306,25 @@ const (
 	// committed before its first row is returned, so its changes stand
 	// (SPEC/GRAPH.md § Received Result Ceiling, rules 4 to 7).
 	FailureResultCeiling
+
+	// FailureMessageTooLarge is a message of the statement's answer — in
+	// practice one row of its result — that the protocol library the client
+	// reads with refused: its chunk reader's limit on one reassembled message
+	// (proto.ErrMessageTooLarge) or its decoder's budget for the decoded
+	// collections of one message (packstream.ErrDecodedMemoryExceeded). It is
+	// recognised by matching the library's error against those two sentinels
+	// with errors.Is, and never by its text.
+	//
+	// The outcome is the ceiling's in everything but its line: the client closes
+	// the connection and sends nothing more, no part of the result is returned,
+	// it is never retried, and a statement that writes has committed before its
+	// first row is returned, so its changes stand. It is NOT FailureLost: the
+	// client closed the connection itself, the server was healthy, and the
+	// outcome is known. Cause carries the library's error, and Diagnostic its
+	// text, which the published lines end with because it states which limit
+	// was met and by how much (SPEC/GRAPH.md § Received Result Ceiling, rule 4;
+	// § Error Handling and Exit Codes, rule 15).
+	FailureMessageTooLarge
 )
 
 // SendError is a classified failure of [Send].
@@ -355,6 +374,8 @@ func (e *SendError) Error() string {
 		return "read snapshot revoked on every attempt: " + e.Code + ": " + e.Diagnostic
 	case FailureResultCeiling:
 		return "result exceeded the " + ReceivedResultCeilingFigure() + " received result ceiling"
+	case FailureMessageTooLarge:
+		return "a single message of the answer exceeded the client's per-message limit: " + e.Diagnostic
 	default:
 		return "graph server reported " + e.Code + ": " + e.Diagnostic
 	}
@@ -492,7 +513,9 @@ type Result struct {
 // The result is pulled in batches of pullBatchSize rows, and at most
 // [ReceivedResultCeiling] bytes of records are received for the statement. A
 // result over the ceiling fails with FailureResultCeiling and is never returned
-// in part (SPEC/GRAPH.md § Received Result Ceiling).
+// in part (SPEC/GRAPH.md § Received Result Ceiling). A single message the
+// protocol library refuses for its size fails with FailureMessageTooLarge, on
+// the same terms (rule 4).
 func Send(ctx context.Context, socketPath, statement string) (*Result, error) {
 	return send(ctx, socketPath, statement, ReceivedResultCeiling)
 }
@@ -956,10 +979,16 @@ func hasMore(metadata map[string]packstream.Value) bool {
 // Returning the failure is all that ends the reception: the session sends
 // nothing more, and sendOnce closes the connection on its way out, with no
 // DISCARD, RESET or GOODBYE (rule 5). The failure is not retriable (rule 6).
+//
+// The three checks one record meets run in a fixed order: the chunk reader's
+// limit on one message while ReadMessage reassembles it, then the count, then
+// the decoder's budget while decode decodes it (rule 8). A record longer than
+// the reader's limit is therefore never counted, and a record that takes the
+// count above the ceiling is never decoded.
 func (s *session) readStreamed() (any, error) {
 	msg, err := s.reader.ReadMessage()
 	if err != nil {
-		return nil, s.transportFailure(err)
+		return nil, s.readFailure(err)
 	}
 	if isRecordMessage(msg) {
 		s.received += int64(len(msg))
@@ -987,7 +1016,7 @@ func isRecordMessage(msg []byte) bool {
 func (s *session) read() (any, error) {
 	msg, err := s.reader.ReadMessage()
 	if err != nil {
-		return nil, s.transportFailure(err)
+		return nil, s.readFailure(err)
 	}
 	return s.decode(msg)
 }
@@ -996,9 +1025,40 @@ func (s *session) read() (any, error) {
 func (s *session) decode(msg []byte) (any, error) {
 	response, err := proto.DecodeResponse(packstream.NewDecoder(bytes.NewReader(msg)))
 	if err != nil {
-		return nil, s.transportFailure(err)
+		return nil, s.readFailure(err)
 	}
 	return response, nil
+}
+
+// readFailure classifies a failure to read or decode a response message.
+//
+// A message of the statement's answer that the protocol library refused for
+// its size — the chunk reader's limit on one message, or the decoder's budget
+// for one message — is FailureMessageTooLarge, matched against the library's
+// two sentinels and never by the error's text. It is checked ahead of the
+// deadline, because the library wraps a drain the deadline interrupted under
+// the same sentinel, and the refusal is what ended the read. Every other
+// failure is classified by transportFailure.
+//
+// Before the statement is sent the refusal stays the unreachable server it
+// always was: no statement had an answer to refuse, and the session never
+// reached the state in which one runs (SPEC/GRAPH.md § Received Result
+// Ceiling, rule 4).
+func (s *session) readFailure(err error) error {
+	if s.sent && messageTooLarge(err) {
+		return &SendError{
+			Kind: FailureMessageTooLarge, Socket: s.socket,
+			Cause: err, Diagnostic: err.Error(),
+		}
+	}
+	return s.transportFailure(err)
+}
+
+// messageTooLarge reports whether err is the protocol library refusing one
+// message for its size: the chunk reader's message-too-large sentinel or the
+// decoder's decoded-memory sentinel.
+func messageTooLarge(err error) bool {
+	return errors.Is(err, proto.ErrMessageTooLarge) || errors.Is(err, packstream.ErrDecodedMemoryExceeded)
 }
 
 // transportFailure classifies an I/O or framing failure by WHEN it happened and

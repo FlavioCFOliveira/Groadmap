@@ -378,6 +378,25 @@ func graphResultCeiling() error {
 		"or smaller values.", utils.ErrGraphEngine, graphclient.ReceivedResultCeilingFigure())
 }
 
+// graphSingleRowTooLarge is the published line for a statement whose answer
+// carried a single message — in practice one row of its result — that the
+// protocol library refused for its size (SPEC/COMMANDS.md § Client Error Cases).
+//
+// It is a hybrid line. `rmp` writes the class, that nothing was printed, that
+// any change the statement made was committed — a statement that writes is
+// committed whole before its first row is returned — and the remedy, and the
+// library's own error text ends the line, because only that text states which of
+// the two per-message limits was met and by how much. The remedy names no LIMIT:
+// one row is at fault, and a LIMIT bounds the number of rows. It is not the
+// lost-connection line, because the client closed the connection itself and the
+// outcome is known (SPEC/GRAPH.md § Received Result Ceiling, rule 4; § Error
+// Handling and Exit Codes, rule 15).
+func graphSingleRowTooLarge(diagnostic string) error {
+	return fmt.Errorf("%w: graph result has a single row larger than the client accepts in one message; "+
+		"nothing was printed, and any change the statement made was committed. Narrow the RETURN to "+
+		"fewer or smaller values: %s", utils.ErrGraphEngine, diagnostic)
+}
+
 // graphServerSilent is the published line for a server that stayed connected and
 // did not answer inside the caller's backstop deadline.
 //
@@ -531,6 +550,15 @@ func graphServerFailure(socket string, err error) error {
 		// engine's because what the caller must act on is the statement
 		// (§ Error Handling and Exit Codes, rule 14).
 		return graphResultCeiling()
+	case graphclient.FailureMessageTooLarge:
+		// A message of the answer — one row, in practice — that the protocol
+		// library refused for its size. The client closed the connection itself
+		// and returned nothing of the result, so this is neither the
+		// lost-connection line, whose outcome is unknown, nor the ceiling's,
+		// whose figure the result did not reach. The sentinel is the engine's,
+		// for the ceiling's reason (SPEC/GRAPH.md § Error Handling and Exit
+		// Codes, rule 15).
+		return graphSingleRowTooLarge(sendErr.Diagnostic)
 	case graphclient.FailureFieldTooLong:
 		// The published field-length line, selected by the failure code the
 		// engine's server gives the refusal, as the conflict and the budget lines
