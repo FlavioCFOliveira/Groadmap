@@ -6404,18 +6404,17 @@ timestamp references this section and does not restate it.
     (rules 11 and 14).
 
     **Markup.** The switcher is the last child of the top navbar's `container-xl`
-    (rule 17) and sits at its right edge. It follows the language selector of
-    Tabler's own top navbar (`shared/components/navbar/NavbarSideLanguage.astro`),
-    within the `navbar-nav flex-row` / `nav-item` idiom Tabler uses for the top
-    navbar's content. Because the top `<header>` carries no `navbar-expand-*`
-    class (rule 12), the vendored `.navbar-nav` rule lays the list out as a
-    column, and the `flex-row` utility is what keeps it a row. The markup is
+    (rule 17) and sits at its right edge. It follows the Tabler dropdown
+    component as the Tabler documentation specifies it
+    (<https://docs.tabler.io/ui/components/dropdown>): a `<div class="dropdown">`
+    wrapping a `btn dropdown-toggle` trigger that carries
+    `data-bs-toggle="dropdown"`, followed by its `dropdown-menu`. The markup is
     exactly:
 
     ```html
-    <div class="navbar-nav flex-row ms-auto min-w-0">
-      <div class="nav-item dropdown min-w-0">
-        <button type="button" class="nav-link dropdown-toggle min-w-0" data-bs-toggle="dropdown" aria-expanded="false" data-role="roadmap-switcher">
+    <div class="ms-auto min-w-0">
+      <div class="dropdown">
+        <button type="button" class="btn dropdown-toggle mw-100" data-bs-toggle="dropdown" data-role="roadmap-switcher">
           <span class="visually-hidden">Current roadmap: </span><span class="text-truncate" data-role="active-roadmap">NAME</span>
         </button>
         <div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable">
@@ -6426,8 +6425,14 @@ timestamp references this section and does not restate it.
     </div>
     ```
 
-    - **The toggle.** On a roadmap-scoped page the toggle holds the visually
-      hidden prefix `Current roadmap: ` followed by the
+    - **The toggle.** The trigger is a `<button type="button">`: the
+      documentation's accessibility notes require the trigger to be a button or
+      a link with an `href`, and the switcher's trigger opens a menu and
+      navigates nowhere. The served markup carries no `aria-expanded`
+      attribute on it: the same notes state that Bootstrap toggles
+      `aria-expanded` on the trigger and that it is not set by hand. On a
+      roadmap-scoped page the toggle holds the visually hidden prefix
+      `Current roadmap: ` followed by the
       `<span class="text-truncate" data-role="active-roadmap">` holding the
       selected roadmap's name, so assistive technology announces the control as
       `Current roadmap: <name>`. On the roadmap index page, which belongs to no
@@ -6436,19 +6441,19 @@ timestamp references this section and does not restate it.
       shown is the validated roadmap segment of the request path — the same value
       that selected the database (see [Routes and Pages](#routes-and-pages)) —
       rendered through `html/template` as text, so it is escaped exactly like
-      every other value the interface shows. The toggle text is set at the
-      `nav-link` size: it carries no `h3` or other type utility. **No glyph
-      precedes it.** An icon here would be the same on every page of every
-      roadmap, so it would distinguish nothing, while the sidebar already gives
-      each of the roadmap's views its own distinguishing glyph; a roadmap is
-      identified by its name, which is what the URL, the sidebar label, and the
-      document title all use (see [Document Title](#document-title)). The caret
-      the vendored `dropdown-toggle` class draws is the only mark beside the
-      text. A long name is truncated by `text-truncate` rather than wrapped or
-      allowed to overflow: the `min-w-0` utility on the switcher's three
-      enclosing elements lets them shrink below the width of the name, so the
-      navbar keeps its height and the page never scrolls horizontally because of
-      it (see
+      every other value the interface shows. The toggle carries the vendored
+      `btn` class's own size, border, and padding, and no other type, size, or
+      spacing utility: in particular no `h3`. **No glyph precedes the name.** An
+      icon here would be the same on every page of every roadmap, so it would
+      distinguish nothing, while the sidebar already gives each of the roadmap's
+      views its own distinguishing glyph; a roadmap is identified by its name,
+      which is what the URL, the sidebar label, and the document title all use
+      (see [Document Title](#document-title)). The caret the vendored
+      `dropdown-toggle` class draws is the only mark beside the text. A long name
+      is truncated by `text-truncate` rather than wrapped or allowed to overflow:
+      the `min-w-0` utility on the outer element lets it shrink below the width of
+      the name, and `mw-100` keeps the button within it, so the navbar keeps its
+      height and the page never scrolls horizontally because of it (see
       [Responsive and Mobile-First Design](#responsive-and-mobile-first-design)).
     - **The menu.** The menu holds, first, the
       `<span class="dropdown-header">Roadmaps</span>` header, and then one
@@ -6474,13 +6479,18 @@ timestamp references this section and does not restate it.
       `<a>` element. The vendored `.dropdown-item.disabled` rule mutes it and
       removes it from pointer interaction, and, not being a link or a button, it
       takes no keyboard focus.
-    - **Recorded deviations from the upstream model.** The upstream language
-      selector's toggle is an `<a href="#">`; the switcher's toggle is a
-      `<button type="button">`, because it opens a menu and navigates nowhere. The
-      upstream menu carries `dropdown-menu-arrow`; the switcher's menu MUST NOT,
-      because the arrow is drawn outside the menu's box and
-      `dropdown-menu-scrollable` clips it. The upstream toggle hides the selector
-      below the `md` breakpoint; the switcher is shown at every viewport width.
+    - **Recorded deviation from the upstream model.** The documentation offers
+      the `dropdown-menu-arrow` style, a pointer towards the trigger; the
+      switcher's menu MUST NOT carry it, because the arrow is drawn outside the
+      menu's box and `dropdown-menu-scrollable` clips it.
+    - **Menu placement is Tabler's default.** The vendored distribution's
+      `.navbar .dropdown-menu` rule keeps the menu absolutely positioned inside
+      the top navbar, so Bootstrap places it with Popper and its default offset
+      of `0` along the toggle and `2px` away from it, aligned to the toggle's end
+      by `dropdown-menu-end`. The open menu may therefore overlap the bottom edge
+      of the navbar. The switcher carries no `data-bs-offset`, no
+      `data-bs-reference`, no `data-bs-display`, and no other attribute or project
+      stylesheet rule that changes that placement.
     - **Nothing clips the menu.** The top `<header>` stays
       `<header class="navbar d-print-none">` and gains no `navbar-expand-*`
       class, which would hide the vertical sidebar (rule 12). No element that
@@ -6568,8 +6578,8 @@ timestamp references this section and does not restate it.
     links, the roadmap switcher, the tasks list, the sprint board, and the scrollable tables.** The back link of a record page's header actions column — `Back to
     tasks` on the Roadmap Task Page and the link back to the roadmap's sprints page
     on the Roadmap Sprint Page, both rendered in the page-header idiom of rule 16 —
-    every `nav-link` of the sidebar, and the toggle of the top navbar's roadmap
-    switcher (rule 19) show a clearly visible focus indicator
+    every `nav-link` of the sidebar, and the `btn` toggle of the top navbar's
+    roadmap switcher (rule 19) show a clearly visible focus indicator
     whenever they match `:focus-visible` (WCAG 2.2 Success Criterion 2.4.7, Focus
     Visible). The indicator is a solid outline at least `2px` thick drawn around
     the element, and its colour has a contrast ratio of at least 3:1 against every
@@ -6581,7 +6591,12 @@ timestamp references this section and does not restate it.
     short of it, the project override stylesheet sets the indicator on the
     element's `:focus-visible` state (rule 10); it is not shown for a pointer
     focus that does not match `:focus-visible`, and no template carries a `style`
-    attribute for it.
+    attribute for it. For the roadmap switcher's toggle this means: the vendored
+    `.btn:focus-visible` focus ring satisfies the rule only if it is a visible
+    outline meeting the thickness and contrast above; where it does not, the
+    project override stylesheet sets the indicator on the toggle's
+    `:focus-visible` state. The requirement is on the indicator the user sees,
+    whichever stylesheet draws it.
 
     The same indicator, with the same thickness and the same 3:1 contrast against
     every colour adjacent to it, is required of every element that can take
@@ -9112,7 +9127,8 @@ Rules:
     sprint's own page, the tasks page, a task's own page, the audit log page, and
     the knowledge-graph page — holds the roadmap switcher, whose
     `data-role="active-roadmap"` span holds the name of the roadmap in the request
-    path, at the `nav-link` size with no `h3` or other type utility, and with no
+    path, at the vendored `btn` class's own size with no `h3` or other type
+    utility, and with no
     glyph beside it other than the caret of the `dropdown-toggle` class; a long
     name is truncated rather than wrapped or overflowing. The roadmap index page,
     which belongs to no roadmap, holds the same switcher with the text
@@ -11889,22 +11905,29 @@ Rules:
 313. **The roadmap switcher's markup.** On each of the eight pages of criterion
     312 the top `<header>`'s `class` attribute is exactly `navbar d-print-none`,
     and the last child of its `container-xl` is a
-    `<div class="navbar-nav flex-row ms-auto min-w-0">` holding exactly one
-    `<div class="nav-item dropdown min-w-0">`. That element holds, in this order, a
-    `<button>` carrying `type="button"`, the classes `nav-link`,
-    `dropdown-toggle`, and `min-w-0`, `data-bs-toggle="dropdown"`,
-    `aria-expanded="false"`, and `data-role="roadmap-switcher"`, and a
+    `<div class="ms-auto min-w-0">` holding exactly one `<div class="dropdown">`.
+    That element holds, in this order, a `<button>` whose `class` attribute is
+    exactly `btn dropdown-toggle mw-100`, carrying `type="button"`,
+    `data-bs-toggle="dropdown"`, and `data-role="roadmap-switcher"`, and no
+    `aria-expanded`, `data-bs-offset`, `data-bs-reference`, or `data-bs-display`
+    attribute in the served HTML, and a
     `<div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable">`,
     whose first child is `<span class="dropdown-header">Roadmaps</span>`. No
-    element of the switcher carries `dropdown-menu-arrow`, the button holds no
-    `<svg>` element and no element carrying a class that begins with `h` followed
-    by a digit, and neither the `<header>`, its `container-xl`, nor any element of
-    the switcher carries `overflow-hidden`. Every class the switcher uses is
-    present in the vendored `tabler.min.css`. In a browser at a viewport width of
-    `992px` or wider the sidebar `<aside>` is displayed (Acceptance Criterion 74
-    continues to hold), and opening the menu shows it whole: no part of it is
-    clipped by the top navbar (see [UI Framework](#ui-framework), rules 12
-    and 19).
+    element of the switcher carries `dropdown-menu-arrow`, `navbar-nav`,
+    `nav-item`, or `nav-link`; the button holds no `<svg>` element and no element
+    carrying a class that begins with `h` followed by a digit; and neither the
+    `<header>`, its `container-xl`, nor any element of the switcher carries
+    `overflow-hidden`. Every class the switcher uses is present in the vendored
+    `tabler.min.css`. In a browser at a viewport width of `992px` or wider the
+    sidebar `<aside>` is displayed (Acceptance Criterion 74 continues to hold);
+    the button shows the border the vendored `btn` class gives it (a computed
+    `border-style` of `solid` and a `border-width` greater than `0` on each side),
+    and its computed `padding-left` and `padding-right` are each greater than `0`,
+    so its text never touches that border; and opening the menu shows it whole,
+    with a computed `position` of `absolute`, carrying
+    `data-popper-placement="bottom-end"`, and with its right edge aligned with the
+    button's right edge: no part of it is clipped by the top navbar (see
+    [UI Framework](#ui-framework), rules 12 and 19).
 314. **The switcher lists every roadmap, in the index order.** With
     `~/.roadmaps/` holding the roadmaps `checkout-platform`, `groadmap`, and
     `payments`, a directory `archive` holding no `project.db`, and a directory

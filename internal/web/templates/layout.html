@@ -130,30 +130,34 @@
   .page:has(>[class*=navbar-expand]:not(.navbar-vertical))>.navbar-vertical rule
   hides the sidebar, and a companion rule sets --tblr-sidebar-width to 0px on the
   header and the page wrapper. This header holds no collapsible menu, so it has
-  no use for an expand breakpoint (rule 12). Without one the vendored
-  .navbar-nav rule lays the list out as a column, and the flex-row utility is
-  what keeps it a row (rule 19).
+  no use for an expand breakpoint (rule 12).
 
-  The switcher follows the language selector of Tabler's own top navbar
-  (shared/components/navbar/NavbarSideLanguage.astro), with three recorded
-  deviations: the toggle is a <button type="button">, because it opens a menu
-  and navigates nowhere; the menu carries no dropdown-menu-arrow, which
-  dropdown-menu-scrollable would clip; and the switcher is shown at every
-  viewport width. It is the last child of the container-xl, and ms-auto puts it
-  at the right edge; dropdown-menu-end opens the menu inward from there.
+  The switcher is the Tabler dropdown component as the Tabler documentation
+  specifies it (https://docs.tabler.io/ui/components/dropdown): a div.dropdown
+  wrapping a btn dropdown-toggle trigger and its dropdown-menu. The trigger is a
+  <button type="button">, because it opens a menu and navigates nowhere, and the
+  served markup sets no aria-expanded on it: Bootstrap toggles that attribute
+  itself. The one recorded deviation is that the menu carries no
+  dropdown-menu-arrow, which dropdown-menu-scrollable would clip. The switcher is
+  the last child of the container-xl, and ms-auto puts it at the right edge;
+  dropdown-menu-end aligns the menu's right edge with the button's. The menu's
+  placement is Tabler's default: the vendored .navbar .dropdown-menu rule keeps
+  it absolutely positioned, and Popper places it with its default offset, so the
+  switcher carries no data-bs-offset, data-bs-reference, or data-bs-display.
 
   The toggle names the selected roadmap: .Chrome.Roadmap, the validated roadmap
   segment of the request path, rendered as text through html/template, after a
   visually hidden "Current roadmap: " prefix so assistive technology announces
   the control as "Current roadmap: <name>". On the roadmap index page, which
   belongs to no roadmap, the toggle reads "Select roadmap" with no prefix. The
-  text is set at the nav-link size, with no h3 or other type utility, and no
-  glyph precedes it: an icon here would be the same on every page of every
-  roadmap and so would distinguish nothing. The caret dropdown-toggle draws is
-  the only mark beside it. min-w-0 on the three enclosing elements lets them
-  shrink below the width of a long name, so text-truncate clips it instead of
-  widening the navbar; no enclosing element carries overflow-hidden, which would
-  clip the open menu.
+  button carries the vendored btn class's own size, border, and padding, with no
+  h3 or other type, size, or spacing utility, and no glyph precedes the name: an
+  icon here would be the same on every page of every roadmap and so would
+  distinguish nothing. The caret dropdown-toggle draws is the only mark beside
+  it. min-w-0 on the outer element lets it shrink below the width of a long
+  name and mw-100 keeps the button within it, so text-truncate clips the name
+  instead of widening the navbar; no enclosing element carries overflow-hidden,
+  which would clip the open menu.
 
   The menu lists .Chrome.Switcher, one item per roadmap in the roadmap index
   order, each leading to the switch target the server computed for it
@@ -170,9 +174,9 @@
 */}}
 {{define "topnavbar"}}  <header class="navbar d-print-none">
     <div class="container-xl">
-      <div class="navbar-nav flex-row ms-auto min-w-0">
-        <div class="nav-item dropdown min-w-0">
-          <button type="button" class="nav-link dropdown-toggle min-w-0" data-bs-toggle="dropdown" aria-expanded="false" data-role="roadmap-switcher">
+      <div class="ms-auto min-w-0">
+        <div class="dropdown">
+          <button type="button" class="btn dropdown-toggle mw-100" data-bs-toggle="dropdown" data-role="roadmap-switcher">
             {{with .Chrome.Roadmap}}<span class="visually-hidden">Current roadmap: </span><span class="text-truncate" data-role="active-roadmap">{{.}}</span>{{else}}<span class="text-truncate" data-role="active-roadmap">Select roadmap</span>{{end}}
           </button>
           <div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable">

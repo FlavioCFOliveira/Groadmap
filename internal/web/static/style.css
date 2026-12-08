@@ -51,13 +51,15 @@
    button backgrounds. A pointer focus does not match :focus-visible and shows
    none. The colour is one fixed light grey, #dce1e7: the interface has the dark
    theme only (UI Framework, rule 2), so no light-theme variant is needed.
-   The switcher's toggle is the top navbar's one nav-link, and `header.navbar`
-   names that navbar alone: the sidebar is an <aside>.
+   The roadmap switcher's toggle is a plain `btn`: its vendored ring is a 2px
+   solid outline, but in the dark theme its blue measures 2.11:1 against the
+   navbar and 1.77:1 against the focused button's own fill, short of 3:1.
+   `header.navbar` names the top navbar alone, the sidebar being an <aside>.
    The selectors outrank the vendored `.btn:focus-visible` and
    `.nav-link:focus-visible`, so no !important is needed. */
 .page-header a.btn:focus-visible,
 .navbar-vertical .nav-link:focus-visible,
-header.navbar .nav-link:focus-visible {
+header.navbar .btn:focus-visible {
   outline: 2px solid #dce1e7;
   outline-offset: 2px;
 }

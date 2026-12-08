@@ -6655,7 +6655,7 @@ class TestWebInterface:
 
         Every roadmap-scoped page's switcher toggle reads the visually hidden
         "Current roadmap: " prefix and then that roadmap's name, at the
-        nav-link size and with no glyph beside it; the roadmap index page
+        vendored btn size and with no glyph beside it; the roadmap index page
         belongs to no roadmap and its toggle reads "Select roadmap". No page's
         navbar carries the badge that used to declare the interface read-only:
         that the server never writes is covered by the 405 and
@@ -6770,19 +6770,21 @@ class TestWebInterface:
         index_order = list(dict.fromkeys(index_order))
         assert index_order == list(self.SWITCHER_ROADMAPS), f"precondition: the index lists {index_order!r}"
 
-        button = ('<button type="button" class="nav-link dropdown-toggle min-w-0" data-bs-toggle="dropdown" '
-                  'aria-expanded="false" data-role="roadmap-switcher">')
+        button = ('<button type="button" class="btn dropdown-toggle mw-100" data-bs-toggle="dropdown" '
+                  'data-role="roadmap-switcher">')
         for path in pages:
             status, _, body = self._req(port, path)
             assert status == 200, f"GET {path}: {status}"
             navbar = self._top_navbar(path, body)
             container = navbar.split('<div class="container-xl">', 1)[1].strip()
-            assert container.startswith('<div class="navbar-nav flex-row ms-auto min-w-0">'), (path, container[:120])
-            assert navbar.count('<div class="nav-item dropdown min-w-0">') == 1, path
+            assert container.startswith('<div class="ms-auto min-w-0">'), (path, container[:120])
+            assert navbar.count('<div class="dropdown">') == 1, path
             assert button in navbar, f"page {path}: the switcher toggle markup differs; navbar={navbar!r}"
             assert navbar.index(button) < navbar.index('<div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable">'), path
             assert self._switcher_menu(path, body).strip().startswith('<span class="dropdown-header">Roadmaps</span>'), path
-            for gone in ("dropdown-menu-arrow", "overflow-hidden", "navbar-expand", "style=", "<script", "<svg"):
+            for gone in ("dropdown-menu-arrow", "overflow-hidden", "navbar-expand", "style=", "<script", "<svg",
+                         "aria-expanded", "data-bs-offset", "data-bs-reference", "data-bs-display",
+                         "navbar-nav", "nav-item", "nav-link"):
                 assert gone not in navbar, f"page {path}: the top navbar carries {gone!r}"
 
             items = self._switcher_items(path, body)

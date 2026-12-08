@@ -226,7 +226,7 @@ func topNavbarRegion(t *testing.T, path, body string) string {
 // TestShell_TopNavbarNamesTheSelectedRoadmap is the regression guard for
 // SPEC/WEB.md § UI Framework rule 19 and Acceptance Criterion 108: the top
 // navbar's roadmap switcher names the roadmap the current page belongs to, at
-// the nav-link size and with no glyph, and no navbar carries a badge, label, or
+// the vendored btn size and with no glyph, and no navbar carries a badge, label, or
 // icon declaring the interface read-only.
 //
 // Two roadmaps are seeded, so the assertion proves the toggle names the roadmap
@@ -276,7 +276,7 @@ func TestShell_TopNavbarNamesTheSelectedRoadmap(t *testing.T) {
 			toggle := switcherToggle(t, path, servePage(t, mux, path))
 			for _, unwanted := range []string{"<svg", "<i ", "icon-tabler", `class="h`, ` h1`, ` h2`, ` h3`, ` h4`, ` h5`, ` h6`} {
 				if strings.Contains(toggle, unwanted) {
-					t.Errorf("page %s: the switcher toggle carries %q; the name stands alone at the nav-link size; toggle=%q", path, unwanted, toggle)
+					t.Errorf("page %s: the switcher toggle carries %q; the name stands alone at the vendored btn size; toggle=%q", path, unwanted, toggle)
 				}
 			}
 		}

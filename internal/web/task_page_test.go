@@ -1177,7 +1177,7 @@ func TestTaskPage_DetailsGridColumnsAndWholeHashes(t *testing.T) {
 func TestFocusVisible_BackLinksAndSidebarLinks(t *testing.T) {
 	css := stripSpace(embeddedSheet(t, "static/style.css"))
 	for _, want := range []string{
-		".page-headera.btn:focus-visible,.navbar-vertical.nav-link:focus-visible,header.navbar.nav-link:focus-visible{outline:2pxsolid#dce1e7;outline-offset:2px;}",
+		".page-headera.btn:focus-visible,.navbar-vertical.nav-link:focus-visible,header.navbar.btn:focus-visible{outline:2pxsolid#dce1e7;outline-offset:2px;}",
 		".page-headera.btn:focus-visible{--tblr-btn-hover-color:var(--tblr-btn-color);--tblr-btn-hover-bg:var(--tblr-btn-bg);--tblr-btn-hover-border-color:var(--tblr-btn-border-color);}",
 	} {
 		if !strings.Contains(css, want) {
@@ -1213,11 +1213,15 @@ func TestFocusVisible_BackLinksAndSidebarLinks(t *testing.T) {
 		if got := strings.Count(sidebar, `class="nav-link"`); got != 5 {
 			t.Errorf("%s: %d sidebar nav-links, want 5", path, got)
 		}
-		// The switcher's toggle is the top navbar's one nav-link, the element the
-		// header.navbar .nav-link:focus-visible selector reaches.
+		// The switcher's toggle is the top navbar's one btn, the element the
+		// header.navbar .btn:focus-visible selector reaches, and the navbar holds
+		// no nav-link (Acceptance Criterion 313).
 		navbar := regionBetween(t, body, `<header class="navbar d-print-none">`, "</header>")
-		if got := strings.Count(navbar, `class="nav-link dropdown-toggle min-w-0"`); got != 1 {
-			t.Errorf("%s: %d roadmap switcher toggles in the top navbar, want 1", path, got)
+		if got := strings.Count(navbar, `class="btn `); got != 1 || !strings.Contains(navbar, `class="btn dropdown-toggle mw-100"`) {
+			t.Errorf("%s: %d btn elements in the top navbar, want the roadmap switcher toggle alone", path, got)
+		}
+		if strings.Contains(navbar, "nav-link") {
+			t.Errorf("%s: the top navbar carries a nav-link", path)
 		}
 		if strings.Contains(body, "style=") {
 			t.Errorf("%s carries an inline style attribute", path)

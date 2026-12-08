@@ -184,7 +184,7 @@ func TestRoadmapSwitcher_Markup(t *testing.T) {
 		nav := topNavbarRegion(t, path, body)
 
 		container := strings.TrimSpace(nav[strings.Index(nav, `<div class="container-xl">`)+len(`<div class="container-xl">`):])
-		const outer = `<div class="navbar-nav flex-row ms-auto min-w-0">`
+		const outer = `<div class="ms-auto min-w-0">`
 		if !strings.HasPrefix(container, outer) {
 			t.Errorf("page %s: the container-xl's child is not %s; container=%q", path, outer, container)
 		}
@@ -193,10 +193,10 @@ func TestRoadmapSwitcher_Markup(t *testing.T) {
 		if !strings.HasSuffix(container, "</div>\n      </div>\n    </div>") {
 			t.Errorf("page %s: the switcher is not the container-xl's last child; container=%q", path, container)
 		}
-		if got := strings.Count(nav, `<div class="nav-item dropdown min-w-0">`); got != 1 {
-			t.Errorf("page %s: %d switcher nav-items, want 1", path, got)
+		if got := strings.Count(nav, `<div class="dropdown">`); got != 1 {
+			t.Errorf("page %s: %d switcher dropdowns, want 1", path, got)
 		}
-		const button = `<button type="button" class="nav-link dropdown-toggle min-w-0" data-bs-toggle="dropdown" aria-expanded="false" data-role="roadmap-switcher">`
+		const button = `<button type="button" class="btn dropdown-toggle mw-100" data-bs-toggle="dropdown" data-role="roadmap-switcher">`
 		const menu = `<div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable">`
 		bi, mi := strings.Index(nav, button), strings.Index(nav, menu)
 		if bi < 0 || mi < 0 || bi > mi {
@@ -205,7 +205,13 @@ func TestRoadmapSwitcher_Markup(t *testing.T) {
 		if first := strings.TrimSpace(switcherMenu(t, path, body)); !strings.HasPrefix(first, `<span class="dropdown-header">Roadmaps</span>`) {
 			t.Errorf("page %s: the menu's first child is not the Roadmaps header; menu=%q", path, first)
 		}
-		for _, gone := range []string{"dropdown-menu-arrow", "overflow-hidden", "navbar-expand"} {
+		// Bootstrap sets aria-expanded itself, the placement is Tabler's default,
+		// and the switcher is a Tabler dropdown, not a navbar-nav item (SPEC/WEB.md
+		// § UI Framework, rule 19; Acceptance Criterion 313).
+		for _, gone := range []string{
+			"dropdown-menu-arrow", "overflow-hidden", "navbar-expand", "aria-expanded",
+			"data-bs-offset", "data-bs-reference", "data-bs-display", "navbar-nav", "nav-item", "nav-link",
+		} {
 			if strings.Contains(nav, gone) {
 				t.Errorf("page %s: the top navbar carries %q; navbar=%q", path, gone, nav)
 			}
