@@ -17,7 +17,8 @@ and the exact published line on stderr.
   #584  a symbolically linked database companion is refused.
   #585  a repeated flag is refused with exit 2 on every surface.
   #586  a relative home directory is refused before anything is created.
-  #587  roadmap list skips directories whose names no command could select.
+  #587  roadmap list skips directories whose names no command could select; under
+        #680 that is the open rule's refused forms, not the creation rule.
   #588  audit list --entity-id prints the canonical format line.
   #590  every released schema version's fixture migrates through the binary.
   #593  concurrent sprint add-tasks processes all succeed against one sprint.
@@ -347,18 +348,49 @@ class TestTask586RelativeHome(LabBase):
         assert os.listdir(work) == [], f"help under a relative home created {os.listdir(work)}"
 
 
-class TestTask587ListSkipsInvalidNames(LabBase):
+class TestTask587ListOffersEverySelectableName(LabBase):
+    """`rmp roadmap list` offers exactly the roadmaps a command can select
+    (SPEC/COMMANDS.md § List Roadmaps; § Existing Roadmap Name Resolution).
+
+    A name that breaks only the creation rule -- `help`, `con`, capitals, a
+    leading hyphen, more than 50 characters -- is listed under its exact name
+    when its directory holds a project.db, and is selected by that name. A
+    refused form -- a hidden name, a control character, invalid UTF-8 -- and a
+    directory without a project.db are skipped silently, and no entry is read or
+    changed.
+    """
+
+    CREATION_ONLY = ("help", "con", "Payments-Archive", "-leading", "a" * 51)
+    # The invalid-UTF-8 name is a surrogate escape, which os.fsencode turns back
+    # into the raw byte 0xFF on the filesystem.
+    REFUSED = (".archive", "q4\x07plan", "q4\x7fplan", "q4\udcffplan")
+
     def test_only_selectable_names_are_listed(self):
         self.t.create_roadmap("payments-api")
-        for bad in ("help", "con", "Payments-Archive", "-leading", "a" * 51):
-            d = self.t.roadmaps_dir / bad
+        for name in self.CREATION_ONLY + self.REFUSED:
+            d = self.t.roadmaps_dir / name
             d.mkdir(mode=0o700)
             (d / "project.db").write_text("never read\n")
+        (self.t.roadmaps_dir / "drafts").mkdir(mode=0o700)
+
         rc, out, err = self.run(["roadmap", "list"])
-        assert rc == 0 and err == ""
-        assert [r["name"] for r in json.loads(out)] == ["payments-api"], out
-        for bad in ("help", "con", "Payments-Archive", "-leading", "a" * 51):
-            assert (self.t.roadmaps_dir / bad / "project.db").read_text() == "never read\n"
+        assert rc == 0 and err == "", (rc, err)
+        listed = [r["name"] for r in json.loads(out)]
+        want = sorted(("payments-api",) + self.CREATION_ONLY,
+                      key=lambda n: os.fsencode(n))
+        assert listed == want, f"listed {listed!r}, want {want!r}"
+        for name in self.CREATION_ONLY + self.REFUSED:
+            assert (self.t.roadmaps_dir / name / "project.db").read_text() == "never read\n", name
+
+    def test_a_listed_creation_refused_name_is_selectable(self):
+        source = self.t.create_roadmap("ledger-source")
+        os.rename(self.t.roadmaps_dir / source, self.t.roadmaps_dir / "Payments-Archive")
+        rc, out, err = self.run(["roadmap", "list"])
+        assert rc == 0 and [r["name"] for r in json.loads(out)] == ["Payments-Archive"], out
+        rc, out, err = self.run(["task", "list", "-r", "Payments-Archive"])
+        assert rc == 0 and json.loads(out) == [], (rc, out, err)
+        self.expect(["task", "list", "-r", "payments-archive"], 4,
+                    'Error: resource not found: roadmap "payments-archive"')
 
 
 class TestTask588AuditEntityId(LabBase):

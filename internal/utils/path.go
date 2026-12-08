@@ -610,7 +610,8 @@ func findListedEntry(dataDir, name string) (fs.DirEntry, bool, error) {
 		return nil, false, err
 	}
 	defer func() {
-		_ = dir.Close() // #nosec G104 -- read-only directory handle; a close failure changes no outcome
+		// A close failure on a read-only directory handle changes no outcome.
+		_ = dir.Close()
 	}()
 
 	for {

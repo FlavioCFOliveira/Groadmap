@@ -50,22 +50,22 @@
 #
 # TWO COUNTS, BOTH TRUE, MEASURING DIFFERENT THINGS.
 #
-#   80  RULES suppressed in the module, the number this register accounts for
+#   81  RULES suppressed in the module, the number this register accounts for
 #       and the number the gate sweeps. It counts rules, not directives: a
 #       directive naming two rules would count once under each. The module had
 #       exactly one such directive — the `#nosec G302 G703` on the checkpoint
 #       chmod in internal/graphstore/graphstore.go — and it went with the
-#       checkpoint it belonged to, so the module now carries 80 directives
-#       suppressing 80 rules. The gate reads comment groups the way gosec does,
+#       checkpoint it belonged to, so the module now carries 81 directives
+#       suppressing 81 rules. The gate reads comment groups the way gosec does,
 #       so the tag counts only where the scanner honours it.
-#   63  rules suppressed outside _test.go, across 63 directives. gosec does not
-#       scan _test.go files unless -tests is passed, and 17 of the 80 are in
-#       test files: 80 - 17 = 63. That the scanner does not read those 17 is an
+#   64  rules suppressed outside _test.go, across 64 directives. gosec does not
+#       scan _test.go files unless -tests is passed, and 17 of the 81 are in
+#       test files: 81 - 17 = 64. That the scanner does not read those 17 is an
 #       accepted gap, measured and reasoned in SPEC/BUILD.md § Security Scan;
 #       the register accounts for them anyway, so they stay reviewed even where
 #       the scanner is silent.
 #
-#       gosec's own summary prints `Nosec: 63`. gosec counts DIRECTIVES it
+#       gosec's own summary prints `Nosec: 64`. gosec counts DIRECTIVES it
 #       honoured and this register counts RULES accepted; the two figures agree
 #       while every directive names one rule, and the register is the one that
 #       answers "how many findings has this project accepted".
@@ -95,7 +95,7 @@
 # A directive naming two rules counts once under each. None does today, so the
 # totals below are the number of directives.
 #
-# totals: 80 suppressions, 63 outside _test.go
+# totals: 81 suppressions, 64 outside _test.go
 #
 # G101 Look for hard coded credentials (CWE-798)  [1]
 #   internal/highlight/generated_caddyfile.go          1
@@ -372,7 +372,7 @@
 #     disk. A register entry disappearing because the code behind it
 #     disappeared is the healthy direction for this list to move.
 #
-# G304 File path provided as taint input (CWE-22)  [14]
+# G304 File path provided as taint input (CWE-22)  [15]
 #   internal/commands/comments_test.go                 1
 #   internal/commands/help_output_test.go              1
 #   internal/db/connection.go                          2
@@ -380,10 +380,14 @@
 #   internal/graphlock/graphlock.go                    1
 #   internal/testenv/pty_linux.go                      1
 #   internal/utils/migrate_test.go                     6
+#   internal/utils/path.go                             1
 #   internal/web/comments_test.go                      1
 #   Reason: The production paths are built under ~/.roadmaps/<name>/ from a
-#     roadmap name already validated against ^[a-z0-9_-]+$ by utils, which admits
-#     no separator and no "..", with a fixed basename: project.db, pre-created
+#     roadmap name utils has already judged — by the creation rule
+#     ^[a-z0-9_-]+$ for a new roadmap, by the open rule's refused forms for an
+#     existing one (SPEC/COMMANDS.md § Existing Roadmap Name Resolution) — so it
+#     is one path component holding no separator, NUL or control character, and
+#     never "." or "..", with a fixed basename: project.db, pre-created
 #     O_EXCL at 0600 so the descriptor never exists at a umask-derived mode
 #     (db/connection.go), and then opened read-only by classifyDBFile to read
 #     its first sixteen bytes and decide whether it is empty, a SQLite database,
@@ -391,7 +395,10 @@
 #     after refuseSymlinkedDBFiles has refused a project.db that is a symbolic
 #     link, so the open cannot be redirected outside the roadmap home; and the
 #     graph store's write.lock, opened only inside a graph directory the caller
-#     has already resolved through GetRoadmapDir (graphlock.go). pty_linux.go opens /dev/pts/<n> where n came from a TIOCGPTN
+#     has already resolved through GetRoadmapDir (graphlock.go); and the data
+#     directory ~/.roadmaps/ itself, which findListedEntry (utils/path.go) opens
+#     read-only to list it, the path GetDataDir resolved from the absolute home
+#     directory with the fixed name .roadmaps and no input from the caller. pty_linux.go opens /dev/pts/<n> where n came from a TIOCGPTN
 #     ioctl on a descriptor the same function opened, so no name crosses a
 #     boundary. The test paths are fixtures each test wrote under its own
 #     t.TempDir(), a digest read of a database the test created there, and two
@@ -424,8 +431,8 @@
 # TWO OBSERVATIONS THIS REGISTER MAKES DELIBERATELY, because a reviewer who
 # trusts the list should also know what the list does not mean.
 #
-# A suppression is not evidence that gosec had a finding. Of the 63 rules
-# suppressed outside test files, 42 suppress a reported finding and 21 currently
+# A suppression is not evidence that gosec had a finding. Of the 64 rules
+# suppressed outside test files, 43 suppress a reported finding and 21 currently
 # suppress nothing: gosec's G201 does not follow fmt.Sprintf through a query
 # issued on the embedded *sql.DB or through a function that only returns the
 # assembled string, and G104 does not report an error discarded by an explicit
@@ -436,7 +443,7 @@
 #
 # The split is MEASURED rather than counted by hand, and it is reproducible:
 # `gosec -nosec=true -exclude-dir=.claude/worktrees ./...` disables suppression
-# handling and reports 42 issues where the ordinary run reports 0.
+# handling and reports 43 issues where the ordinary run reports 0.
 #
 # A #nosec is a permanent blindfold over one node. Every G201 line above means
 # that if the statement at that site is ever edited to interpolate a value
