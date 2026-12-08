@@ -137,7 +137,7 @@
             <div class="col-12">
               <div class="card" data-role="current-sprint">
                 <div class="card-header">
-                  <h3 class="card-title">Current sprint{{with .Sprint}}: <a href="/roadmaps/{{$.Name}}/sprints/{{.ID}}" data-role="current-sprint-link">{{.Title}}</a>{{end}}</h3>
+                  <h3 class="card-title">Current sprint{{with .Sprint}}: <a href="/roadmaps/{{roadmapSegment $.Name}}/sprints/{{.ID}}" data-role="current-sprint-link">{{.Title}}</a>{{end}}</h3>
                 </div>
                 <div class="card-body">
                   {{with .Sprint}}
@@ -171,7 +171,7 @@
                     <p class="empty-title">No open sprint</p>
                     <p class="empty-subtitle text-secondary">Sprints are started with the CLI, rmp sprint start.</p>
                     <div class="empty-action">
-                      <a class="btn btn-primary" href="/roadmaps/{{.Name}}/sprints">View sprints</a>
+                      <a class="btn btn-primary" href="/roadmaps/{{roadmapSegment .Name}}/sprints">View sprints</a>
                     </div>
                   </div>
                   {{end}}
@@ -203,7 +203,7 @@
                       {{range .InProgress}}
                       <tr>
                         <td><span class="badge bg-black text-white">#{{.ID}}</span></td>
-                        <td class="task-list__title"><a href="/roadmaps/{{$.Name}}/tasks/{{.ID}}">{{.Title}}</a></td>
+                        <td class="task-list__title"><a href="/roadmaps/{{roadmapSegment $.Name}}/tasks/{{.ID}}">{{.Title}}</a></td>
                         <td><span class="badge {{taskStatusBadge .Status}}">{{.Status}}</span></td>
                         {{if .Age}}<td class="text-nowrap">{{.Age}}</td>{{else}}{{with absentCell}}<td class="{{.Class}}">{{.Text}}</td>{{end}}{{end}}
                       </tr>
@@ -246,7 +246,7 @@
                       {{range .MostSevere}}
                       <tr>
                         <td><span class="badge bg-black text-white">#{{.ID}}</span></td>
-                        <td class="task-list__title"><a href="/roadmaps/{{$.Name}}/tasks/{{.ID}}">{{.Title}}</a></td>
+                        <td class="task-list__title"><a href="/roadmaps/{{roadmapSegment $.Name}}/tasks/{{.ID}}">{{.Title}}</a></td>
                         <td><span class="badge {{severityBadge .Severity}}">S{{.Severity}}</span></td>
                         <td><span class="badge {{priorityBadge .Priority}}">P{{.Priority}}</span></td>
                       </tr>
@@ -283,7 +283,7 @@
                     <tbody>
                       {{range .Upcoming}}
                       <tr>
-                        <td><a class="d-inline-block py-1" href="/roadmaps/{{$.Name}}/sprints/{{.ID}}">{{.Title}}</a></td>
+                        <td><a class="d-inline-block py-1" href="/roadmaps/{{roadmapSegment $.Name}}/sprints/{{.ID}}">{{.Title}}</a></td>
                         <td>{{.TaskCount}}</td>
                       </tr>
                       {{end}}
@@ -311,7 +311,7 @@
                 <div class="card-header">
                   <h3 id="recent-activity-title" class="card-title">Recent activity</h3>
                   <div class="card-actions">
-                    <a class="d-inline-block py-1" href="/roadmaps/{{.Name}}/audit">View audit log</a>
+                    <a class="d-inline-block py-1" href="/roadmaps/{{roadmapSegment .Name}}/audit">View audit log</a>
                   </div>
                 </div>
                 {{if .RecentAudit}}

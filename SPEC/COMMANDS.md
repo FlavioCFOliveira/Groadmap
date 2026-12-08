@@ -831,14 +831,16 @@ Every length cap in this table is reported by the same message, whose shape is f
 
 ### Roadmap Name Validation
 
-All roadmap names must conform to the following validation rules:
+This section is the **creation rule**: it governs the name a new roadmap is created with, which is the positional `<name>` of `roadmap create` and nothing else. A name that is to select a roadmap that already exists — the value of `-r` / `--roadmap`, the positional `<name>` of `roadmap remove`, and the `{name}` segment of a web route — is judged by `§ Existing Roadmap Name Resolution` instead, and the listing commands and pages enumerate roadmaps by that section's rule. A roadmap home directory made outside the CLI under a name this section refuses is therefore still a roadmap, and is reached by its name exactly as the directory holds it.
+
+A name given to `roadmap create` must conform to the following validation rules:
 
 | Rule | Value | Description |
 |------|-------|-------------|
 | Regex | `^[a-z0-9_-]+$` | Only lowercase letters, numbers, underscores, and hyphens |
 | Maximum length | 50 characters | Ensures filesystem compatibility. Counted in characters, not bytes |
 | Minimum length | 1 character | Name cannot be empty |
-| Reserved names | The device names the operating systems reserve, such as `con` and `nul`, and `help` | A reserved name is refused wherever a roadmap name is validated, the `-r` / `--roadmap` selector included; `§ Roadmap Name Validation` gives the reason for `help` |
+| Reserved names | The device names the operating systems reserve, such as `con` and `nul`, and `help` | A reserved name is refused by `roadmap create`; this section gives the reason for `help` |
 
 **The length rule counts characters.** A name's length is the number of Unicode characters (code points) it holds, never the number of bytes that encode it; a byte that is not part of a valid UTF-8 sequence counts as one character. `N` in the length message is that count. A name of 50 characters is within the maximum whatever its byte length, and a name of 51 characters exceeds it.
 
@@ -864,9 +866,62 @@ A name that breaks both the character rule and the length rule is therefore refu
 
 Three of these five messages carry no sentinel between the `Error: ` prefix and the text: the roadmap-name checks that predate the sentinel catalogue construct their message directly, and the binary prints it as shown. The other two carry `validation error: `. All five exit 6.
 
-**A name given to `-r` / `--roadmap` is judged by these rules on every subcommand that takes the selector, and the refusal is exit code 6 on every one of them.** Those subcommands are every subcommand of `task`, `sprint`, `backlog`, `audit` and `graph`, and `stats`. The name is judged at the step at which the subcommand resolves its roadmap, which is the step at which a roadmap that does not exist is refused with exit code 4: every check a subcommand places before that step — a missing selector (exit code 3), a malformed or excess argument and an unrecognised flag (exit code 2), and a value validated before the roadmap is opened (exit code 6) — keeps its place, and a name that breaks a rule is refused with that rule's line instead of the not-found line, whether or not an entry of that name exists under `~/.roadmaps/`. The condition is therefore one of the conditions of exit code 6 for each of those subcommands, including a subcommand that has no other cause of exit code 6, and a subcommand's contract that enumerates its exit codes lists it (`DATA_FORMATS.md § Field reference: per-subcommand exit code entry`, rule 5). `roadmap create` and `roadmap remove` judge their positional `<name>` by the same rules, with the same lines and the same exit code.
+**The creation rule is judged before anything is created, and whether or not an entry of that name exists.** `rmp roadmap create kgA634` is refused with the character line and exit code `6` even when `~/.roadmaps/kgA634/` is an existing roadmap that every other command reaches: the refusal concerns the name a new roadmap may take, not the roadmaps that exist.
 
-**`help` is reserved because no command could act on a roadmap of that name.** The name a roadmap is created or removed with is a positional argument, and a positional argument stands in a token position, where the word `help` is always a help token (`HELP.md § Help tokens`): `rmp roadmap create help` and `rmp roadmap remove help` write the help of their subcommand, exit `0`, and create or remove nothing. The name is reserved in that spelling alone; any other letter case is already refused by the character rule, with that rule's line. Like every reserved name, it is refused wherever a roadmap name is validated, the `-r` / `--roadmap` selector included, and every command refuses it with the same line: `rmp task list -r help` exits `6` with `Error: validation error: "help": roadmap name is a reserved system name`, the line `rmp task list -r con` writes for `con`. A roadmap directory named `help` made outside the CLI is therefore reachable by no command, exactly as one named `con` is: every command that selects it with `-r` refuses it with that line, no command removes it, and `rmp roadmap list` does not list it (`§ List Roadmaps`).
+**`help` is reserved because neither command that takes a roadmap name as a positional argument can take it.** The name a roadmap is created or removed with is a positional argument, and a positional argument stands in a token position, where the word `help` is always a help token (`HELP.md § Help tokens`): `rmp roadmap create help` and `rmp roadmap remove help` write the help of their subcommand, exit `0`, and create or remove nothing. The name is reserved in that spelling alone; any other letter case is already refused by the character rule, with that rule's line. The reservation binds `roadmap create` alone. `-r` / `--roadmap` reads `help` as its value (`HELP.md § Help tokens`), and `§ Existing Roadmap Name Resolution` refuses no reserved name: a roadmap directory named `help` or `con` made outside the CLI is listed by `rmp roadmap list` and selected by `-r help` or `-r con`, and a selector naming either when no such roadmap exists is refused as a roadmap that does not exist, with exit code `4`. A roadmap named `help` cannot be removed with `rmp roadmap remove`, because that word in that position writes the help.
+
+### Existing Roadmap Name Resolution
+
+This section is the **open rule**: it governs every name that is to select a roadmap that already exists, and the enumeration of the roadmaps that exist. It is distinct from the creation rule of `§ Roadmap Name Validation` and refuses less: a roadmap home directory may hold a name `roadmap create` would refuse, because it was made by hand, copied from another machine, or made by another tool, and such a directory is a roadmap. No roadmap directory is ever renamed.
+
+**Where the rule applies.** It judges:
+
+1. The value of `-r` / `--roadmap`, on every subcommand that takes the selector: every subcommand of `task`, `sprint`, `backlog`, `audit` and `graph` — the task and sprint comment subcommands included — and `stats`.
+2. The positional `<name>` of `roadmap remove`.
+3. The `{name}` segment of every `/roadmaps/{name}` route of `rmp web`, after the router has percent-decoded it (`WEB.md § Routes and Pages`).
+
+Enumeration — `rmp roadmap list`, the roadmap index and the roadmap switcher of `rmp web`, and the web server's startup schema migration — lists exactly the names that satisfy this rule, under `ARCHITECTURE.md § Directory Structure`, location rule 9.
+
+**The rule.** A name selects an existing roadmap when, and only when, both of these conditions hold:
+
+1. **The name is not a refused form.** A name is refused, on the name as given and before any filesystem path is built from it, when it:
+   - is empty;
+   - contains `/` (U+002F), `\` (U+005C), or NUL (U+0000);
+   - is `.` or `..`;
+   - begins with `.`, which makes it a hidden name;
+   - contains a control character, U+0000 to U+001F or U+007F;
+   - is not valid UTF-8.
+2. **The name matches a roadmap in the listing of `~/.roadmaps/`.** The listing of the data directory holds an entry whose name equals the given name byte for byte, letter case significant, and that entry is a directory holding an entry named `project.db` that is not a directory. The comparison is made against the names the listing returns, never against what a lookup of the given name finds: on a filesystem that folds letter case or normalises Unicode, a lookup of `kga634` can succeed where only `kgA634` exists, and `kga634` selects nothing.
+
+No other rule applies on this path: there is no character set, no length limit beyond the one the filesystem imposes on the names it holds, no leading-hyphen rule, and no reserved name. `kgA634`, `Q4 Planning`, `notes%2026`, and a name longer than 50 characters each select the roadmap of that exact name when one exists.
+
+**Outcomes on the command line.** Each outcome is decided at the step at which the subcommand resolves its roadmap, which is the step at which a roadmap that does not exist is refused: every check a subcommand places before that step — a missing selector (exit code `3`), a malformed or excess argument and an unrecognised flag (exit code `2`), and a value validated before the roadmap is opened (exit code `6`) — keeps its place.
+
+| Name | Exit Code | stderr Output |
+|------|-----------|---------------|
+| Empty, given as the positional `<name>` of `roadmap remove` | 6 | "Error: Roadmap name is required" |
+| Any other refused form of condition 1, whatever its length | 6 | "Error: Roadmap name must not be empty, hidden, or contain path separators, control characters, or invalid UTF-8" |
+| Not a refused form, and no roadmap in the listing has exactly that name | 4 | The roadmap-not-found line of the subcommand's own table |
+
+1. **A refused form is refused with exit code `6`.** The empty name receives the empty-name line `§ Roadmap Name Validation` also publishes, and every other refused form the refused-form line of the table above, with exit code `6` and `utils.ErrValidation`, whether or not an entry of that name exists under `~/.roadmaps/`. No other line of `§ Roadmap Name Validation` is written on this path. The empty name reaches this rule only as a positional name, such as `rmp roadmap remove ""`: an empty value of `-r` / `--roadmap` selects no roadmap and is refused as a missing selector, with exit code `3` and the line `§ Roadmap Selection (Always Required)` publishes, before this rule is applied. The condition is one of the conditions of exit code `6` for every subcommand that takes `-r`, including a subcommand that has no other cause of exit code `6`, and a subcommand's contract that enumerates its exit codes lists it (`DATA_FORMATS.md § Field reference: per-subcommand exit code entry`, rule 5).
+2. **A well-formed name that matches no roadmap is not found.** It is refused with exit code `4` and the roadmap-not-found line the subcommand's own table publishes, exactly as `§ Roadmap Selection (Always Required)` lists the shapes of a roadmap that does not exist. A name that differs from a listed roadmap only in letter case, such as `kga634` when only `kgA634` exists, is such a name.
+3. **A symbolic link keeps its own refusal.** When the listing holds an entry of exactly that name and the entry is a symbolic link, the name is refused as `ARCHITECTURE.md § Directory Structure`, location rule 10, requires, with exit code `1`, and not as not found. A `project.db` that is a symbolic link is refused by the same rule when the database is opened.
+4. **A failure to read the listing is a failure of the check.** When the data directory exists but cannot be listed, the command fails exactly as it fails when it cannot determine whether the roadmap's `project.db` exists, and it selects no roadmap. A data directory that does not exist holds no roadmap, so every well-formed name is not found.
+5. **The command-line parser decides what reaches this rule.** This rule judges a name once the command line has delivered it. A token that begins with `-`, written as a separate token after `-r` or in the positional slot of `roadmap remove`, is read as a flag in that position (`HELP.md § Help tokens`), and the word `help` in that positional slot writes the help.
+
+**Outcomes on the web interface.** A refused form and a well-formed name that matches no roadmap are each answered HTTP `404 Not Found`, the status `WEB.md § Routes and Pages` already gives an unknown roadmap, and neither is logged. A failure to read the listing is answered as a failure of the existence check, which that section's path-parameter rule 2 fixes, and a symbolic link is refused as `ARCHITECTURE.md § Directory Structure`, location rule 10, requires.
+
+**Acceptance criteria:**
+
+1. With `~/.roadmaps/kgA634/project.db` present and created outside the CLI, `rmp roadmap list` returns an element whose `name` is `kgA634`, and `rmp task list -r kgA634`, `rmp sprint list -r kgA634` and `rmp stats -r kgA634` each exit `0` and read that roadmap's database. No directory under `~/.roadmaps/` is renamed.
+2. In the state of criterion 1, `rmp roadmap create kgA634` exits `6`, writes the character line of `§ Roadmap Name Validation` to stderr and nothing to stdout, and changes nothing under `~/.roadmaps/`.
+3. In the state of criterion 1, on a filesystem that distinguishes letter case and on one that folds it alike, `rmp task list -r kga634` exits `4` with the roadmap-not-found line of `§ List Tasks`, and reads no database.
+4. `rmp task list -r <name>` exits `6` with the refused-form line of the table above for each of `a/b`, `a\b`, `.`, `..`, `.archive`, a name carrying U+0007, a name carrying U+007F, and a name carrying the byte `0xFF`, whether or not an entry of that name exists under `~/.roadmaps/`; each of them reads no database and builds no path under `~/.roadmaps/`. `rmp task list -r ""` exits `3` with the missing-selector line, and `rmp roadmap remove ""` exits `6` with the empty-name line; neither removes or reads anything.
+5. A directory `~/.roadmaps/drafts/` holding no `project.db` is not listed by `rmp roadmap list`, and `rmp task list -r drafts` exits `4`.
+6. A directory `~/.roadmaps/.archive/` holding a `project.db` is not listed by `rmp roadmap list`.
+7. With `~/.roadmaps/Q4 Planning/project.db` present, `rmp roadmap list` returns an element whose `name` is `Q4 Planning`, and `rmp task list -r "Q4 Planning"` exits `0`.
+8. With `~/.roadmaps/con/project.db` present, `rmp task list -r con` exits `0`; with no entry named `nul`, `rmp task list -r nul` exits `4`.
+9. `rmp roadmap remove kgA634`, in the state of criterion 1 and with no graph server running for it, exits `0` and removes `~/.roadmaps/kgA634/`; `rmp roadmap remove kga634` in the same state exits `4` and removes nothing.
 
 ---
 
@@ -1029,11 +1084,13 @@ rmp stats -r myproject
 
 The `-r` / `--roadmap` flag may appear anywhere among the arguments after the subcommand; the parser extracts it before processing the remaining flags.
 
-**When a selected roadmap exists.** A roadmap named `<name>` exists when `~/.roadmaps/<name>/` is a directory that holds `project.db`, which is the definition `§ List Roadmaps` applies. Every subcommand that takes `-r`, and `roadmap remove`, refuses a roadmap that does not exist with exit code `4` and the roadmap-not-found line its own table publishes, at the step at which it resolves the roadmap. Three shapes of `~/.roadmaps/<name>` are a roadmap that does not exist, and each is refused in that one way:
+**When a selected roadmap exists.** A roadmap named `<name>` exists when the listing of `~/.roadmaps/` holds a directory whose name is exactly `<name>`, byte for byte and letter case significant, and that directory holds `project.db`, which is the definition `§ List Roadmaps` applies; `§ Existing Roadmap Name Resolution` is canonical for the rule and for the forms of `<name>` refused before it is applied. Every subcommand that takes `-r`, and `roadmap remove`, refuses a roadmap that does not exist with exit code `4` and the roadmap-not-found line its own table publishes, at the step at which it resolves the roadmap. Three shapes of `~/.roadmaps/<name>` are a roadmap that does not exist, and each is refused in that one way:
 
 1. No entry of that name.
 2. A directory that holds no `project.db`.
 3. An entry that is neither a directory nor a symbolic link, such as a regular file. This is not a filesystem failure: the command refuses it with the same line, the same exit code and at the same point as a name under which nothing exists, creates nothing in its place, and changes nothing.
+
+A name that matches a listed roadmap only when letter case is ignored, or only after Unicode normalisation, is a name under which no entry exists (shape 1), whatever a lookup of that name on the filesystem would find.
 
 A symbolic link at that path is outside this rule and is refused as `ARCHITECTURE.md § Directory Structure` requires. `GRAPH.md § Error Handling and Exit Codes`, rule 10, applies the same definition to the two graph subcommands.
 
@@ -1052,9 +1109,9 @@ rmp roadmap list
 rmp road ls
 ```
 
-**Description:** Lists all existing roadmaps. Each roadmap is the immediate subdirectory of `~/.roadmaps/` that contains a `project.db` database.
+**Description:** Lists all existing roadmaps. Each roadmap is the immediate subdirectory of `~/.roadmaps/` that contains a `project.db` database that is not a directory.
 
-**Only a valid roadmap name is listed.** An immediate subdirectory of `~/.roadmaps/` is listed only when its name satisfies every rule of `§ Roadmap Name Validation` — the character rule, the length rule, the leading-hyphen rule, and the reserved-name rule — because a roadmap no command can select is not a roadmap the listing can offer. Every other entry is skipped silently: a subdirectory whose name breaks any of those rules, whether or not it holds a `project.db`, produces no element of the array, no line on stderr, and no change to the exit code, and the command neither reads, changes, nor removes it. The rule is `ARCHITECTURE.md § Directory Structure`, location rule 9, and `rmp web` applies the same rule to its roadmap index (`WEB.md § Roadmap Index Page`).
+**Every roadmap a command can select is listed, whatever its name.** An immediate subdirectory of `~/.roadmaps/` is listed when its name is not a form `§ Existing Roadmap Name Resolution` refuses — empty, holding `/`, `\` or NUL, `.` or `..`, beginning with `.`, holding a control character, or not valid UTF-8 — and it holds a `project.db` that is not a directory. The creation rule of `§ Roadmap Name Validation` plays no part: `kgA634`, `Q4 Planning`, `con`, and a name longer than 50 characters are each listed when their directory holds a `project.db`, under the name exactly as the listing returns it, and no directory is renamed. Every other entry is skipped silently: a top-level file, a subdirectory holding no `project.db`, and a subdirectory whose name is a refused form, whether or not it holds a `project.db`, produce no element of the array, no line on stderr, and no change to the exit code, and the command neither reads, changes, nor removes it. The order of the array is unchanged by this rule. The rule is `ARCHITECTURE.md § Directory Structure`, location rule 9, and `rmp web` applies the same rule to its roadmap index and its roadmap switcher (`WEB.md § Roadmap Index Page`).
 
 **JSON Output:** Array of objects, each with `name` (the roadmap home directory name), `path` (the absolute path to the roadmap's `project.db`), and `size` (the size of `project.db` in bytes).
 ```json
@@ -1091,9 +1148,9 @@ rmp road new <name>
 | Regex | `^[a-z0-9_-]+$` | Only lowercase letters, numbers, underscores, and hyphens |
 | Maximum length | 50 characters | Ensures filesystem compatibility. Counted in characters, not bytes |
 | Minimum length | 1 character | Name cannot be empty |
-| Reserved names | The device names the operating systems reserve, such as `con` and `nul`, and `help` | A reserved name is refused wherever a roadmap name is validated, the `-r` / `--roadmap` selector included; `§ Roadmap Name Validation` gives the reason for `help` |
+| Reserved names | The device names the operating systems reserve, such as `con` and `nul`, and `help` | A reserved name is refused by `roadmap create`; `§ Roadmap Name Validation` gives the reason for `help` |
 
-The order in which these rules are applied, and so which line a name that breaks several of them receives, is the order `§ Roadmap Name Validation` fixes.
+The order in which these rules are applied, and so which line a name that breaks several of them receives, is the order `§ Roadmap Name Validation` fixes. These are the rules of the creation rule, and they are judged whether or not a roadmap of that name exists: `rmp roadmap create kgA634` is refused with the character line even when an existing roadmap is named `kgA634`.
 
 **Error Cases:**
 
@@ -1133,7 +1190,7 @@ rmp road rm <name>
 
 **Description:** Removes a roadmap by deleting its entire home directory `~/.roadmaps/<name>/` recursively. This removes the `project.db` database, its SQLite sidecars (`project.db-wal`, `project.db-shm`), and any other per-roadmap files the directory contains.
 
-An unrecognised flag written after `<name>` is refused with exit code `2` and `Error: invalid input: unknown flag: --foo`, before the command checks whether the roadmap exists and before anything is removed (`§ Positional Arguments`). A `<name>` under which no roadmap exists, in any of the three shapes `§ Roadmap Selection (Always Required)` lists — a regular file at `~/.roadmaps/<name>` among them — is refused with exit code `4` and `Error: resource not found: roadmap "X" not found`, and nothing is removed: a file at that path is not a roadmap, and `roadmap remove` removes only a roadmap. `rmp roadmap remove help` writes the `roadmap remove` help and removes nothing, `help` being a help token in that position (`§ Roadmap Name Validation`).
+An unrecognised flag written after `<name>` is refused with exit code `2` and `Error: invalid input: unknown flag: --foo`, before the command checks whether the roadmap exists and before anything is removed (`§ Positional Arguments`). `<name>` is judged by `§ Existing Roadmap Name Resolution`, not by the creation rule: a roadmap whose name `roadmap create` would refuse, such as `kgA634`, is removed by its exact name, and a refused form is refused with that section's line and exit code `6`. A `<name>` under which no roadmap exists, in any of the three shapes `§ Roadmap Selection (Always Required)` lists — a regular file at `~/.roadmaps/<name>` among them, and a name that matches a listed roadmap only when letter case is ignored — is refused with exit code `4` and `Error: resource not found: roadmap "X" not found`, and nothing is removed: a file at that path is not a roadmap, and `roadmap remove` removes only a roadmap. `rmp roadmap remove help` writes the `roadmap remove` help and removes nothing, `help` being a help token in that position (`§ Roadmap Name Validation`).
 
 **A roadmap whose graph server is running is not removed.** While an `rmp graph serve` process runs for the roadmap, it holds the exclusive advisory lock on the roadmap's graph store, `~/.roadmaps/<name>/graph/write.lock` (`GRAPH.md § Concurrency and Recovery`). Deleting the home directory under that server would delete the store it has open and the socket it answers on, and leave a process acknowledging writes to files that no longer exist. `roadmap remove` therefore decides, before it deletes anything, whether that lock is held, and refuses the removal when it is:
 
@@ -1763,9 +1820,9 @@ roadmap come first and keep their place whether or not the roadmap or the task e
 an invocation that omits `-r` is refused with exit code `3`; an omitted `<id>`, a
 malformed `<id>`, an unrecognised flag, and an excess positional argument are refused
 with exit code `2`; and an out-of-range `<id>` is refused with exit code `6`. Each of
-them is refused by its own line. The roadmap is resolved next: a roadmap name that breaks
-`§ Roadmap Name Validation` is refused with exit code `6` and the line that section
-publishes, and a roadmap that does not exist is refused with exit code `4` and
+them is refused by its own line. The roadmap is resolved next: a roadmap name that is a
+form `§ Existing Roadmap Name Resolution` refuses is refused with exit code `6` and the
+line that section publishes, and a roadmap that does not exist is refused with exit code `4` and
 `Error: resource not found: roadmap "X"`. The task is looked up last, and a task the
 roadmap does not hold is refused with exit code `4` and
 `Error: resource not found: task N not found`. Each of these refusals changes nothing,
@@ -2306,7 +2363,7 @@ rmp task c-rm -r <name> <comment-id>
 | Invalid comment ID format | 2 | `Error: invalid input: invalid comment ID: "X" (must be a positive integer)` |
 | Missing comment ID | 2 | `Error: required parameter missing: comment ID required` |
 | Extra positional argument | 2 | `Error: invalid input: unexpected argument "X"` |
-| The roadmap name breaks a rule of `§ Roadmap Name Validation` | 6 | The line that section publishes for the first rule the name breaks |
+| The roadmap name is a form `§ Existing Roadmap Name Resolution` refuses | 6 | The line that section publishes for that form |
 | Database failure | 1 | `Error: database error: <detail>` |
 
 **Audit:** Logged as `TASK_COMMENT_DELETE` against the parent task (`entity_type = TASK`, `entity_id` = the id of the task the comment belonged to), in the same transaction as the delete.
@@ -3605,7 +3662,7 @@ rmp sprint c-rm -r <name> <comment-id>
 | Invalid comment ID format | 2 | `Error: invalid input: invalid comment ID: "X" (must be a positive integer)` |
 | Missing comment ID | 2 | `Error: required parameter missing: comment ID required` |
 | Extra positional argument | 2 | `Error: invalid input: unexpected argument "X"` |
-| The roadmap name breaks a rule of `§ Roadmap Name Validation` | 6 | The line that section publishes for the first rule the name breaks |
+| The roadmap name is a form `§ Existing Roadmap Name Resolution` refuses | 6 | The line that section publishes for that form |
 | Database failure | 1 | `Error: database error: <detail>` |
 
 **Audit:** Logged as `SPRINT_COMMENT_DELETE` against the parent sprint (`entity_type = SPRINT`, `entity_id` = the id of the sprint the comment belonged to), in the same transaction as the delete.
@@ -4009,7 +4066,7 @@ rmp stats -r <name>
 | Unrecognised flag | 2 | "Error: invalid input: unknown flag: --foo" |
 | A positional argument is supplied | 2 | "Error: invalid input: unexpected argument \"X\"" |
 | Roadmap not found | 4 | "Error: resource not found: roadmap \"X\"" |
-| The roadmap name breaks a rule of `§ Roadmap Name Validation` | 6 | The line that section publishes for the first rule the name breaks |
+| The roadmap name is a form `§ Existing Roadmap Name Resolution` refuses | 6 | The line that section publishes for that form |
 
 `stats` takes `-r` and nothing else: it declares a maximum of zero positional
 arguments and defines no flag of its own beyond the roadmap selector. A token
@@ -4023,8 +4080,8 @@ as, so the unknown-flag line is the only one of the two exit-`2` lines a
 The five conditions are checked in the order every other roadmap-scoped command
 checks them, which is not the order the table lists them in: an excess positional
 argument first, then a missing `-r`, then an unrecognised flag, and the roadmap is
-resolved last, where a name that breaks `§ Roadmap Name Validation` is refused
-with exit code 6 and a roadmap that does not exist with exit code 4. `rmp stats extra` therefore exits `2` although it names no roadmap;
+resolved last, where a name that is a form `§ Existing Roadmap Name Resolution`
+refuses is refused with exit code 6 and a roadmap that does not exist with exit code 4. `rmp stats extra` therefore exits `2` although it names no roadmap;
 `rmp stats --nosuchflag` exits `3`, because the selector is looked for before the
 remaining flags are resolved; and `rmp stats -r <a roadmap that does not exist>
 --nosuchflag` exits `2`, not `4`. The same three comparisons hold on `task list`,
@@ -4343,7 +4400,7 @@ client sends fails or succeeds inside a session and never changes them.
 | 2 | Unknown flag, or an unexpected positional argument (`utils.ErrInvalidInput`); or `--socket` supplied with an empty value (`utils.ErrRequired`). |
 | 3 | No roadmap selected and none provided via `-r` (`utils.ErrNoRoadmap`). |
 | 4 | Selected roadmap does not exist (`utils.ErrNotFound`). |
-| 6 | The roadmap name given to `-r` / `--roadmap` breaks a rule of `§ Roadmap Name Validation` (`utils.ErrValidation`). |
+| 6 | The roadmap name given to `-r` / `--roadmap` is a form `§ Existing Roadmap Name Resolution` refuses (`utils.ErrValidation`). |
 
 The canonical exit-code catalogue is in `ARCHITECTURE.md § Exit Codes`, and
 `ARCHITECTURE.md § Exit Codes of the Graph Server and Client` states why a
@@ -4402,7 +4459,7 @@ several servers, one per roadmap, each on its own socket.
 |----------|-----------|---------------|
 | Roadmap not specified | 3 | "Error: no roadmap selected: use -r <name> or --roadmap <name>" |
 | Roadmap not found | 4 | "Error: resource not found: roadmap \"X\" not found" |
-| The roadmap name breaks a rule of `§ Roadmap Name Validation` | 6 | The line that section publishes for the first rule the name breaks |
+| The roadmap name is a form `§ Existing Roadmap Name Resolution` refuses | 6 | The line that section publishes for that form |
 | Unknown flag | 2 | "Error: invalid input: unknown flag: --foo" |
 | Unexpected positional argument | 2 | "Error: invalid input: unexpected argument \"X\"" |
 | `--socket` supplied with an empty value | 2 | "Error: required parameter missing: --<flag>" |
@@ -4494,7 +4551,7 @@ This section does not restate them.
 | 2 | A positional argument was supplied. `graph client` accepts none: a bare Cypher statement on the command line, or any other token that is neither a flag nor a flag's value, is refused (`utils.ErrInvalidInput`). See `GRAPH.md § No Positional Query: A Stray Token Is Refused`. |
 | 3 | No roadmap selected and none provided via `-r` (`utils.ErrNoRoadmap`). |
 | 4 | Selected roadmap does not exist (`utils.ErrNotFound`). |
-| 6 | The roadmap name given to `-r` / `--roadmap` breaks a rule of `§ Roadmap Name Validation` (`utils.ErrValidation`). |
+| 6 | The roadmap name given to `-r` / `--roadmap` is a form `§ Existing Roadmap Name Resolution` refuses (`utils.ErrValidation`). |
 | 6 | The statement is longer than the maximum query length of 1 MiB (1048576 bytes), whether it arrived through `--query` or through standard input (`utils.ErrValidation`). |
 
 The canonical exit-code catalogue is in `ARCHITECTURE.md § Exit Codes`, and
@@ -4573,7 +4630,7 @@ how the reception ends.
 |----------|-----------|---------------|
 | Roadmap not specified | 3 | "Error: no roadmap selected: use -r <name> or --roadmap <name>" |
 | Roadmap not found | 4 | "Error: resource not found: roadmap \"X\" not found" |
-| The roadmap name breaks a rule of `§ Roadmap Name Validation` | 6 | The line that section publishes for the first rule the name breaks |
+| The roadmap name is a form `§ Existing Roadmap Name Resolution` refuses | 6 | The line that section publishes for that form |
 | No statement supplied | 2 | "Error: required parameter missing: no query supplied" |
 | The statement was to come from standard input and the read of it failed | 1 | "Error: I/O error: reading query from stdin: <detail>" |
 | `--socket` supplied with an empty value | 2 | "Error: required parameter missing: --<flag>" |

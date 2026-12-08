@@ -82,31 +82,31 @@
           */}}
           <li class="nav-section-title">{{.}}</li>
           <li class="nav-item{{if eq $.Chrome.Active "dashboard"}} active{{end}}">
-            <a class="nav-link" href="/roadmaps/{{.}}"{{if eq $.Chrome.Active "dashboard"}} aria-current="page"{{end}}>
+            <a class="nav-link" href="/roadmaps/{{roadmapSegment .}}"{{if eq $.Chrome.Active "dashboard"}} aria-current="page"{{end}}>
               <span class="nav-link-icon d-md-none d-lg-inline-block">{{icon "layout-dashboard"}}</span>
               <span class="nav-link-title">Dashboard</span>
             </a>
           </li>
           <li class="nav-item{{if eq $.Chrome.Active "sprints"}} active{{end}}">
-            <a class="nav-link" href="/roadmaps/{{.}}/sprints"{{if eq $.Chrome.Active "sprints"}} aria-current="page"{{end}}>
+            <a class="nav-link" href="/roadmaps/{{roadmapSegment .}}/sprints"{{if eq $.Chrome.Active "sprints"}} aria-current="page"{{end}}>
               <span class="nav-link-icon d-md-none d-lg-inline-block">{{icon "run"}}</span>
               <span class="nav-link-title">Sprints</span>
             </a>
           </li>
           <li class="nav-item{{if eq $.Chrome.Active "tasks"}} active{{end}}">
-            <a class="nav-link" href="/roadmaps/{{.}}/tasks"{{if eq $.Chrome.Active "tasks"}} aria-current="page"{{end}}>
+            <a class="nav-link" href="/roadmaps/{{roadmapSegment .}}/tasks"{{if eq $.Chrome.Active "tasks"}} aria-current="page"{{end}}>
               <span class="nav-link-icon d-md-none d-lg-inline-block">{{icon "checklist"}}</span>
               <span class="nav-link-title">Tasks</span>
             </a>
           </li>
           <li class="nav-item{{if eq $.Chrome.Active "audit"}} active{{end}}">
-            <a class="nav-link" href="/roadmaps/{{.}}/audit"{{if eq $.Chrome.Active "audit"}} aria-current="page"{{end}}>
+            <a class="nav-link" href="/roadmaps/{{roadmapSegment .}}/audit"{{if eq $.Chrome.Active "audit"}} aria-current="page"{{end}}>
               <span class="nav-link-icon d-md-none d-lg-inline-block">{{icon "history"}}</span>
               <span class="nav-link-title">Audit</span>
             </a>
           </li>
           <li class="nav-item{{if eq $.Chrome.Active "graph"}} active{{end}}">
-            <a class="nav-link" href="/roadmaps/{{.}}/graph"{{if eq $.Chrome.Active "graph"}} aria-current="page"{{end}}>
+            <a class="nav-link" href="/roadmaps/{{roadmapSegment .}}/graph"{{if eq $.Chrome.Active "graph"}} aria-current="page"{{end}}>
               <span class="nav-link-icon d-md-none d-lg-inline-block">{{icon "affiliate"}}</span>
               <span class="nav-link-title">Graph</span>
             </a>
@@ -246,7 +246,7 @@
   Partial, rule 5; § Markdown Rendering, rules 13 and 14).
 */}}
 {{define "sprintCard"}}                    <div class="col-12 col-lg-6">
-                      <a href="/roadmaps/{{.Name}}/sprints/{{.Sprint.ID}}" class="card card-sm card-link text-reset">
+                      <a href="/roadmaps/{{roadmapSegment .Name}}/sprints/{{.Sprint.ID}}" class="card card-sm card-link text-reset">
                         <div class="card-header">
                           <div>
                             <div class="card-subtitle text-secondary">Sprint #{{.Sprint.ID}}</div>
@@ -486,7 +486,7 @@
                   a glance, and every field of the task is on the page the card
                   links to.
                 */}}
-                <a class="card card-sm card-link text-reset task-card" href="/roadmaps/{{$.Name}}/tasks/{{.ID}}" aria-label="Open details for task #{{.ID}}: {{.Title}}">
+                <a class="card card-sm card-link text-reset task-card" href="/roadmaps/{{roadmapSegment $.Name}}/tasks/{{.ID}}" aria-label="Open details for task #{{.ID}}: {{.Title}}">
                   <span class="card-body d-block">
                     <span class="d-block fw-bold text-break mb-1" data-role="task-card-title">{{.Title}}</span>
                     {{/*

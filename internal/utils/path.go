@@ -3,6 +3,8 @@ package utils
 import (
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -40,7 +42,18 @@ var (
 	ErrRoadmapNameStartsWithHyphen = errors.New("roadmap name cannot start with '-'")
 	ErrRoadmapNameReserved         = errors.New("roadmap name is a reserved system name")
 	ErrInvalidRoadmapName          = errors.New("invalid roadmap name")
+
+	// ErrRoadmapNameRefusedForm marks a name the open rule refuses before any
+	// path is built from it: one holding a separator or NUL, `.` or `..`, a
+	// hidden name, a control character, or invalid UTF-8
+	// (SPEC/COMMANDS.md § Existing Roadmap Name Resolution, condition 1).
+	ErrRoadmapNameRefusedForm = errors.New("roadmap name is a refused form")
 )
+
+// RoadmapNameRefusedFormMessage is the line the open rule writes for every
+// refused form other than the empty name (SPEC/COMMANDS.md § Existing Roadmap
+// Name Resolution, "Outcomes on the command line").
+const RoadmapNameRefusedFormMessage = "Roadmap name must not be empty, hidden, or contain path separators, control characters, or invalid UTF-8"
 
 // MaxRoadmapNameLength is the maximum allowed length for roadmap names.
 const MaxRoadmapNameLength = 50
@@ -118,12 +131,19 @@ func GetDataDir() (string, error) {
 func assertNotSymlink(path string) error {
 	fi, err := os.Lstat(path)
 	if err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%w: %s is a symbolic link; refusing to use it as a roadmap directory", ErrDatabase, path)
+		return symlinkRefusal(path)
 	}
 	if err != nil && !os.IsNotExist(err) {
 		return dirIOError(err)
 	}
 	return nil
+}
+
+// symlinkRefusal is the refusal of a data directory or roadmap home directory
+// that is a symbolic link (SPEC/ARCHITECTURE.md § Directory Structure, location
+// rule 10). assertNotSymlink and the existing-roadmap resolution both write it.
+func symlinkRefusal(path string) error {
+	return fmt.Errorf("%w: %s is a symbolic link; refusing to use it as a roadmap directory", ErrDatabase, path)
 }
 
 // dirIOError classifies a failure to create, bring to 0700, or verify the data
@@ -197,11 +217,14 @@ func VerifyPermissions(path string, expectedPerm os.FileMode) error {
 // create or remove a roadmap of this name: the name is a positional argument
 // there, and in that position the word is a help token that writes the
 // subcommand's help (SPEC/COMMANDS.md § Roadmap Name Validation,
-// SPEC/HELP.md § Help tokens). It is therefore refused wherever a roadmap name
-// is validated, the -r/--roadmap selector included.
+// SPEC/HELP.md § Help tokens). It is therefore refused by the creation rule,
+// ValidateRoadmapName; the open rule refuses no reserved name.
 const HelpRoadmapName = "help"
 
-// ValidateRoadmapName checks if a roadmap name is valid.
+// ValidateRoadmapName is the creation rule: it judges the name a new roadmap is
+// created with, the positional <name> of `roadmap create`, and nothing else
+// (SPEC/COMMANDS.md § Roadmap Name Validation). A name that selects an existing
+// roadmap is judged by ValidateExistingRoadmapName instead.
 // Names must:
 //   - Not be empty
 //   - Not exceed 50 characters, counted as code points
@@ -267,24 +290,64 @@ func ValidateRoadmapName(name string) error {
 	return nil
 }
 
-// IsValidRoadmapName reports whether name satisfies every rule of
-// ValidateRoadmapName. It is the ONE predicate roadmap enumeration filters on:
-// `rmp roadmap list`, the roadmap index of `rmp web` and the web server's
-// startup schema migration all enumerate through ListRoadmapEntries, which asks
-// it of every candidate directory, so a directory no command can select is
-// never offered as a roadmap (SPEC/ARCHITECTURE.md § Directory Structure,
-// location rule 9; SPEC/COMMANDS.md § List Roadmaps).
-func IsValidRoadmapName(name string) bool {
-	return ValidateRoadmapName(name) == nil
+// ValidateExistingRoadmapName is condition 1 of the open rule: it refuses, on
+// the name as given and before any filesystem path is built from it, a name that
+// cannot select an existing roadmap (SPEC/COMMANDS.md § Existing Roadmap Name
+// Resolution). The empty name receives the empty-name line the creation rule
+// also writes; every other refused form receives
+// RoadmapNameRefusedFormMessage. Both carry ErrValidation (exit code 6).
+//
+// Every name it accepts is a single path component that is neither `.` nor
+// `..`, so joining it under the data directory cannot reach a path outside
+// ~/.roadmaps/<name>/. It applies no character set, no length limit, and no
+// reserved name: whether the name selects a roadmap is decided by RoadmapExists
+// against the listing of the data directory.
+func ValidateExistingRoadmapName(name string) error {
+	if name == "" {
+		return ValidationMessage("Roadmap name is required", ErrRoadmapNameEmpty)
+	}
+	if isRefusedRoadmapForm(name) {
+		return ValidationMessage(RoadmapNameRefusedFormMessage, ErrRoadmapNameRefusedForm)
+	}
+	return nil
+}
+
+// isRefusedRoadmapForm reports whether name is a form the open rule refuses:
+// empty, holding `/`, `\` or NUL, `.` or `..`, beginning with `.`, holding a
+// control character (U+0000 to U+001F, U+007F), or not valid UTF-8
+// (SPEC/COMMANDS.md § Existing Roadmap Name Resolution, condition 1). It is the
+// ONE predicate both the selection of a roadmap by name and roadmap
+// enumeration apply (SPEC/ARCHITECTURE.md § Directory Structure, location
+// rule 9).
+//
+// The scan is byte-wise: every byte of a multi-byte UTF-8 sequence is at least
+// 0x80, so no such byte can be mistaken for a separator or a control
+// character. `.` and `..` both begin with `.`.
+func isRefusedRoadmapForm(name string) bool {
+	if name == "" || name[0] == '.' || !utf8.ValidString(name) {
+		return true
+	}
+	for i := 0; i < len(name); i++ {
+		switch c := name[i]; {
+		case c == '/', c == '\\', c < 0x20, c == 0x7f:
+			return true
+		}
+	}
+	return false
 }
 
 // GetRoadmapDir returns the absolute path to a roadmap's home directory
 // (~/.roadmaps/<name>/). This directory is the container for every file the
 // application stores for that roadmap (today the SQLite database and its
 // sidecars; designed to hold further per-roadmap artefacts later).
-// The name is validated to prevent path traversal attacks.
+//
+// The name is judged by ValidateExistingRoadmapName before the path is built,
+// which is the path-traversal guard: an accepted name is one path component
+// that is neither `.` nor `..`. A caller that creates a roadmap applies the
+// creation rule, ValidateRoadmapName, itself and first; a caller that selects
+// one confirms it through RoadmapExists.
 func GetRoadmapDir(name string) (string, error) {
-	if err := ValidateRoadmapName(name); err != nil {
+	if err := ValidateExistingRoadmapName(name); err != nil {
 		return "", err
 	}
 
@@ -297,8 +360,8 @@ func GetRoadmapDir(name string) (string, error) {
 }
 
 // GetRoadmapPath returns the full path to a roadmap database file
-// (~/.roadmaps/<name>/project.db).
-// Validates the name to prevent path traversal attacks.
+// (~/.roadmaps/<name>/project.db). The name is judged as GetRoadmapDir judges
+// it.
 func GetRoadmapPath(name string) (string, error) {
 	dir, err := GetRoadmapDir(name)
 	if err != nil {
@@ -432,17 +495,17 @@ func RoadmapHomeOccupied(name string) (string, bool, error) {
 	return dir, !mode.IsDir() && mode&os.ModeSymlink == 0, nil
 }
 
-// RoadmapExists checks whether a roadmap exists under the current layout,
-// i.e. whether ~/.roadmaps/<name>/project.db is present as a regular file.
+// RoadmapDatabasePresent reports whether ~/.roadmaps/<name>/project.db is
+// present as an entry that is not a directory, looked up by the name as given.
 //
-// It is the one existence check of the application, and the CLI and the web
-// interface both resolve a roadmap through it. A home occupied by an entry that
-// is neither a directory nor a symbolic link, such as a regular file, is a
-// roadmap that does not exist, never a failure of the check
-// (SPEC/COMMANDS.md § Roadmap Selection (Always Required), shape 3; SPEC/WEB.md
-// § Routes and Pages, path-parameter rule 2). Only a failure of the filesystem
-// to answer — a home the process may not search, for instance — is an error.
-func RoadmapExists(name string) (bool, error) {
+// It is the existence check of `roadmap create`, whose name has already passed
+// the creation rule: the creation rule is judged whether or not a roadmap of
+// that name exists, and a name it accepts is refused as one that already exists
+// exactly when its database is present (SPEC/COMMANDS.md § Create Roadmap). A
+// home occupied by an entry that is neither a directory nor a symbolic link is
+// not a roadmap. Every selection of an EXISTING roadmap goes through
+// RoadmapExists instead, which never looks a name up.
+func RoadmapDatabasePresent(name string) (bool, error) {
 	_, occupied, err := RoadmapHomeOccupied(name)
 	if err != nil {
 		return false, err
@@ -467,6 +530,105 @@ func RoadmapExists(name string) (bool, error) {
 	return !info.IsDir(), nil
 }
 
+// RoadmapExists is the open rule: it reports whether name selects an existing
+// roadmap (SPEC/COMMANDS.md § Existing Roadmap Name Resolution).
+//
+// It is the one existence check every selection of an existing roadmap makes —
+// the -r/--roadmap value of every command, the <name> of `roadmap remove`, both
+// graph subcommands, and the {name} segment of every web route — and it decides
+// in this order:
+//
+//  1. A refused form is refused by ValidateExistingRoadmapName (ErrValidation,
+//     exit code 6) before any path is built or any directory is read.
+//  2. The data directory is listed, and the name must equal, byte for byte and
+//     letter case significant, the name of an entry the listing returns. The
+//     given name is never looked up: on a filesystem that folds letter case or
+//     normalises Unicode, a lookup of `kga634` can find `kgA634`, and `kga634`
+//     selects nothing. A data directory that does not exist holds no roadmap; a
+//     data directory that cannot be listed is a failure of the check.
+//  3. A matching entry that is a symbolic link is refused as
+//     SPEC/ARCHITECTURE.md § Directory Structure, location rule 10, requires
+//     (ErrDatabase, exit code 1), and not as not found.
+//  4. A matching entry that is not a directory — a regular file, for instance —
+//     is a roadmap that does not exist, never a failure (SPEC/COMMANDS.md
+//     § Roadmap Selection (Always Required), shape 3).
+//  5. A matching directory is a roadmap when it holds a project.db that is not a
+//     directory. Only a failure of the filesystem to answer that question is an
+//     error.
+//
+// false with a nil error is the roadmap-not-found outcome, which each caller
+// reports with its own line.
+func RoadmapExists(name string) (bool, error) {
+	if err := ValidateExistingRoadmapName(name); err != nil {
+		return false, err
+	}
+
+	dataDir, err := GetDataDir()
+	if err != nil {
+		return false, err
+	}
+
+	entry, found, err := findListedEntry(dataDir, name)
+	if err != nil {
+		return false, fmt.Errorf("checking roadmap database: %w", err)
+	}
+	if !found {
+		return false, nil
+	}
+
+	home := filepath.Join(dataDir, name)
+	if entry.Type()&fs.ModeSymlink != 0 {
+		return false, symlinkRefusal(home)
+	}
+	if !entry.IsDir() {
+		return false, nil
+	}
+
+	info, err := os.Stat(filepath.Join(home, DBFileName))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("checking roadmap database: %w", err)
+	}
+	return !info.IsDir(), nil
+}
+
+// listBatch is the number of directory entries findListedEntry reads per call.
+const listBatch = 256
+
+// findListedEntry reads the listing of dataDir and returns the entry whose name
+// equals name byte for byte, stopping at the first match. A data directory that
+// does not exist holds no entry and is not an error. The listing is read in
+// batches and not sorted, because only equality is asked of it.
+func findListedEntry(dataDir, name string) (fs.DirEntry, bool, error) {
+	dir, err := os.Open(dataDir) // #nosec G304 -- dataDir is the data directory GetDataDir resolved, not user input
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	defer func() {
+		_ = dir.Close() // #nosec G104 -- read-only directory handle; a close failure changes no outcome
+	}()
+
+	for {
+		entries, err := dir.ReadDir(listBatch)
+		for _, entry := range entries {
+			if entry.Name() == name {
+				return entry, true, nil
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil, false, nil
+			}
+			return nil, false, err
+		}
+	}
+}
+
 // RoadmapEntry is one roadmap found by enumeration: its name, the absolute path
 // of its project.db, and that file's size in bytes.
 type RoadmapEntry struct {
@@ -480,14 +642,17 @@ type RoadmapEntry struct {
 //
 // It is the ONE enumeration rule of the application (SPEC/ARCHITECTURE.md
 // § Directory Structure, location rule 9): `rmp roadmap list`, the roadmap index
-// of `rmp web` and the web server's startup schema migration all read it. A
-// roadmap is an immediate subdirectory of ~/.roadmaps/ whose name satisfies
-// every roadmap name rule (IsValidRoadmapName) and that holds a project.db that
-// is not a directory. Every other entry — a top-level file, a subdirectory
-// without a project.db, and a subdirectory whose name breaks a rule, whether or
-// not it holds a project.db — is skipped silently: nothing is written, and the
-// skipped entry is neither read nor changed. The name check precedes the stat,
-// so a directory with an invalid name is not even examined.
+// and the roadmap switcher of `rmp web`, and the web server's startup schema
+// migration all read it. A roadmap is an immediate subdirectory of ~/.roadmaps/,
+// listed as a directory and not as a symbolic link, whose name is not a form the
+// open rule refuses (isRefusedRoadmapForm) and that holds a project.db that is
+// not a directory. Its name is the name exactly as the listing returns it,
+// whether or not the creation rule would accept it. Every other entry — a
+// top-level file, a subdirectory without a project.db, and a subdirectory whose
+// name is a refused form, whether or not it holds a project.db — is skipped
+// silently: nothing is written, and the skipped entry is neither read nor
+// changed. The name check precedes the stat, so a directory with a refused name
+// is not even examined.
 //
 // A data directory that does not exist yields an empty, non-nil slice.
 func ListRoadmapEntries() ([]RoadmapEntry, error) {
@@ -507,7 +672,7 @@ func ListRoadmapEntries() ([]RoadmapEntry, error) {
 	// Initialised non-nil so the empty case serialises as [] rather than null.
 	roadmaps := make([]RoadmapEntry, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.IsDir() || !IsValidRoadmapName(entry.Name()) {
+		if !entry.IsDir() || isRefusedRoadmapForm(entry.Name()) {
 			continue
 		}
 		dbPath := filepath.Join(dataDir, entry.Name(), DBFileName)

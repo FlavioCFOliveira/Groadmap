@@ -550,7 +550,8 @@ schema migrates to it automatically, without user input.
 2. **Migrates every existing roadmap.** The server discovers every roadmap under
    `~/.roadmaps/`, using the same discovery rule the index page uses (each
    immediate subdirectory of `~/.roadmaps/` that contains a `project.db` and whose
-   name satisfies `COMMANDS.md § Roadmap Name Validation`; see
+   name is not a form `COMMANDS.md § Existing Roadmap Name Resolution` refuses,
+   whether or not `roadmap create` would accept that name; see
    [Roadmap Index Page](#roadmap-index-page) and
    `ARCHITECTURE.md § Directory Structure`, location rule 9). For each discovered
    roadmap, the server opens that roadmap's `project.db` through the **normal
@@ -1036,20 +1037,29 @@ produced from embedded `html/template` templates. Page routes return HTML
 
 Path-parameter rules:
 
-1. `{name}` is a roadmap name. It MUST be validated against the same roadmap-name
-   rules the CLI enforces (regex `^[a-z0-9_-]+$`, maximum 50 characters; see
-   `COMMANDS.md § Create Roadmap`) before it is used to resolve any filesystem
-   path. A `{name}` that fails validation is rejected with HTTP `404 Not Found`
-   and is never used to build a filesystem path. This validation is the web
-   interface's path-traversal guard for roadmap names (see
+1. `{name}` is a roadmap name: the path segment as the router has percent-decoded
+   it, so `/roadmaps/Q4%20Planning` names the roadmap `Q4 Planning`. It MUST be
+   judged by the existing-roadmap name rule the CLI applies to `-r`
+   (`COMMANDS.md § Existing Roadmap Name Resolution`) before it is used to
+   resolve any filesystem path, and not by the creation rule of
+   `COMMANDS.md § Roadmap Name Validation`. A decoded `{name}` that is a form that
+   rule refuses — empty, holding `/`, `\` or NUL, `.` or `..`, beginning with `.`,
+   holding a control character, or not valid UTF-8, including each of these
+   reached through a percent-encoding such as `%2F`, `%2E%2E`, `%00`, or `%FF` —
+   is rejected with HTTP `404 Not Found`, is never used to build a filesystem
+   path, and writes no log record. This judgement is the web interface's
+   path-traversal guard for roadmap names (see
    [Security and Constraints](#security-and-constraints)).
-2. A syntactically valid `{name}` that does not correspond to an existing roadmap
-   under `~/.roadmaps/` is answered with HTTP `404 Not Found`. Whether a roadmap
-   exists is decided exactly as the CLI decides it
-   (`COMMANDS.md § Roadmap Selection (Always Required)`): `~/.roadmaps/{name}/` is a
-   directory that holds `project.db`. A name with no entry under `~/.roadmaps/`, a
-   directory without `project.db`, and an entry that is neither a directory nor a
-   symbolic link, such as a regular file, are each a roadmap that does not exist.
+2. A `{name}` that is not a refused form and does not correspond to an existing
+   roadmap under `~/.roadmaps/` is answered with HTTP `404 Not Found`. Whether a
+   roadmap exists is decided exactly as the CLI decides it
+   (`COMMANDS.md § Roadmap Selection (Always Required)`): the listing of
+   `~/.roadmaps/` holds a directory whose name equals `{name}` byte for byte,
+   letter case significant, and that directory holds `project.db`. A name with no
+   entry under `~/.roadmaps/`, a name that differs from a listed roadmap's only in
+   letter case, a directory without `project.db`, and an entry that is neither a
+   directory nor a symbolic link, such as a regular file, are each a roadmap that
+   does not exist.
    Every route under `/roadmaps/{name}` answers each of them with the same `404` and
    the same body as a name under which nothing exists, writes no log record
    ([What Is Not Logged](#what-is-not-logged), item 1), and reads nothing further;
@@ -1074,6 +1084,22 @@ Path-parameter rules:
    under it — `/roadmaps/{name}/tasks/{id}/data` among them — matches no route in
    the table above and is answered with HTTP `404 Not Found`, as every path no
    route matches is. The interface serves no JSON for a task.
+6. **A roadmap name written into a URL is percent-encoded as one path segment.**
+   Every URL the server writes that carries a roadmap name — each link of the
+   roadmap index, each item of the roadmap switcher, each sidebar link, every
+   link from one roadmap page to another, and every URL a page's script is given
+   for the roadmap, the graph data endpoint's among them — carries the name
+   percent-encoded as a single path segment (RFC 3986, Section 3.3): the
+   segment holds only characters a path segment permits, and every other octet
+   of the name's UTF-8 encoding is written as `%` and two hexadecimal digits. A
+   space, `%`, `?`, `#`, and every octet of a non-ASCII character are
+   always encoded, so a space becomes `%20`, `%` becomes `%25`, `?` becomes `%3F`,
+   and `#` becomes `%23`. An unreserved character — an ASCII letter or digit,
+   `-`, `.`, `_`, or `~` — is never encoded, so a name such as `kgA634` is
+   written unchanged. Following such a link therefore delivers, after the
+   router's decoding of rule 1, exactly the name the server encoded. Where a name
+   is shown as text rather than placed in a URL, it is the name itself, escaped
+   by `html/template` as every other value the interface shows.
 
 HTTP status mapping for page and data routes:
 
@@ -1108,10 +1134,14 @@ how the `rmp web` process itself terminates.
 - **Route:** `GET /`
 - **Content:** A list of every roadmap discovered under `~/.roadmaps/`, using the
   same discovery rule the CLI uses for `rmp roadmap list`: each immediate
-  subdirectory of `~/.roadmaps/` that contains a `project.db` and whose name
-  satisfies every rule of `COMMANDS.md § Roadmap Name Validation` is one roadmap,
-  and every other entry is skipped silently (see `COMMANDS.md § List Roadmaps`
-  and `ARCHITECTURE.md § Directory Structure`, location rule 9). For each roadmap the page links to its dashboard page (the
+  subdirectory of `~/.roadmaps/` that contains a `project.db` and whose name is
+  not a form `COMMANDS.md § Existing Roadmap Name Resolution` refuses is one
+  roadmap, whether or not `roadmap create` would accept its name, and every other
+  entry is skipped silently (see `COMMANDS.md § List Roadmaps` and
+  `ARCHITECTURE.md § Directory Structure`, location rule 9). Each roadmap is
+  shown under its name exactly as the listing returns it, and each link carries
+  that name percent-encoded as one path segment
+  ([Routes and Pages](#routes-and-pages), path-parameter rule 6). For each roadmap the page links to its dashboard page (the
   landing page, `/roadmaps/{name}`) and its knowledge-graph page
   (`/roadmaps/{name}/graph`). Selecting a roadmap lands the user on that
   roadmap's dashboard page.
@@ -1475,7 +1505,7 @@ how the `rmp web` process itself terminates.
 - **Dates.** Every timestamp the page displays is written as
   [Date and Time Display](#date-and-time-display) specifies. The chart data block
   carries no date (see `DATA_FORMATS.md § Dashboard Chart Data`).
-- **Path parameters.** `{name}` is validated against the roadmap-name rules exactly
+- **Path parameters.** `{name}` is judged by the existing-roadmap name rule exactly
   as on the other roadmap routes; an invalid or nonexistent `{name}` returns HTTP
   `404 Not Found` (see [Routes and Pages](#routes-and-pages)).
 - **Read-only.** The page renders data only. It contains no form, button, or link
@@ -2394,7 +2424,7 @@ how the `rmp web` process itself terminates.
   number of active filters, and no query is issued per row. Following a row's link
   to its task page is a separate request for that one task, made only when the user
   follows it.
-- **Path parameters.** `{name}` is validated against the roadmap-name rules
+- **Path parameters.** `{name}` is judged by the existing-roadmap name rule
   exactly as on the other roadmap routes (the path-traversal guard in
   [Routes and Pages](#routes-and-pages) and
   [Security and Constraints](#security-and-constraints)); an invalid or
@@ -2486,7 +2516,7 @@ how the `rmp web` process itself terminates.
   [Sprint Detail Sub-Template](#sprint-detail-sub-template)). The card shows the
   comments of the sprint itself, not those of its member tasks; a task's comments
   are shown on that task's own page.
-- **Path parameters.** `{name}` is validated against the roadmap-name rules
+- **Path parameters.** `{name}` is judged by the existing-roadmap name rule
   exactly as on the other roadmap routes (the path-traversal guard in
   [Routes and Pages](#routes-and-pages) and
   [Security and Constraints](#security-and-constraints)); an invalid or
@@ -2854,7 +2884,7 @@ how the `rmp web` process itself terminates.
   tasks, or of the roadmap's tasks. The page reads the comment bodies of
   this one task and of no other (see
   [Tasks and Sprints from SQLite](#tasks-and-sprints-from-sqlite)).
-- **Path parameters.** `{name}` is validated against the roadmap-name rules
+- **Path parameters.** `{name}` is judged by the existing-roadmap name rule
   exactly as on the other roadmap routes (the path-traversal guard in
   [Routes and Pages](#routes-and-pages) and
   [Security and Constraints](#security-and-constraints)); an invalid or
@@ -2995,7 +3025,7 @@ how the `rmp web` process itself terminates.
   unbounded or oversized audit limit to `MaxAuditLimit` (value **500**; see
   `DATABASE.md § Audit Result Limit`). A fixed 100-entries-per-page request is
   always within that cap, so the page-size request never exceeds the hard cap.
-- **Path parameters.** `{name}` is validated against the roadmap-name rules exactly
+- **Path parameters.** `{name}` is judged by the existing-roadmap name rule exactly
   as on the other roadmap routes (the path-traversal guard in
   [Routes and Pages](#routes-and-pages) and
   [Security and Constraints](#security-and-constraints)); an invalid or nonexistent
@@ -6532,8 +6562,12 @@ timestamp references this section and does not restate it.
     | Roadmap Knowledge-Graph (`/roadmaps/{name}/graph`) | `/roadmaps/{target}/graph` |
 
     `{target}` is the roadmap's name as discovered, which the discovery rule has
-    already validated against `COMMANDS.md § Roadmap Name Validation`, and it is
-    written into the `href` through `html/template`. No error response renders
+    already judged by `COMMANDS.md § Existing Roadmap Name Resolution`,
+    percent-encoded as one path segment
+    ([Routes and Pages](#routes-and-pages), path-parameter rule 6), and it is
+    written into the `href` through `html/template`; the item's text is the name
+    itself. For the roadmap `Q4 Planning`, on the roadmap index, the item reads
+    `Q4 Planning` and its `href` is `/roadmaps/Q4%20Planning`. No error response renders
     the shell — each is answered with the plain body its own rule fixes — so the
     switcher appears on the eight pages of the table and nowhere else.
 
@@ -7818,13 +7852,17 @@ Rules:
    so there is nothing for it to create.
 5. **No arbitrary filesystem serving; path-traversal guard.** The static handler
    serves only assets from the embedded asset set, never an arbitrary host
-   filesystem path. Roadmap names taken from the URL path are validated against
-   the roadmap-name rules (regex `^[a-z0-9_-]+$`, maximum 50 characters) **before**
-   they are used to build any filesystem path, so a crafted `{name}` cannot
-   traverse outside `~/.roadmaps/`. A name that fails validation is rejected with
-   HTTP `404` and never reaches the filesystem (see
-   [Routes and Pages](#routes-and-pages)). This mirrors the central roadmap-name
-   validation gate the CLI applies (see `ARCHITECTURE.md § Security Guarantees`).
+   filesystem path. Roadmap names taken from the URL path, once percent-decoded,
+   are judged by the existing-roadmap name rule
+   (`COMMANDS.md § Existing Roadmap Name Resolution`) **before** they are used to
+   build any filesystem path, so a crafted `{name}` cannot traverse outside
+   `~/.roadmaps/`: a name holding a separator or NUL, `.`, `..`, a hidden name, a
+   control character, or invalid UTF-8 is rejected with HTTP `404` and never
+   reaches the filesystem, and any other name selects a roadmap only when it
+   equals the name of a roadmap directory the listing of `~/.roadmaps/` already
+   holds (see [Routes and Pages](#routes-and-pages)). This mirrors the central
+   roadmap-name gate the CLI applies to `-r` (see
+   `ARCHITECTURE.md § Security Guarantees`).
 6. **Self-contained assets, no CDN, no external calls.** Every asset a page loads
    is served from the local server's embedded assets, and the deliverable is the
    single `rmp` binary with zero external runtime dependency. No page references a
@@ -8211,7 +8249,7 @@ Rules:
    links to. The page's only form is its filter bar, which submits by `GET` and changes
    no data; the page contains no form, button, or link that submits a change.
    `GET /roadmaps/{name}/tasks` for a non-existent roadmap, or a request whose `{name}`
-   violates the roadmap-name rules, returns HTTP 404 without touching the filesystem
+   is a form the existing-roadmap name rule refuses, returns HTTP 404 without touching the filesystem
    outside `~/.roadmaps/`. Acceptance Criteria 81, 84 to 88, 90 to 93, 128, 232, 233,
    and 244 define the list itself; Acceptance Criteria 100 to 107, 112 to 119, 121,
    122, 129, 152 to 155, 234 to 238, 243, and 248 define the filter bar and the search;
@@ -8223,7 +8261,7 @@ Rules:
    list's `table-responsive` container a named, focusable region; and Acceptance Criteria 94 to 99 and 221 to 231 fix the task page the
    rows link to.
 10. `GET /roadmaps/{name}` for a non-existent roadmap returns HTTP 404, and a
-    request whose `{name}` violates the roadmap-name rules (for example
+    request whose `{name}` is a form the existing-roadmap name rule refuses (for example
     `../etc`) returns HTTP 404 without touching the filesystem outside
     `~/.roadmaps/`.
 11. On the roadmap sprints page, the roadmap's sprints are presented as three tabs
@@ -8639,7 +8677,7 @@ Rules:
     first). The table is read-only: it has no clickable row action, no modal, and no
     edit affordance, and the page contains no form, button, or link that submits a
     change. `GET /roadmaps/{name}/audit` for a non-existent roadmap, or a request
-    whose `{name}` violates the roadmap-name rules, returns HTTP 404 without touching
+    whose `{name}` is a form the existing-roadmap name rule refuses, returns HTTP 404 without touching
     the filesystem outside `~/.roadmaps/` (see
     [Roadmap Audit Log Page](#roadmap-audit-log-page)).
 58. The audit log page is paginated at a fixed page size of 100 entries per page,
@@ -8999,7 +9037,7 @@ Rules:
     headers of the `GET` and no body (see
     [Roadmap Task Page](#roadmap-task-page)).
 95. The task page enforces the same path-parameter discipline as every other
-    roadmap route: a request whose `{name}` violates the roadmap-name rules, or
+    roadmap route: a request whose `{name}` is a form the existing-roadmap name rule refuses, or
     names a roadmap that does not exist, returns HTTP 404 without touching the
     filesystem outside `~/.roadmaps/`; a non-integer `{id}` returns HTTP 404; and an
     integer `{id}` that is a task of some other roadmap, or of no roadmap, returns
@@ -11319,7 +11357,7 @@ Rules:
     the column classes [Roadmap Dashboard Page](#roadmap-dashboard-page),
     **Layout**, fixes. Every roadmap link of the roadmap index page points to
     `/roadmaps/{name}`. `GET /roadmaps/{name}` for a non-existent roadmap, or with
-    a `{name}` that violates the roadmap-name rules, returns HTTP 404, and every
+    a `{name}` that is a form the existing-roadmap name rule refuses, returns HTTP 404, and every
     response of the route carries `Cache-Control: no-store`.
 266. **The sidebar lists five views, the dashboard first.** On every
     roadmap-scoped page the sidebar's per-roadmap section holds exactly five
@@ -11931,7 +11969,8 @@ Rules:
 314. **The switcher lists every roadmap, in the index order.** With
     `~/.roadmaps/` holding the roadmaps `checkout-platform`, `groadmap`, and
     `payments`, a directory `archive` holding no `project.db`, and a directory
-    whose name fails `COMMANDS.md § Roadmap Name Validation`, the menu of each of
+    `.archive` holding a `project.db`, whose name
+    `COMMANDS.md § Existing Roadmap Name Resolution` refuses as hidden, the menu of each of
     the eight pages of criterion 312 holds exactly three
     `<a class="dropdown-item text-wrap text-break">` elements, after its header,
     whose texts are `checkout-platform`, `groadmap`, and `payments` in the order
@@ -12019,6 +12058,53 @@ Rules:
     targeting `#sidebar-menu` and the `<nav class="collapse navbar-collapse"
     id="sidebar-menu" aria-label="Sidebar">` inside the `<aside>`, as Acceptance
     Criterion 75 states (see [UI Framework](#ui-framework), rule 13).
+325. **An existing roadmap whose name the creation rule refuses is served.**
+    With `~/.roadmaps/` holding the roadmap `payments` and a directory `kgA634`
+    holding a `project.db` made outside the CLI, `GET /` lists `kgA634` with a
+    link whose `href` is `/roadmaps/kgA634`, and the switcher's menu on `GET /`
+    and on every roadmap-scoped page of `payments` holds an item whose text is
+    `kgA634`. `GET /roadmaps/kgA634`, `GET /roadmaps/kgA634/sprints`,
+    `GET /roadmaps/kgA634/tasks`, and `GET /roadmaps/kgA634/audit` each return
+    HTTP `200` and render that roadmap's data, the switcher's button reading
+    `Current roadmap: kgA634`; `GET /roadmaps/kgA634/graph/data` is answered as
+    for any roadmap, `503` while no graph server is listening for it. No
+    directory under `~/.roadmaps/` is renamed (see
+    [Routes and Pages](#routes-and-pages), path-parameter rules 1 and 2).
+326. **Letter case is significant.** In the state of criterion 325, on a
+    filesystem that distinguishes letter case and on one that folds it alike,
+    `GET /roadmaps/kga634` and `GET /roadmaps/KGA634/tasks` each return HTTP `404`,
+    open no database, and write no log record.
+327. **A directory without `project.db` is not a roadmap.** With
+    `~/.roadmaps/drafts/` holding no `project.db`, neither `GET /` nor the
+    switcher of any page names `drafts`, and `GET /roadmaps/drafts` returns HTTP
+    `404`.
+328. **A name with a space is listed and its links are percent-encoded.** With
+    `~/.roadmaps/Q4 Planning/project.db` and `~/.roadmaps/notes%2026/project.db`
+    present, `GET /` lists both under the texts `Q4 Planning` and `notes%2026`,
+    with links whose `href` values are `/roadmaps/Q4%20Planning` and
+    `/roadmaps/notes%252026`, and the switcher's items on `GET /` carry the same
+    texts and the same `href` values. `GET /roadmaps/Q4%20Planning/tasks` returns
+    HTTP `200`, its document title begins `Q4 Planning - Tasks - `, every sidebar
+    link and every switcher item that leads to a page of `Q4 Planning` carries
+    `/roadmaps/Q4%20Planning` as its path prefix, and no `href` on the page holds
+    a literal space. `GET /roadmaps/notes%252026` returns HTTP `200` for the
+    roadmap `notes%2026`, and `GET /roadmaps/notes%2026` returns HTTP `404`,
+    because the router decodes its segment to `notes 26`, which no directory
+    holds (see [Routes and Pages](#routes-and-pages),
+    path-parameter rule 6, and [UI Framework](#ui-framework), rule 19).
+329. **Each refused form is not found and touches nothing.** With a directory
+    `~/.roadmaps/.archive/` holding a `project.db`, `GET /roadmaps/.archive`,
+    `GET /roadmaps/%2E%2E/tasks`, `GET /roadmaps/a%2Fb`, `GET /roadmaps/a%5Cb`,
+    `GET /roadmaps/a%00b`, `GET /roadmaps/a%07b`, `GET /roadmaps/a%7Fb`, and
+    `GET /roadmaps/a%FFb` each return HTTP `404` with the same body as an unknown
+    roadmap, open no database, build no path under `~/.roadmaps/`, and write no
+    log record; and neither `GET /` nor any switcher names `.archive`.
+330. **The startup schema migration follows the same rule.** With
+    `~/.roadmaps/` holding `kgA634`, `Q4 Planning`, and `.archive`, each holding a
+    `project.db` at a schema version behind the current one, starting `rmp web`
+    brings the databases of `kgA634` and `Q4 Planning` to the current schema
+    version before the listener is bound, and leaves the database of `.archive`
+    unopened and unchanged (see [Startup Schema Migration](#startup-schema-migration)).
 
 ## See Also
 

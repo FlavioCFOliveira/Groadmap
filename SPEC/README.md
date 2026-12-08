@@ -115,6 +115,7 @@ The SPEC is unversioned. Git is the source of truth for its evolution — recove
 | Data directory layout | `ARCHITECTURE.md § Directory Structure` |
 | File and directory permissions (`0700`, `0600`, enforcement, failure mode) | `ARCHITECTURE.md § Open-Time Permission Enforcement`; for the graph store's entries, `GRAPH.md § Persistence Layout`, rule 4 |
 | Filesystem safety (no symlink following, CWE-59) | `ARCHITECTURE.md § Security Guarantees` |
+| Roadmap names: the creation rule `roadmap create` applies, and the open rule that selects and enumerates existing roadmaps whatever their names (refused forms, exact byte-for-byte match against the listing, the lines and exit codes) | `COMMANDS.md § Roadmap Name Validation` and `COMMANDS.md § Existing Roadmap Name Resolution` |
 | Filesystem layout migration (per-roadmap directories) | `ARCHITECTURE.md § Filesystem Layout Migration` |
 | Knowledge-graph store format migration (detection of an earlier on-disk format — the single-file write-ahead-log format or the earlier relationship-property format — the backup taken before the engine's one-way conversion during the open, the refusal of a converted store by older builds, its location, name, modes and failure, its removal once the conversion succeeds, and the manual restore available only while a backup is kept) | `GRAPH.md § Graph Store Format Migration` |
 | Error handling / sentinel errors | `ARCHITECTURE.md § Error Handling` |
@@ -202,6 +203,7 @@ To prevent drift across SPEC files, the following topics have a single authorita
 | Sentinel errors and wrapping rules | `ARCHITECTURE.md § Error Handling` |
 | Classification of SQLite driver failures (the classified conditions, their lines, the resolution of a lost race, and what stays `database error: <detail>`) | `ARCHITECTURE.md § Classification of Database Driver Failures` |
 | Repeated flags (no flag is repeatable; the refusal, its line, and its place in the order of checks) | `COMMANDS.md § Repeated Flags` |
+| Roadmap name rules: the creation rule, and the open rule every selection of an existing roadmap and every enumeration applies (CLI and web alike) | `COMMANDS.md § Roadmap Name Validation` (creation) and `COMMANDS.md § Existing Roadmap Name Resolution` (open) |
 | Error output shape (stderr parts and their order, which error classes append help, stdout silence on failure) | `HELP.md § Error message format` |
 | Help tokens, token positions, and the flag values that never ask for help | `HELP.md § Help tokens` |
 | The exit codes a subcommand help lists, their agreement with the subcommand's contract entry, and the gate that holds it | `HELP.md § Agreement with the contract` |
@@ -303,7 +305,7 @@ To prevent drift across SPEC files, the following topics have a single authorita
 ### Filesystem
 
 - Roadmap data directory: `~/.roadmaps/` with permissions `0700`.
-- Per-roadmap home directory: `~/.roadmaps/<name>/` with permissions `0700`. The directory name is the roadmap name and is the container for all files the application uses for that roadmap.
+- Per-roadmap home directory: `~/.roadmaps/<name>/` with permissions `0700`. The directory name is the roadmap name and is the container for all files the application uses for that roadmap. A roadmap directory made outside the CLI under a name `roadmap create` would refuse is still a roadmap, selected by its exact name (`COMMANDS.md § Existing Roadmap Name Resolution`).
 - Individual roadmap databases: `~/.roadmaps/<name>/project.db` with permissions `0600`, created with mode `0600` from the outset (no umask-derived window) and re-applied and re-verified every time `rmp` opens the database. A database that cannot be brought to `0600` fails the command. The SQLite sidecars `project.db-wal` and `project.db-shm` live alongside and use the same `0600` permissions, restricted opportunistically rather than as a hard guarantee. See `ARCHITECTURE.md § Open-Time Permission Enforcement`.
 - Neither the data directory, nor any roadmap home directory, nor `project.db` or any of its `-wal`, `-shm` and `-journal` companions may be a symbolic link; `rmp` refuses to follow a symlink when creating, opening, or migrating a roadmap directory or database (CWE-59). See `ARCHITECTURE.md § Directory Structure` and `ARCHITECTURE.md § Security Guarantees`.
 - Per-roadmap knowledge graph store: `~/.roadmaps/<name>/graph/` (a directory) with permissions `0700`, created by `rmp graph serve` on first use. Every directory below it is `0700` and every file below it `0600`, from creation, under the umask `0077` the server sets, and repaired before the store is opened. See `GRAPH.md § Persistence Layout`, rule 4.

@@ -69,11 +69,10 @@ var defaultTaskStatuses = []models.TaskStatus{
 var tasksPageParams = [...]string{"q", "sprint", "status", "type", "page", "size"}
 
 // taskListPath is the page's own path, the target of the filter bar's form and of
-// every link the page generates to itself. {name} has already passed the
-// roadmap-name rules, which admit no character that needs escaping in a path; it
-// is escaped anyway, so the function does not rest on that.
+// every link the page generates to itself. The roadmap name is percent-encoded
+// as one path segment (SPEC/WEB.md § Routes and Pages, path-parameter rule 6).
 func taskListPath(name string) string {
-	return "/roadmaps/" + url.PathEscape(name) + "/tasks"
+	return "/roadmaps/" + roadmapPathSegment(name) + "/tasks"
 }
 
 // tasksQuery is the ACTIVE filter state of one response, reduced to ACCEPTED

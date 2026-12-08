@@ -134,11 +134,13 @@ func listTree(t *testing.T, root string) []string {
 	return out
 }
 
-// TestRoadmapList_SkipsDirectoriesWithInvalidNames pins SPEC/COMMANDS.md § List
-// Roadmaps, "Only a valid roadmap name is listed": a directory whose name
-// breaks any roadmap name rule is skipped silently, whether or not it holds a
-// project.db, and is neither read nor changed.
-func TestRoadmapList_SkipsDirectoriesWithInvalidNames(t *testing.T) {
+// TestRoadmapList_SkipsDirectoriesWithRefusedNames pins SPEC/COMMANDS.md § List
+// Roadmaps, "Every roadmap a command can select is listed, whatever its name": a
+// directory whose name the creation rule alone refuses is listed under its exact
+// name when it holds a project.db, and a directory whose name is a form the open
+// rule refuses is skipped silently, whether or not it holds a project.db, and is
+// neither read nor changed.
+func TestRoadmapList_SkipsDirectoriesWithRefusedNames(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	const valid = "payments-api"
 	if _, err := dispatchInvocation(t, "roadmap", "create", valid); err != nil {
@@ -148,16 +150,21 @@ func TestRoadmapList_SkipsDirectoriesWithInvalidNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	invalid := []string{"help", "con", "Payments", "-leading", "has space", strings.Repeat("a", 51)}
-	for _, n := range invalid {
-		dir := filepath.Join(dataDir, n)
-		if err := os.Mkdir(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, utils.DBFileName), []byte("not read"), 0o600); err != nil {
-			t.Fatal(err)
+	plant := func(names []string) {
+		for _, n := range names {
+			dir := filepath.Join(dataDir, n)
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, utils.DBFileName), []byte("not read"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
+	accepted := []string{"help", "con", "Payments", "-leading", "has space", strings.Repeat("a", 51)}
+	refused := []string{".archive", "..settlements", "q4\x07plan", "q4\x7fplan", "q4\xffplan"}
+	plant(accepted)
+	plant(refused)
 
 	stdout, err := dispatchInvocation(t, "roadmap", "list")
 	if err != nil {
@@ -169,13 +176,19 @@ func TestRoadmapList_SkipsDirectoriesWithInvalidNames(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &listed); err != nil {
 		t.Fatalf("listing is not JSON: %v\n%s", err, stdout)
 	}
-	if len(listed) != 1 || listed[0].Name != valid {
-		t.Errorf("listed %+v, want only %q", listed, valid)
+	got := make([]string, len(listed))
+	for i := range listed {
+		got[i] = listed[i].Name
 	}
-	for _, n := range invalid {
+	want := append([]string{valid}, accepted...)
+	sort.Strings(want)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("listed %q, want %q", got, want)
+	}
+	for _, n := range append(append([]string{}, accepted...), refused...) {
 		data, err := os.ReadFile(filepath.Join(dataDir, n, utils.DBFileName))
 		if err != nil || string(data) != "not read" {
-			t.Errorf("the skipped entry %q was changed: %q, %v", n, data, err)
+			t.Errorf("the entry %q was changed: %q, %v", n, data, err)
 		}
 	}
 }

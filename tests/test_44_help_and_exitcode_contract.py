@@ -639,27 +639,38 @@ class TestEmpiricalExitCodes:
         print("✓ task edit with no field for a missing roadmap → exit 4, nothing created")
 
     def test_task_edit_with_no_field_refuses_an_invalid_roadmap_name_exit_6(self):
-        """task edit -r <invalid name> <id> with no field → exit 6 (rmp task #492).
+        """task edit -r <refused name> <id> with no field → exit 6 (rmp tasks #492, #680).
 
-        SPEC/COMMANDS.md § Edit Task: a roadmap name that breaks § Roadmap Name
-        Validation is refused with exit 6 and the line that section publishes,
-        whether or not a field is supplied. A reserved name and a malformed one
-        reach that section by different rules, so both are driven, and each
-        no-field line is compared with the line of the same invocation carrying
-        a field.
+        SPEC/COMMANDS.md § Edit Task: a roadmap name that is a form
+        § Existing Roadmap Name Resolution refuses is refused with exit 6 and the
+        line that section publishes, whether or not a field is supplied. A hidden
+        name and a name carrying a control character reach that section by
+        different conditions, so both are driven, and each no-field line is
+        compared with the line of the same invocation carrying a field. A name
+        only the creation rule refuses (`con`, `Bad Name!`) is well formed on this
+        path and, with no roadmap of that name, is not found (exit 4) on both.
         """
         env = {"HOME": self.home}
-        for name in ("con", "Bad Name!"):
+        refused_line = ("Error: Roadmap name must not be empty, hidden, or contain path "
+                        "separators, control characters, or invalid UTF-8")
+        for name, want_code in ((".archive", 6), ("Q4\x07Planning", 6), ("con", 4), ("Bad Name!", 4)):
             args = ["task", "edit", "-r", name, "12"]
             code, out, err = _run(self.cli, args, env)
             field_code, _, field_err = _run(self.cli, args + ["-p", "3"], env)
 
-            assert field_code == 6, f"{args + ['-p', '3']} must exit 6; got {field_code}, stderr={field_err!r}"
-            assert code == 6, f"{args} must exit 6 (SPEC/COMMANDS.md § Edit Task); got {code}, stderr={err!r}"
+            assert field_code == want_code, (
+                f"{args + ['-p', '3']} must exit {want_code}; got {field_code}, stderr={field_err!r}")
+            assert code == want_code, (
+                f"{args} must exit {want_code} (SPEC/COMMANDS.md § Edit Task); got {code}, stderr={err!r}")
             assert err.splitlines()[:1] == field_err.splitlines()[:1], (
                 f"{args}: the no-field line {err!r} differs from the field path's {field_err!r}")
+            if want_code == 6:
+                assert err.splitlines()[:1] == [refused_line], f"{args}: stderr={err!r}"
+            else:
+                assert err.splitlines()[:1] == [f'Error: resource not found: roadmap "{name}"'], (
+                    f"{args}: stderr={err!r}")
             assert out == "", f"{args} must write nothing to stdout; got {out!r}"
-        print("✓ task edit with no field for an invalid roadmap name (reserved, malformed) → exit 6")
+        print("✓ task edit with no field: refused forms → exit 6, creation-only refused names → exit 4")
 
 
 # ===========================================================================

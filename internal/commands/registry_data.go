@@ -7,7 +7,11 @@
 // emitter pick the change up automatically.
 package commands
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/FlavioCFOliveira/Groadmap/internal/utils"
+)
 
 var (
 	registryOnce sync.Once
@@ -85,8 +89,7 @@ func sharedRoadmapFlag() Flag {
 		Type:        "string",
 		Required:    true,
 		MinLength:   1,
-		MaxLength:   50,
-		Description: "Target roadmap name (regex ^[a-z0-9_-]+$, max 50 chars).",
+		Description: "Name of an existing roadmap, matched byte for byte, letter case significant, against the directories under ~/.roadmaps/; no character set or length limit applies.",
 	}
 }
 
@@ -119,7 +122,7 @@ func buildRoadmapCommand() Command {
 				Name:        "list",
 				Aliases:     []string{"ls"},
 				Summary:     "List all roadmaps.",
-				Description: "Lists every roadmap under ~/.roadmaps/. Each roadmap is the immediate subdirectory of ~/.roadmaps/ whose name satisfies every roadmap name rule and that contains a project.db database; any other entry is skipped silently.",
+				Description: "Lists every roadmap under ~/.roadmaps/. Each roadmap is the immediate subdirectory of ~/.roadmaps/ whose name is not empty, hidden, or holding a path separator, a control character, or invalid UTF-8, and that contains a project.db database that is not a directory; the name is listed exactly as the directory holds it, whether or not 'roadmap create' would accept it, and any other entry is skipped silently.",
 				Usage:       "rmp roadmap list",
 				HelpPrinter: printRoadmapListHelp,
 				Handler:     roadmapList,
@@ -224,11 +227,9 @@ func buildRoadmapCommand() Command {
 						"The roadmap name was omitted.",
 						"A second positional argument was supplied; this subcommand takes exactly one.",
 					),
-					ec(4, "No roadmap of that name exists under ~/.roadmaps/."),
+					ec(4, "No roadmap of exactly that name, letter case significant, exists under ~/.roadmaps/."),
 					ec(6,
-						"The name carries a character outside ^[a-z0-9_-]+$, or is longer than 50 characters.",
-						"The name is empty once trimmed, or begins with a hyphen.",
-						"The name is one of the reserved system names.",
+						"The name is empty (\"Roadmap name is required\" is printed), or is . or .., begins with ., or holds /, \\, NUL, a control character, or invalid UTF-8 (\""+utils.RoadmapNameRefusedFormMessage+"\" is printed); nothing is removed.",
 						"A graph server holds the roadmap's graph store lock; nothing is removed.",
 					),
 				},

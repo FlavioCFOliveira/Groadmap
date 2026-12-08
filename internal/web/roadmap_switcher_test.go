@@ -25,8 +25,9 @@ var switcherRoadmaps = []string{"checkout-platform", "groadmap", "payments"}
 const switcherSelected = "payments"
 
 // seedSwitcherRoadmaps builds the fixture of Acceptance Criterion 314: the three
-// roadmaps, a directory holding no project.db, and a directory holding one whose
-// name fails the roadmap name validation. The selected roadmap carries sprint 1,
+// roadmaps, a directory holding no project.db, and a directory `.archive` holding
+// one, whose name the open rule refuses as hidden (SPEC/COMMANDS.md § Existing
+// Roadmap Name Resolution). The selected roadmap carries sprint 1,
 // task 1, and audit entries, so all eight pages render.
 func seedSwitcherRoadmaps(t *testing.T) {
 	t.Helper()
@@ -41,12 +42,12 @@ func seedSwitcherRoadmaps(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dataDir, "archive"), 0o700); err != nil {
 		t.Fatalf("creating the archive directory: %v", err)
 	}
-	invalid := filepath.Join(dataDir, "Quarterly Plans")
-	if err := os.Mkdir(invalid, 0o700); err != nil {
-		t.Fatalf("creating the invalid-name directory: %v", err)
+	hidden := filepath.Join(dataDir, ".archive")
+	if err := os.Mkdir(hidden, 0o700); err != nil {
+		t.Fatalf("creating the hidden directory: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(invalid, utils.DBFileName), nil, 0o600); err != nil {
-		t.Fatalf("creating the invalid-name directory's project.db: %v", err)
+	if err := os.WriteFile(filepath.Join(hidden, utils.DBFileName), nil, 0o600); err != nil {
+		t.Fatalf("creating the hidden directory's project.db: %v", err)
 	}
 
 	listed, err := utils.ListRoadmaps()
@@ -256,7 +257,7 @@ func TestRoadmapSwitcher_ListsEveryRoadmapAndMarksTheSelected(t *testing.T) {
 		if !slices.Equal(texts, switcherRoadmaps) {
 			t.Errorf("page %s: the menu lists %q, want %q", path, texts, switcherRoadmaps)
 		}
-		for _, skipped := range []string{"archive", "Quarterly Plans", "Quarterly"} {
+		for _, skipped := range []string{"archive"} { // ".archive" contains "archive"
 			if strings.Contains(menu, skipped) {
 				t.Errorf("page %s: the menu names the skipped directory %q", path, skipped)
 			}

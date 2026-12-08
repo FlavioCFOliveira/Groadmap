@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/FlavioCFOliveira/Groadmap/internal/utils"
@@ -80,20 +81,36 @@ type switcherItem struct {
 // parent list ("sprints" and "tasks"), so they lead to that list: a record
 // identifier belongs to its own roadmap and names nothing in another. The href
 // is built from the path alone, so it never carries the current request's query
-// string or fragment. The names are roadmap names discovery has already
-// validated against SPEC/COMMANDS.md § Roadmap Name Validation, so they hold no
-// character that is special in a URL path.
+// string or fragment. The names are the roadmap names discovery returns, which
+// may hold any character the open rule does not refuse — a space, `%`, `?`, `#`,
+// or a non-ASCII letter among them (SPEC/COMMANDS.md § Existing Roadmap Name
+// Resolution) — so each is percent-encoded as one path segment by
+// roadmapPathSegment (SPEC/WEB.md § Routes and Pages, path-parameter rule 6).
 func switcherItems(names []string, selected, section string) []switcherItem {
 	suffix := switchTargetSuffix(section)
 	items := make([]switcherItem, len(names))
 	for i, name := range names {
 		items[i] = switcherItem{
 			Name:   name,
-			Href:   "/roadmaps/" + name + suffix,
+			Href:   "/roadmaps/" + roadmapPathSegment(name) + suffix,
 			Active: selected != "" && name == selected,
 		}
 	}
 	return items
+}
+
+// roadmapPathSegment percent-encodes a roadmap name as one URL path segment
+// (RFC 3986, Section 3.3), the form every URL the server writes carries it in
+// (SPEC/WEB.md § Routes and Pages, path-parameter rule 6). url.PathEscape
+// encodes `/`, `?`, `#`, `%`, a space, every control character, and every octet
+// of a non-ASCII character, and never an unreserved character, so `kgA634` is
+// written unchanged, `Q4 Planning` as `Q4%20Planning`, and `notes%2026` as
+// `notes%252026`; the router's decoding of the segment yields the name back
+// exactly. It is also the page templates' roadmapSegment function. html/template
+// leaves a %XX sequence in a URL attribute as it is, so the value is not encoded
+// twice.
+func roadmapPathSegment(name string) string {
+	return url.PathEscape(name)
 }
 
 // switchTargetSuffix returns the path segment that follows /roadmaps/{target}

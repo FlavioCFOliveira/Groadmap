@@ -486,5 +486,5 @@ All commands follow these conventions:
 | 2 | Misuse: non-integer `--limit` or `--entity-id` on `list`, or a non-integer positional `<entity-id>` on `history` (rejected by the parser) |
 | 3 | No roadmap selected (`-r` missing/required) |
 | 4 | Roadmap not found, including a `~/.roadmaps/<name>` that is a regular file or a directory without `project.db` |
-| 6 | Validation error: invalid operation or entity-type; a date filter value that is malformed or outside 1970-01-01 through 9999-12-31; `--limit` out of range 1-500; `--entity-id` out of range 1-2147483647; a `-r`/`--roadmap` name that breaks a roadmap name rule |
+| 6 | Validation error: invalid operation or entity-type; a date filter value that is malformed or outside 1970-01-01 through 9999-12-31; `--limit` out of range 1-500; `--entity-id` out of range 1-2147483647; a `-r`/`--roadmap` name refused by the existing-roadmap name rule (empty, hidden, or holding a path separator, a control character, or invalid UTF-8) |
 | 127 | Unknown subcommand |

@@ -984,7 +984,7 @@ replacing form leaves the properties the element already carried as they were.
 4. When `--query` is present but its value is empty, whitespace only, or absent, the command fails with exit code 2. A following token that begins with `--`, or with a single `-` followed by an ASCII letter, is the next flag and is never swallowed as the query; a `-` followed by a digit or a decimal point is a legitimate query value.
 5. Leading and trailing whitespace is trimmed before the statement is sent, after the length check.
 
-A statement longer than 1048576 bytes (1 MiB) is refused with exit code 6, whichever source carried it. That is the only cause of exit code 6 a statement can produce, and the check runs before anything is resolved or connected to. The one other cause of exit code 6 is not about a statement: a `-r`/`--roadmap` name that breaks a roadmap name rule, which both graph subcommands refuse exactly as every other roadmap-scoped subcommand does.
+A statement longer than 1048576 bytes (1 MiB) is refused with exit code 6, whichever source carried it. That is the only cause of exit code 6 a statement can produce, and the check runs before anything is resolved or connected to. The one other cause of exit code 6 is not about a statement: a `-r`/`--roadmap` name refused by the existing-roadmap name rule, which both graph subcommands refuse exactly as every other roadmap-scoped subcommand does.
 
 `serve` takes no statement at all and therefore reads neither source.
 
@@ -1049,7 +1049,7 @@ Both subcommands follow these conventions:
 | 2 | No statement supplied (`--query` absent and stdin empty, or `--query` empty/whitespace); or `--socket` supplied with an empty value; or an unknown flag or a positional argument was supplied |
 | 3 | No roadmap selected (`-r` missing/required) |
 | 4 | Roadmap not found: the roadmap given via `-r` does not exist. A roadmap exists only when `~/.roadmaps/<name>/` is a directory that holds `project.db`, so a directory without `project.db`, or a regular file at that path, is refused the same way; `client` then probes no socket |
-| 6 | For both: the name given to `-r`/`--roadmap` breaks a roadmap name rule, and the line of the first rule it breaks is printed. For `client` only: the statement is longer than the maximum length of 1048576 bytes; `serve` takes no statement |
+| 6 | For both: the name given to `-r`/`--roadmap` is refused by the existing-roadmap name rule (hidden, or holding a path separator, a control character, or invalid UTF-8). For `client` only: the statement is longer than the maximum length of 1048576 bytes; `serve` takes no statement |
 | 127 | Unknown subcommand — which is what each of the six withdrawn names is |
 
 Two of these are worth stating plainly, because a reader may expect otherwise.
@@ -1064,15 +1064,15 @@ Six of the exit-1 causes have distinct remedies, which is why each carries a lin
 
 `SPEC/GRAPH.md § Error Handling and Exit Codes`, rule 1, is canonical for this list, and the list is closed:
 
-1. **A roadmap name that breaks a rule of `SPEC/COMMANDS.md § Roadmap Name Validation`**, refused by `serve` and `client` alike, exactly as by every subcommand that takes `-r`. The line printed is the line of the first rule the name breaks, in that section's order: empty, longer than 50 characters, starting with a hyphen, reserved, or holding a character outside `^[a-z0-9_-]+$`.
+1. **A roadmap name refused by `SPEC/COMMANDS.md § Existing Roadmap Name Resolution`**, refused by `serve` and `client` alike, exactly as by every subcommand that takes `-r`: a hidden name (a leading `.`), `.` or `..`, or a name holding `/`, `\`, NUL, a control character, or invalid UTF-8. The line printed is `Error: Roadmap name must not be empty, hidden, or contain path separators, control characters, or invalid UTF-8`. A well-formed name with no matching directory, letter case included, is not found (exit code 4), not exit code 6.
 2. **A statement longer than 1048576 bytes (1 MiB)**, refused by `client` only, whichever source carried it. The count is in bytes and is taken before the trim. The refusal comes before the roadmap is resolved and before any server is reached, so the statement is never parsed, nothing in the graph changes and stdout stays empty.
 
 ```bash
-# Exit 6: the name holds upper-case letters, which the character rule refuses
-rmp graph client -r Backend-Platform --query "MATCH (n) RETURN count(n)"
-# Error: Roadmap name must only contain lowercase letters, numbers, underscores, and hyphens
+# Exit 6: a hidden name is refused before any path is built
+rmp graph client -r .backend-platform --query "MATCH (n) RETURN count(n)"
+# Error: Roadmap name must not be empty, hidden, or contain path separators, control characters, or invalid UTF-8
 
-# Corrected: the name as it was created
+# Corrected: the exact name of the roadmap directory
 rmp graph client -r backend-platform --query "MATCH (n) RETURN count(n)"
 
 # Exit 6: a bootstrap script of more than 1048576 bytes, on standard input

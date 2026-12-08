@@ -2473,7 +2473,8 @@ class TestWebInterface:
         GET/HEAD only (a write method -> 405) (SPEC/WEB.md § Roadmap Audit Log
         Page, path parameters; Routes and Pages, status mapping)."""
         proc, port = self._start(["--port", "0"])
-        # Invalid name (uppercase), encoded traversal, and nonexistent -> 404.
+        # A name with no roadmap of that exact name (here one the creation rule
+        # refuses), encoded traversal (a refused form), and nonexistent -> 404.
         assert self._req(port, "/roadmaps/INVALID/audit")[0] == 404
         assert self._req(port, "/roadmaps/..%2fetc/audit")[0] == 404
         assert self._req(port, "/roadmaps/no_such_roadmap/audit")[0] == 404
@@ -4863,15 +4864,91 @@ class TestWebInterface:
         )
 
     # ====================================================================
+    # AC325-AC329: existing roadmaps whose names the creation rule refuses
+    # ====================================================================
+
+    def _plant_roadmap_as(self, name):
+        """Create a roadmap through `roadmap create` under a creation-valid
+        name and rename its home to `name`, as a directory made by hand would
+        appear to the server."""
+        source = "planted-web-source"
+        self._run(["roadmap", "create", source])
+        data_dir = Path(self.home) / ".roadmaps"
+        os.rename(data_dir / source, data_dir / name)
+        return data_dir
+
+    def test_existing_roadmap_names_are_served_and_percent_encoded(self):
+        """AC325, AC326, AC327, AC328: kgA634, `Q4 Planning` and `notes%2026`,
+        made outside the CLI, are listed and served; every link carries the name
+        percent-encoded as one path segment; letter case is significant; a
+        directory without project.db is not a roadmap; nothing is renamed."""
+        self._plant_roadmap_as("kgA634")
+        self._plant_roadmap_as("Q4 Planning")
+        data_dir = self._plant_roadmap_as("notes%2026")
+        (data_dir / "drafts").mkdir()
+        before = sorted(os.listdir(data_dir))
+        proc, port = self._start(["--port", "0"])
+
+        status, _, index = self._req(port, "/")
+        assert status == 200, f"GET /: {status}"
+        for href in ("/roadmaps/kgA634", "/roadmaps/Q4%20Planning", "/roadmaps/notes%252026",
+                     f"/roadmaps/{ROADMAP}"):
+            assert f'href="{href}"' in index, f"GET / carries no link {href}"
+        assert "drafts" not in index, "GET / names drafts, which holds no project.db"
+        items = {text: href for _, href, _, text in self._switcher_items("/", index)}
+        assert items.get("kgA634") == "/roadmaps/kgA634", items
+        assert items.get("Q4 Planning") == "/roadmaps/Q4%20Planning", items
+        assert items.get("notes%2026") == "/roadmaps/notes%252026", items
+
+        for path in ("/roadmaps/kgA634", "/roadmaps/kgA634/sprints", "/roadmaps/kgA634/tasks",
+                     "/roadmaps/kgA634/audit", "/roadmaps/Q4%20Planning/tasks", "/roadmaps/notes%252026"):
+            status, _, body = self._req(port, path)
+            assert status == 200, f"GET {path}: {status}"
+            for href in re.findall(r'href="([^"]*)"', body):
+                assert " " not in href, f"GET {path}: an href holds a literal space: {href!r}"
+        _, _, tasks = self._req(port, "/roadmaps/Q4%20Planning/tasks")
+        assert re.search(r"<title>Q4 Planning - Tasks( - [^<]+)?</title>", tasks), "document title"
+        for view in ("", "/sprints", "/tasks", "/audit", "/graph"):
+            assert f'class="nav-link" href="/roadmaps/Q4%20Planning{view}"' in tasks, f"sidebar link {view!r}"
+        assert self._req(port, "/roadmaps/kgA634/graph/data")[0] == 503
+
+        for path in ("/roadmaps/kga634", "/roadmaps/KGA634/tasks", "/roadmaps/drafts",
+                     "/roadmaps/notes%2026"):
+            assert self._req(port, path)[0] == 404, f"GET {path} must be 404"
+        assert sorted(os.listdir(data_dir)) == before, "a directory under ~/.roadmaps/ was renamed or created"
+
+    def test_existing_roadmap_refused_forms_are_not_found(self):
+        """AC329: each refused form, reached literally or through a
+        percent-encoding, is answered 404 with the unknown-roadmap body, and a
+        hidden directory holding a project.db is never listed."""
+        data_dir = self._plant_roadmap_as(".archive")
+        archive_before = sorted(os.listdir(data_dir / ".archive"))
+        proc, port = self._start(["--port", "0"])
+        _, _, unknown = self._req(port, "/roadmaps/no-such-roadmap")
+        for path in ("/roadmaps/.archive", "/roadmaps/%2E%2E/tasks", "/roadmaps/a%2Fb",
+                     "/roadmaps/a%5Cb", "/roadmaps/a%00b", "/roadmaps/a%07b", "/roadmaps/a%7Fb",
+                     "/roadmaps/a%FFb"):
+            status, _, body = self._req(port, path)
+            assert (status, body) == (404, unknown), f"GET {path}: {status} {body!r}"
+        for path in ("/", f"/roadmaps/{ROADMAP}"):
+            status, _, body = self._req(port, path)
+            assert status == 200 and ".archive" not in body, f"GET {path} names .archive"
+        assert sorted(os.listdir(data_dir / ".archive")) == archive_before, ".archive was opened"
+
+    # ====================================================================
     # AC10: name validation / path-traversal guard
     # ====================================================================
 
     def test_invalid_and_missing_names_return_404(self):
         proc, port = self._start(["--port", "0"])
-        # Name violating ^[a-z0-9_-]+$ (uppercase) -> 404, never reaches FS.
+        # A name with no roadmap of that exact name -> 404. Uppercase is no
+        # longer refused on its own: the open rule selects a roadmap of exactly
+        # that name when one exists (SPEC/COMMANDS.md § Existing Roadmap Name
+        # Resolution); here none does.
         assert self._req(port, "/roadmaps/INVALID")[0] == 404
         assert self._req(port, "/roadmaps/INVALID/tasks")[0] == 404
-        # Encoded traversal attempt -> 404 (raw path, no client normalisation).
+        # Encoded traversal attempt -> 404 (raw path, no client normalisation):
+        # the decoded segment "../etc" is a refused form, never reaching the FS.
         assert self._req(port, "/roadmaps/..%2fetc")[0] == 404
         assert self._req(port, "/roadmaps/..%2fetc/tasks")[0] == 404
         # Syntactically valid but non-existent roadmap -> 404.
@@ -6734,16 +6811,17 @@ class TestWebInterface:
 
     def _seed_switcher_roadmaps(self):
         """Build the fixture of AC314 beside ROADMAP: two more roadmaps, a
-        directory holding no project.db, and one whose name fails the roadmap
-        name validation. Returns the eight pages of AC312 mapped to the path
+        directory holding no project.db, and a directory `.archive` holding one,
+        whose name the open rule refuses as hidden (SPEC/COMMANDS.md § Existing
+        Roadmap Name Resolution). Returns the eight pages of AC312 mapped to the path
         that follows /roadmaps/<target> in their switch target."""
         self._run(["roadmap", "create", "checkout-platform"])
         self._run(["roadmap", "create", "groadmap"])
         data_dir = Path(self.home) / ".roadmaps"
         (data_dir / "archive").mkdir()
-        invalid = data_dir / "Quarterly Plans"
-        invalid.mkdir()
-        (invalid / "project.db").write_bytes(b"")
+        hidden = data_dir / ".archive"
+        hidden.mkdir()
+        (hidden / "project.db").write_bytes(b"")
         listed = [r["name"] if isinstance(r, dict) else r for r in json.loads(self._run(["roadmap", "list"])[1])]
         assert listed == list(self.SWITCHER_ROADMAPS), f"precondition: rmp roadmap list = {listed!r}"
         base = f"/roadmaps/{ROADMAP}"
@@ -6790,7 +6868,7 @@ class TestWebInterface:
             items = self._switcher_items(path, body)
             assert [text for _, _, _, text in items] == list(self.SWITCHER_ROADMAPS), (path, items)
             menu = self._switcher_menu(path, body)
-            assert "archive" not in menu and "Quarterly" not in menu, f"page {path}: a skipped directory is listed"
+            assert "archive" not in menu, f"page {path}: a skipped directory is listed"
             for cls, _, current, text in items:
                 selected = path != "/" and text == ROADMAP
                 want = "dropdown-item text-wrap text-break" + (" active" if selected else "")

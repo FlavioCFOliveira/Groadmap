@@ -100,10 +100,11 @@ func TestNewerSchema_StartupSkipsItAndRequestsFailRead(t *testing.T) {
 	}
 }
 
-// TestIndex_SkipsDirectoriesWithInvalidNames pins SPEC/WEB.md § Roadmap Index
+// TestIndex_SkipsDirectoriesWithRefusedNames pins SPEC/WEB.md § Roadmap Index
 // Page: the index enumerates under the CLI's one rule, so a directory whose name
-// no command could select is not offered.
-func TestIndex_SkipsDirectoriesWithInvalidNames(t *testing.T) {
+// the open rule refuses is not offered, while a directory whose name the creation
+// rule alone refuses is.
+func TestIndex_SkipsDirectoriesWithRefusedNames(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	if err := db.CreateRoadmapDatabase("payments-api"); err != nil {
 		t.Fatal(err)
@@ -112,7 +113,7 @@ func TestIndex_SkipsDirectoriesWithInvalidNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range []string{"help", "Payments-Archive"} {
+	for _, n := range []string{"help", "Payments-Archive", ".archive", "q4\x07plan"} {
 		if err := os.Mkdir(filepath.Join(dataDir, n), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -121,15 +122,16 @@ func TestIndex_SkipsDirectoriesWithInvalidNames(t *testing.T) {
 		}
 	}
 	names, err := loadRoadmapNames()
-	if err != nil || strings.Join(names, ",") != "payments-api" {
-		t.Errorf("the index enumerates %v (%v), want only payments-api", names, err)
+	if err != nil || strings.Join(names, ",") != "Payments-Archive,help,payments-api" {
+		t.Errorf("the index enumerates %q (%v), want Payments-Archive, help and payments-api", names, err)
 	}
 
 	rec := httptest.NewRecorder()
 	buildMux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	body := rec.Body.String()
-	if rec.Code != http.StatusOK || !strings.Contains(body, "payments-api") ||
-		strings.Contains(body, "Payments-Archive") || strings.Contains(body, "/roadmaps/help") {
-		t.Errorf("the index page offers an invalid name (status %d)", rec.Code)
+	if rec.Code != http.StatusOK || !strings.Contains(body, `href="/roadmaps/payments-api"`) ||
+		!strings.Contains(body, `href="/roadmaps/Payments-Archive"`) || !strings.Contains(body, `href="/roadmaps/help"`) ||
+		strings.Contains(body, ".archive") || strings.Contains(body, "q4") {
+		t.Errorf("the index page does not offer exactly the open rule's roadmaps (status %d)", rec.Code)
 	}
 }

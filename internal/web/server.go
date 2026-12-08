@@ -145,8 +145,12 @@ func serve(opts options) error {
 // migrateRoadmapsAtStartup brings every existing roadmap's SQLite schema up to
 // the current version exactly once, at server startup, before any read-only
 // request connection is opened. It opens each roadmap via the normal writable
-// db.Open path — which runs RunMigrations and is idempotent (a no-op when the
-// schema is already current) — and closes it immediately. This is the web
+// db.OpenExisting path — which runs RunMigrations and is idempotent (a no-op
+// when the schema is already current) — and closes it immediately. The names
+// are those utils.ListRoadmaps enumerates under the open rule, so a roadmap
+// whose name `roadmap create` would refuse is migrated like any other, and
+// OpenExisting, unlike db.Open, never creates a roadmap that has disappeared
+// since the listing (SPEC/WEB.md § Startup Schema Migration, rule 2). This is the web
 // server's ONLY write to the databases; per-request handlers open read-only
 // (db.OpenReadOnly/query_only) and never migrate (SPEC/WEB.md § Startup Schema
 // Migration; Read-Only Data Flow — finding #43).
@@ -164,7 +168,7 @@ func migrateRoadmapsAtStartup() {
 		return
 	}
 	for _, name := range names {
-		database, err := db.Open(name)
+		database, err := db.OpenExisting(name)
 		if err != nil {
 			logger.Warn("startup schema migration skipped for roadmap",
 				slog.String("roadmap", name), slog.String("err", err.Error()))
