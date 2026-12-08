@@ -64,13 +64,15 @@ func init() {
 // templateFuncs is the complete FuncMap the page templates are parsed with: the
 // semantic badge colour helpers (see badge.go), the audit-cell helpers (see
 // audit.go), the Markdown-field helpers (see markdown.go), the timestamp
-// display helper (see timestamp.go), and the inline icon helper (see icon.go).
+// display helper (see timestamp.go), the inline icon helper (see icon.go), and
+// roadmapSegment, which percent-encodes a roadmap name as one URL path segment
+// (see roadmapPathSegment).
 //
 // It is a function returning a fresh map rather than a package-level variable so
 // a test can take the real set, replace one entry with a probe, and re-parse the
 // templates against it without mutating the map the server uses.
 func templateFuncs() template.FuncMap {
-	funcs := make(template.FuncMap, len(badgeFuncMap)+len(auditFuncMap)+len(markdownFuncMap)+len(timestampFuncMap)+len(iconFuncMap))
+	funcs := make(template.FuncMap, len(badgeFuncMap)+len(auditFuncMap)+len(markdownFuncMap)+len(timestampFuncMap)+len(iconFuncMap)+1)
 	for name, fn := range badgeFuncMap {
 		funcs[name] = fn
 	}
@@ -86,5 +88,6 @@ func templateFuncs() template.FuncMap {
 	for name, fn := range iconFuncMap {
 		funcs[name] = fn
 	}
+	funcs["roadmapSegment"] = roadmapPathSegment
 	return funcs
 }

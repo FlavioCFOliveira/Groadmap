@@ -225,19 +225,14 @@ func topNavbarRegion(t *testing.T, path, body string) string {
 
 // TestShell_TopNavbarNamesTheSelectedRoadmap is the regression guard for
 // SPEC/WEB.md § UI Framework rule 19 and Acceptance Criterion 108: the top
-// navbar names the roadmap the current page belongs to, and carries no badge,
-// label, or icon declaring the interface read-only.
+// navbar's roadmap switcher names the roadmap the current page belongs to, at
+// the vendored btn size and with no glyph, and no navbar carries a badge, label, or
+// icon declaring the interface read-only.
 //
-// It replaces the guard that asserted the ">Read-only<" badge. That badge was
-// the whole content of the navbar and restated a server guarantee — no route
-// writes — that every page already shows by having no control that writes,
-// while the region it occupied is the only one that identifies the page's
-// subject at every viewport width: the sidebar's own per-roadmap label collapses
-// behind the off-canvas menu on a small viewport.
-//
-// Two roadmaps are seeded, so the assertion proves the navbar names the roadmap
+// Two roadmaps are seeded, so the assertion proves the toggle names the roadmap
 // the page BELONGS TO rather than any fixed string that happens to match the
-// only roadmap in the fixture.
+// only roadmap in the fixture. The menu lists both roadmaps on every page, so
+// the toggle is checked on its own, not the whole navbar.
 func TestShell_TopNavbarNamesTheSelectedRoadmap(t *testing.T) {
 	t.Setenv("HOME", shortHome(t))
 	// seedRoadmap creates sprint 1 (for the /sprints/1 detail page);
@@ -255,36 +250,35 @@ func TestShell_TopNavbarNamesTheSelectedRoadmap(t *testing.T) {
 		// allPagePaths[0] is "/", the roadmap index; it belongs to no roadmap
 		// and is asserted separately below.
 		for _, path := range allPagePaths(rdm.name)[1:] {
-			nav := topNavbarRegion(t, path, servePage(t, mux, path))
+			toggle := switcherToggle(t, path, servePage(t, mux, path))
 
-			named := `<span class="h3 mb-0 text-truncate" data-role="active-roadmap">` + rdm.name + `</span>`
-			if !strings.Contains(nav, named) {
-				t.Errorf("page %s: top navbar does not name its roadmap as %s; navbar=%q", path, named, nav)
+			named := `<span class="visually-hidden">Current roadmap: </span><span class="text-truncate" data-role="active-roadmap">` + rdm.name + `</span>`
+			if strings.TrimSpace(toggle) != named {
+				t.Errorf("page %s: the switcher toggle holds %q, want exactly %q", path, strings.TrimSpace(toggle), named)
 			}
-			// The name stands alone: no glyph, and no other element beside it.
-			// An icon here would be identical on every page of every roadmap,
-			// so it would distinguish nothing.
-			if strings.Contains(nav, "<i ") || strings.Contains(nav, "<svg") || strings.Contains(nav, "icon-tabler") {
-				t.Errorf("page %s: top navbar carries an icon beside the roadmap name; the name stands alone; navbar=%q", path, nav)
-			}
-			// overflow-hidden is what lets text-truncate clip a long name
-			// instead of widening the navbar: a flex item's automatic minimum
-			// size is otherwise its content.
-			if !strings.Contains(nav, `<div class="nav-item overflow-hidden">`) {
-				t.Errorf("page %s: the navbar's flex item lost overflow-hidden, so text-truncate cannot clip a long roadmap name; navbar=%q", path, nav)
-			}
-			if strings.Contains(nav, rdm.other) {
-				t.Errorf("page %s: top navbar names the other roadmap %q; navbar=%q", path, rdm.other, nav)
+			if strings.Contains(toggle, rdm.other) {
+				t.Errorf("page %s: the switcher toggle names the other roadmap %q; toggle=%q", path, rdm.other, toggle)
 			}
 		}
 	}
 
-	// The roadmap index belongs to no roadmap, so the region is empty: no name,
-	// no glyph, no placeholder standing in for the roadmap that is not selected.
-	indexNav := topNavbarRegion(t, "/", servePage(t, mux, "/"))
-	for _, unwanted := range []string{`data-role="active-roadmap"`, platform, billing, "<span", "<i ", "<svg"} {
-		if strings.Contains(indexNav, unwanted) {
-			t.Errorf("the roadmap index page's top navbar carries %q; it belongs to no roadmap and the region must render empty; navbar=%q", unwanted, indexNav)
+	// The roadmap index belongs to no roadmap: the toggle reads Select roadmap,
+	// with no visually hidden prefix and no roadmap name.
+	indexToggle := switcherToggle(t, "/", servePage(t, mux, "/"))
+	if want := `<span class="text-truncate" data-role="active-roadmap">Select roadmap</span>`; strings.TrimSpace(indexToggle) != want {
+		t.Errorf("the roadmap index page's switcher toggle holds %q, want exactly %q", strings.TrimSpace(indexToggle), want)
+	}
+
+	// On every page the toggle carries no glyph and no type utility: the caret
+	// of dropdown-toggle is the only mark beside the name.
+	for _, rdm := range []string{platform, billing} {
+		for _, path := range allPagePaths(rdm) {
+			toggle := switcherToggle(t, path, servePage(t, mux, path))
+			for _, unwanted := range []string{"<svg", "<i ", "icon-tabler", `class="h`, ` h1`, ` h2`, ` h3`, ` h4`, ` h5`, ` h6`} {
+				if strings.Contains(toggle, unwanted) {
+					t.Errorf("page %s: the switcher toggle carries %q; the name stands alone at the vendored btn size; toggle=%q", path, unwanted, toggle)
+				}
+			}
 		}
 	}
 
@@ -315,7 +309,7 @@ func TestShell_TopNavbarNamesTheSelectedRoadmap(t *testing.T) {
 	}
 	// Falsifiability control: an extraction that came back empty would satisfy
 	// every absence above without proving anything.
-	if !strings.Contains(def, "Chrome.Roadmap") {
+	if !strings.Contains(def, "Chrome.Roadmap") || !strings.Contains(def, "Chrome.Switcher") {
 		t.Fatalf("the extracted topnavbar partial does not read .Chrome.Roadmap, so the assertions above were made on the wrong text; definition=%q", def)
 	}
 }
@@ -325,8 +319,8 @@ func TestShell_TopNavbarNamesTheSelectedRoadmap(t *testing.T) {
 // written, which every page renders through `{{template "topnavbar" .}}`.
 //
 // The body ends at the LAST `{{end}}` before the next `{{define ...}}`, because
-// the partial contains a nested `{{with .Chrome.Roadmap}}` whose own `{{end}}`
-// comes first.
+// the partial contains a nested `{{with .Chrome.Roadmap}}` and a nested
+// `{{range .Chrome.Switcher}}` whose own `{{end}}`s come first.
 func topNavbarDefinition(t *testing.T) string {
 	t.Helper()
 
@@ -389,9 +383,11 @@ func TestTablerFidelity_TopNavbarIsSiblingOfPageWrapper(t *testing.T) {
 	}
 }
 
-// TestTablerFidelity_SingleTogglerAndSingleBrand asserts each page renders
-// exactly one navbar-toggler and exactly one navbar-brand, and that the toggler
-// controls the sidebar collapse.
+// TestTablerFidelity_SingleTogglerAndSingleBrand asserts each roadmap-scoped
+// page renders exactly one navbar-toggler, which controls the sidebar collapse,
+// that the roadmap index page renders none, and that every page renders exactly
+// one navbar-brand (SPEC/WEB.md § UI Framework, rule 13; Acceptance Criteria 75
+// and 324).
 //
 // The top navbar used to repeat both: a second toggler pointing at the same
 // #sidebar-menu and a second `d-md-none` brand. Below the md breakpoint that
@@ -409,15 +405,21 @@ func TestTablerFidelity_SingleTogglerAndSingleBrand(t *testing.T) {
 	for _, path := range allPagePaths(name) {
 		body := servePage(t, mux, path)
 
-		if got := strings.Count(body, `class="navbar-toggler"`); got != 1 {
-			t.Errorf("page %s: %d navbar-toggler elements, want exactly 1 "+
-				"(a second one would drive the same collapse)", path, got)
+		// The roadmap index page's sidebar holds the brand alone: its menu
+		// would be empty, so it has no toggler to open it.
+		wantTogglers := 1
+		if path == "/" {
+			wantTogglers = 0
+		}
+		if got := strings.Count(body, `class="navbar-toggler"`); got != wantTogglers {
+			t.Errorf("page %s: %d navbar-toggler elements, want exactly %d "+
+				"(a second one would drive the same collapse)", path, got, wantTogglers)
 		}
 		if got := strings.Count(body, `class="navbar-brand`); got != 1 {
 			t.Errorf("page %s: %d navbar-brand elements, want exactly 1", path, got)
 		}
-		if !strings.Contains(body, `data-bs-target="#sidebar-menu"`) {
-			t.Errorf("page %s: the single toggler does not control #sidebar-menu", path)
+		if got := strings.Count(body, `data-bs-target="#sidebar-menu"`); got != wantTogglers {
+			t.Errorf("page %s: %d controls target #sidebar-menu, want %d", path, got, wantTogglers)
 		}
 		// The retired duplicate brand must not come back.
 		if strings.Contains(body, `class="navbar-brand d-md-none"`) {
@@ -436,7 +438,9 @@ func TestTablerFidelity_SidebarCollapseIsNavLandmark(t *testing.T) {
 	seedRoadmapWithAudit(t, name, 3)
 	mux := buildMux()
 
-	for _, path := range allPagePaths(name) {
+	// The roadmap index page renders no collapse at all (Acceptance Criterion
+	// 324, TestRoadmapSwitcher_IndexSidebarHoldsTheBrandAlone).
+	for _, path := range allPagePaths(name)[1:] {
 		body := servePage(t, mux, path)
 		if !strings.Contains(body, `<nav class="collapse navbar-collapse" id="sidebar-menu" aria-label="Sidebar">`) {
 			t.Errorf("page %s: the sidebar collapse is not Tabler's labelled <nav> landmark", path)
@@ -460,7 +464,6 @@ func TestTablerFidelity_ActiveSidebarLinkCarriesAriaCurrent(t *testing.T) {
 
 	// Each page's active sidebar view and the href that view links to.
 	cases := map[string]string{
-		"/":                            `href="/" aria-current="page"`,
 		"/roadmaps/" + name:            `href="/roadmaps/` + name + `" aria-current="page"`,
 		"/roadmaps/" + name + "/tasks": `href="/roadmaps/` + name + `/tasks" aria-current="page"`,
 		"/roadmaps/" + name + "/audit": `href="/roadmaps/` + name + `/audit" aria-current="page"`,
@@ -480,6 +483,13 @@ func TestTablerFidelity_ActiveSidebarLinkCarriesAriaCurrent(t *testing.T) {
 		if got := strings.Count(sidebarRegion(t, path, body), `aria-current="page"`); got != 1 {
 			t.Errorf("page %s: %d sidebar links carry aria-current=\"page\", want exactly 1", path, got)
 		}
+	}
+
+	// The roadmap index page's sidebar holds the brand alone, so no sidebar link
+	// is marked current there (SPEC/WEB.md § UI Framework, rules 13 and 14).
+	index := servePage(t, mux, "/")
+	if got := strings.Count(regionBetween(t, index, "<aside", "</aside>"), "aria-current"); got != 0 {
+		t.Errorf("the roadmap index page's sidebar carries %d aria-current attributes, want 0", got)
 	}
 }
 

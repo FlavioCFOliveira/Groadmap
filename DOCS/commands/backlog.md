@@ -130,7 +130,7 @@ Both subcommands write a JSON array of task objects to stdout. Every returned ta
 | 2 | Misuse: non-integer `--limit` or `--priority` on `list` |
 | 3 | No roadmap specified (`-r` / `--roadmap` missing) |
 | 4 | The named roadmap does not exist, including a `~/.roadmaps/<name>` that is a regular file or a directory without `project.db` |
-| 6 | Validation error: bad `--type` or `--sort` value; out-of-range `--limit` or `--priority`; non-positive or non-numeric `count` on `show-next`; a `-r`/`--roadmap` name that breaks a roadmap name rule |
+| 6 | Validation error: bad `--type` or `--sort` value; out-of-range `--limit` or `--priority`; non-positive or non-numeric `count` on `show-next`; a `-r`/`--roadmap` name refused by the existing-roadmap name rule (empty, hidden, or holding a path separator, a control character, or invalid UTF-8) |
 | 127 | Unknown subcommand |
 
 ## See Also

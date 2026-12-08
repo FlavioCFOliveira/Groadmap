@@ -90,7 +90,7 @@ On success, `rmp stats` writes a single JSON object to stdout:
 | 2 | Unrecognised flag, or a positional argument (this command takes none) |
 | 3 | No roadmap specified (`-r` / `--roadmap` missing) |
 | 4 | Roadmap not found, including a `~/.roadmaps/<name>` that is a regular file or a directory without `project.db` |
-| 6 | The roadmap name given to `-r` / `--roadmap` breaks a roadmap name rule |
+| 6 | The roadmap name given to `-r` / `--roadmap` is refused by the existing-roadmap name rule (hidden, or holding a path separator, a control character, or invalid UTF-8) |
 
 ## See Also
 

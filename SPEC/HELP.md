@@ -129,10 +129,12 @@ The rule fixes, among others, these outcomes:
   `--title=help` in place of `-t help`.
 - `rmp sprint create -r <name> -t <title> -d help` creates a sprint whose
   description is `help`.
-- `rmp task list -r help` reads `help` as the value of `-r`, and exits `6` with
-  `Error: validation error: "help": roadmap name is a reserved system name`: the
-  name is reserved, because no command could create or remove a roadmap of that
-  name (`COMMANDS.md § Roadmap Name Validation`).
+- `rmp task list -r help` reads `help` as the value of `-r`, and selects the
+  roadmap named `help` when one exists; when none does, it exits `4` with the
+  roadmap-not-found line. The name is reserved only for `roadmap create`, because
+  no command could create or remove a roadmap of that name, and the selector
+  refuses no reserved name (`COMMANDS.md § Roadmap Name Validation`,
+  `COMMANDS.md § Existing Roadmap Name Resolution`).
 - `rmp task list -r <name> -s help` reads `help` as the value of `--status` and
   refuses it as a status, with exit code `6`.
 - `rmp stats -r <name> help` and `rmp task list -r <name> --help` write the help
@@ -143,8 +145,8 @@ The rule fixes, among others, these outcomes:
 - `rmp roadmap create help` and `rmp roadmap remove help` write the help of their
   subcommand and create or remove nothing: a positional argument stands in a token
   position, so the word `help` cannot be supplied as a roadmap name there. A
-  roadmap named `help` made outside the CLI is reachable by no command and is not
-  listed by `rmp roadmap list`, exactly as one named `con` is.
+  roadmap named `help` made outside the CLI is listed by `rmp roadmap list` and
+  selected by `-r help`, exactly as one named `con` is, and no command removes it.
 
 **A token that carries a value after an `=` is refused, never served.**
 `--help=<value>` and `-h=<value>`, whatever the value and including the empty

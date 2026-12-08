@@ -100,10 +100,11 @@ func TestTaskEdit_NoFieldResolvesTheRoadmapAndTheTaskBeforeTheNoOp(t *testing.T)
 		}
 	})
 
-	// A reserved name and a malformed one reach § Roadmap Name Validation by
-	// different rules, so each is driven on its own.
-	for _, name := range []string{"con", "Bad Name!"} {
-		t.Run(fmt.Sprintf("the invalid roadmap name %q is refused with exit 6", name), func(t *testing.T) {
+	// A hidden name and a name carrying a control character are refused forms
+	// of § Existing Roadmap Name Resolution, reached by different conditions, so
+	// each is driven on its own.
+	for _, name := range []string{".archive", "Q4\x07Planning"} {
+		t.Run(fmt.Sprintf("the refused roadmap name %q is refused with exit 6", name), func(t *testing.T) {
 			args := []string{"-r", name, itoa(f.taskID)}
 
 			out, err := run(t, args...)
@@ -111,6 +112,9 @@ func TestTaskEdit_NoFieldResolvesTheRoadmapAndTheTaskBeforeTheNoOp(t *testing.T)
 			got := refusalLine(t, err, args)
 			if code := exitCodeFor(err); code != 6 {
 				t.Errorf("task edit %q exited %d (%s), want 6", args, code, got)
+			}
+			if want := "Error: " + utils.RoadmapNameRefusedFormMessage; got != want {
+				t.Errorf("task edit %q printed %q, want %q", args, got, want)
 			}
 			if out != "" {
 				t.Errorf("task edit %q wrote %q to stdout; a refusal writes nothing there", args, out)
@@ -120,7 +124,7 @@ func TestTaskEdit_NoFieldResolvesTheRoadmapAndTheTaskBeforeTheNoOp(t *testing.T)
 			_, fieldErr := run(t, fieldArgs...)
 			if fieldGot := refusalLine(t, fieldErr, fieldArgs); fieldGot != got {
 				t.Errorf("the field path printed %q and the no-field path %q; both publish the line of "+
-					"§ Roadmap Name Validation", fieldGot, got)
+					"§ Existing Roadmap Name Resolution", fieldGot, got)
 			}
 		})
 	}

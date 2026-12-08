@@ -27,7 +27,7 @@
               instead of squeezing it (SPEC/WEB.md § UI Framework, rule 16).
             */}}
             <div class="col-12 col-sm-auto ms-auto d-print-none">
-              <a class="btn btn-outline-secondary" href="/roadmaps/{{.Name}}/tasks">{{icon "arrow-left"}}Back to tasks</a>
+              <a class="btn btn-outline-secondary" href="/roadmaps/{{roadmapSegment .Name}}/tasks">{{icon "arrow-left"}}Back to tasks</a>
             </div>
           </div>
         </div>
@@ -69,7 +69,7 @@
                 <div class="card-body">
                   {{with .Sprint}}
                   <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-                    <a class="d-inline-block py-1" href="/roadmaps/{{$.Name}}/sprints/{{.Sprint.ID}}" data-role="task-sprint-link">Sprint #{{.Sprint.ID}} {{.Sprint.Title}}</a>
+                    <a class="d-inline-block py-1" href="/roadmaps/{{roadmapSegment $.Name}}/sprints/{{.Sprint.ID}}" data-role="task-sprint-link">Sprint #{{.Sprint.ID}} {{.Sprint.Title}}</a>
                     <span class="badge {{sprintStatusBadge .Sprint.Status}}">{{.Sprint.Status}}</span>
                   </div>
                   <div class="text-secondary mb-2" data-role="task-sprint-position">Position {{.Position}} of {{.Members}}</div>
@@ -117,7 +117,7 @@
                     </div>
                     <div class="datagrid-item">
                       <div class="datagrid-title">Parent task</div>
-                      {{with .Task.ParentTaskID}}<div class="datagrid-content"><a href="/roadmaps/{{$.Name}}/tasks/{{.}}">#{{.}}</a></div>{{else}}{{with absentCell}}<div class="datagrid-content {{.Class}}">{{.Text}}</div>{{end}}{{end}}
+                      {{with .Task.ParentTaskID}}<div class="datagrid-content"><a href="/roadmaps/{{roadmapSegment $.Name}}/tasks/{{.}}">#{{.}}</a></div>{{else}}{{with absentCell}}<div class="datagrid-content {{.Class}}">{{.Text}}</div>{{end}}{{end}}
                     </div>
                     <div class="datagrid-item">
                       <div class="datagrid-title">Subtasks</div>
@@ -125,11 +125,11 @@
                     </div>
                     <div class="datagrid-item">
                       <div class="datagrid-title">Depends on</div>
-                      {{if .Task.DependsOn}}<div class="datagrid-content d-flex flex-wrap gap-2">{{range .Task.DependsOn}}<a href="/roadmaps/{{$.Name}}/tasks/{{.}}">#{{.}}</a>{{end}}</div>{{else}}{{with absentCell}}<div class="datagrid-content {{.Class}}">{{.Text}}</div>{{end}}{{end}}
+                      {{if .Task.DependsOn}}<div class="datagrid-content d-flex flex-wrap gap-2">{{range .Task.DependsOn}}<a href="/roadmaps/{{roadmapSegment $.Name}}/tasks/{{.}}">#{{.}}</a>{{end}}</div>{{else}}{{with absentCell}}<div class="datagrid-content {{.Class}}">{{.Text}}</div>{{end}}{{end}}
                     </div>
                     <div class="datagrid-item">
                       <div class="datagrid-title">Blocks</div>
-                      {{if .Task.Blocks}}<div class="datagrid-content d-flex flex-wrap gap-2">{{range .Task.Blocks}}<a href="/roadmaps/{{$.Name}}/tasks/{{.}}">#{{.}}</a>{{end}}</div>{{else}}{{with absentCell}}<div class="datagrid-content {{.Class}}">{{.Text}}</div>{{end}}{{end}}
+                      {{if .Task.Blocks}}<div class="datagrid-content d-flex flex-wrap gap-2">{{range .Task.Blocks}}<a href="/roadmaps/{{roadmapSegment $.Name}}/tasks/{{.}}">#{{.}}</a>{{end}}</div>{{else}}{{with absentCell}}<div class="datagrid-content {{.Class}}">{{.Text}}</div>{{end}}{{end}}
                     </div>
                     <div class="datagrid-item">
                       <div class="datagrid-title">Created</div>
@@ -178,6 +178,47 @@
                 </div>
               </div>
               {{end}}
+
+              {{/*
+                The Relationships card: the tasks related to this one, in at most
+                three blocks — Blocks, Depends, Sub-tasks, in that order — each
+                rendered only when it lists a task, in the manner of GitLab's
+                "Linked items" widget. Each block is a flush
+                Tabler list headed by its label and its neutral count badge; each
+                row is one compact line: the reference, the type as plain text, the
+                title as a link to the related task's page, built from the
+                validated roadmap segment and the integer id only and carrying no
+                target and no rel, and the status badge at the end. The card is
+                always present: a task with no related task shows, in a padded card
+                body, the one muted No related tasks line and no list (SPEC/WEB.md
+                § Roadmap Task Page, Relationships card).
+              */}}
+              <div class="card mb-3" data-role="task-relationships-card">
+                <div class="card-header">
+                  <h3 class="card-title">Relationships</h3>
+                </div>
+                {{if .Relationships}}
+                <div class="card-body p-0">
+                  {{range .Relationships}}
+                  <div class="list-group list-group-flush">
+                    <div class="list-group-header">{{.Label}} <span class="badge bg-secondary-lt ms-2">{{len .Tasks}}</span></div>
+                    {{range .Tasks}}
+                    <div class="list-group-item py-2 d-flex align-items-center gap-2">
+                      <span class="text-secondary">#{{.ID}}</span>
+                      <span class="text-secondary">{{.Type}}</span>
+                      <span class="flex-fill text-break"><a href="/roadmaps/{{roadmapSegment $.Name}}/tasks/{{.ID}}">{{.Title}}</a></span>
+                      <span class="badge {{taskStatusBadge .Status}}">{{.Status}}</span>
+                    </div>
+                    {{end}}
+                  </div>
+                  {{end}}
+                </div>
+                {{else}}
+                <div class="card-body">
+                  <div class="text-secondary">No related tasks</div>
+                </div>
+                {{end}}
+              </div>
 
               {{/*
                 The task's comments, its work log, as the last card of the main

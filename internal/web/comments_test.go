@@ -305,7 +305,7 @@ var markdownTextEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&
 
 // TestTaskPage_CommentLog is the gate for Acceptance Criteria 64 and 65 on the task
 // surface: the task page renders the task's comments as a timeline in its Comments
-// card, placed after the Completion summary card and last in the main column,
+// card, placed after the Relationships card and last in the main column,
 // oldest first, every one of them, each with its type badge, its created_at, its
 // updated_at when it has one, and its body; the card header carries the count.
 func TestTaskPage_CommentLog(t *testing.T) {
@@ -315,13 +315,13 @@ func TestTaskPage_CommentLog(t *testing.T) {
 
 	body := servePage(t, mux, "/roadmaps/"+f.name+"/tasks/"+itoa(f.loggedTaskID))
 
-	// Placement: after the Completion summary card, and the last card of the main
+	// Placement: after the Relationships card, and the last card of the main
 	// column, which is the last column of the row.
-	summaryAt := strings.Index(body, `<h3 class="card-title">Completion summary</h3>`)
+	relationshipsAt := strings.Index(body, `data-role="task-relationships-card"`)
 	commentsAt := strings.Index(body, `data-role="task-comments-card"`)
-	if summaryAt < 0 || commentsAt < 0 || commentsAt < summaryAt {
-		t.Fatalf("the Comments card does not follow the Completion summary card (summary=%d comments=%d)",
-			summaryAt, commentsAt)
+	if relationshipsAt < 0 || commentsAt < 0 || commentsAt < relationshipsAt {
+		t.Fatalf("the Comments card does not follow the Relationships card (relationships=%d comments=%d)",
+			relationshipsAt, commentsAt)
 	}
 	card := taskCommentsCardSlice(t, body)
 	if strings.Contains(card, `<div class="card mb-3"`) || strings.Contains(card, `data-role="task-field-card"`) {

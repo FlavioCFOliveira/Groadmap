@@ -422,6 +422,92 @@ class TestEdgeCasesErrors:
 
         print("✓ Roadmap names outside ^[a-z0-9_-]+$ refused with exit 6 and the published line")
 
+    def _plant_roadmap_as(self, name):
+        """Create a complete roadmap through `roadmap create` under a
+        creation-valid name and rename its home directory to `name`, which is
+        how a roadmap directory made by hand, or copied from another machine,
+        appears to rmp. Returns the data directory."""
+        source = "planted-roadmap-source"
+        self.test.run_cmd(["roadmap", "create", source])
+        data_dir = self.test.home_dir / ".roadmaps"
+        os.rename(data_dir / source, data_dir / name)
+        return data_dir
+
+    def test_existing_roadmap_with_a_creation_refused_name(self):
+        """SPEC/COMMANDS.md § Existing Roadmap Name Resolution, criteria 1, 2,
+        3 and 9: a roadmap directory named kgA634, made outside the CLI, is
+        listed, selected, and removed by its exact name; kga634 selects nothing;
+        `roadmap create kgA634` is still refused by the creation rule; nothing is
+        renamed."""
+        data_dir = self._plant_roadmap_as("kgA634")
+        listed = [entry["name"] for entry in self.test.run_cmd_json(["roadmap", "list"])]
+        assert listed == ["kgA634"], f"roadmap list = {listed!r}, want ['kgA634']"
+
+        for args in (["task", "list", "-r", "kgA634"], ["sprint", "list", "-r", "kgA634"],
+                     ["stats", "-r", "kgA634"]):
+            exit_code, stdout, stderr = self.test.run_cmd(args, check=False)
+            assert exit_code == 0, f"{args}: exit {exit_code}, want 0; stderr={stderr!r}"
+            assert stdout.strip().startswith(("[", "{")), f"{args}: stdout is not JSON: {stdout!r}"
+
+        exit_code, stdout, stderr = self.test.run_cmd(["roadmap", "create", "kgA634"], check=False)
+        assert exit_code == 6, f"roadmap create kgA634: exit {exit_code}, want 6"
+        assert stderr.splitlines()[0] == ("Error: Roadmap name must only contain lowercase "
+                                          "letters, numbers, underscores, and hyphens"), stderr
+        assert stdout == "", f"roadmap create kgA634 wrote {stdout!r}"
+
+        exit_code, stdout, stderr = self.test.run_cmd(["task", "list", "-r", "kga634"], check=False)
+        assert exit_code == 4, f"task list -r kga634: exit {exit_code}, want 4; stderr={stderr!r}"
+        assert stderr.splitlines()[0] == 'Error: resource not found: roadmap "kga634"', stderr
+        assert stdout == ""
+
+        assert sorted(os.listdir(data_dir)) == ["kgA634"], (
+            f"the data directory changed: {sorted(os.listdir(data_dir))!r}")
+
+        exit_code, _, stderr = self.test.run_cmd(["roadmap", "remove", "kga634"], check=False)
+        assert exit_code == 4, f"roadmap remove kga634: exit {exit_code}, want 4; stderr={stderr!r}"
+        assert stderr.splitlines()[0] == 'Error: resource not found: roadmap "kga634" not found', stderr
+        assert sorted(os.listdir(data_dir)) == ["kgA634"], "roadmap remove kga634 removed something"
+
+        exit_code, _, stderr = self.test.run_cmd(["roadmap", "remove", "kgA634"], check=False)
+        assert exit_code == 0, f"roadmap remove kgA634: exit {exit_code}, want 0; stderr={stderr!r}"
+        assert os.listdir(data_dir) == [], f"kgA634 was not removed: {os.listdir(data_dir)!r}"
+
+        print("✓ A roadmap named kgA634 is listed, selected and removed by its exact name only")
+
+    def test_existing_roadmap_refused_forms_and_other_names(self):
+        """SPEC/COMMANDS.md § Existing Roadmap Name Resolution, criteria 4 to 8:
+        every refused form is refused with exit 6 and the published line,
+        whether or not an entry of that name holds a project.db; a directory
+        without project.db and a hidden directory are not listed; `Q4 Planning`
+        and `con` are listed and selected; `nul` with no entry is not found."""
+        refused_line = ("Error: Roadmap name must not be empty, hidden, or contain path "
+                        "separators, control characters, or invalid UTF-8")
+        # Refused forms the filesystem can hold, each planted with a project.db.
+        planted_refused = [".archive", "q4\x07plan", "q4\x7fplan", "q4\udcffplan"]
+        for name in planted_refused:
+            data_dir = self._plant_roadmap_as(name)
+        for name in ["a/b", "a\\b", ".", ".."] + planted_refused:
+            exit_code, stdout, stderr = self.test.run_cmd(["task", "list", "-r", name], check=False)
+            assert exit_code == 6, f"task list -r {name!r}: exit {exit_code}, want 6; stderr={stderr!r}"
+            assert stderr.splitlines()[0] == refused_line, f"task list -r {name!r}: {stderr!r}"
+            assert stdout == "", f"task list -r {name!r} wrote {stdout!r}"
+
+        self._plant_roadmap_as("Q4 Planning")
+        self._plant_roadmap_as("con")
+        os.mkdir(data_dir / "drafts", 0o700)
+        listed = [entry["name"] for entry in self.test.run_cmd_json(["roadmap", "list"])]
+        assert listed == ["Q4 Planning", "con"], f"roadmap list = {listed!r}"
+
+        for name in ("Q4 Planning", "con"):
+            exit_code, _, stderr = self.test.run_cmd(["task", "list", "-r", name], check=False)
+            assert exit_code == 0, f"task list -r {name!r}: exit {exit_code}; stderr={stderr!r}"
+        for name in ("drafts", "nul"):
+            exit_code, _, stderr = self.test.run_cmd(["task", "list", "-r", name], check=False)
+            assert exit_code == 4, f"task list -r {name!r}: exit {exit_code}, want 4; stderr={stderr!r}"
+            assert stderr.splitlines()[0] == f'Error: resource not found: roadmap "{name}"', stderr
+
+        print("✓ Refused forms exit 6; Q4 Planning and con are served; drafts and nul are not found")
+
     def test_no_roadmap_selected(self):
         """Test operations without selecting roadmap fail appropriately."""
         # Create a roadmap but don't select it

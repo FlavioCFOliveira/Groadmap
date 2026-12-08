@@ -39,7 +39,6 @@ var upstreamIconSHA256 = map[string]string{
 	"layout-dashboard":             "8be5a8c5feb592d921b87a1bd17024e65f57b6de78fe83c5a1af93eaeafa403d",
 	"layout-sidebar-left-collapse": "9c546a639dbfff17ec8f017c32bb3330eba4fdfc4554fdbe2e00c6d10a4261d9",
 	"layout-sidebar-left-expand":   "0354e9ebeb4f875dedf6b5b242790e7bfd2a098eb8008323b82a81f255449ff6",
-	"list":                         "c1565949477ea4fbc1d7ca9c5839720584f25f5a080cc3a20958314a38ddcccf",
 	"map":                          "9906d1550ddd40ec75d282869966c0c5dfa5776f5f17bd99ef486a2f6b2f7329",
 	"map-off":                      "085052e2eb022a9c41ad6bb3c57714611bd16a73ca2118c98cda32a1a79096f2",
 	"message":                      "de96c172cfdd0bf7b7e83759f54dd30acec8b4dd85bd6794c5f917fe91d77143",

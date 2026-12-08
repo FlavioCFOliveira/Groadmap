@@ -5062,9 +5062,20 @@ class TestErrorStringParity:
         self.check("Error: invalid input: unknown flag: -h", ["task", "list", "-r", r, "-h=1"], 2,
                    note="-h=1")
 
-        # COMMANDS.md and HELP.md: `help` is a reserved roadmap name.
-        self.check('Error: validation error: "help": roadmap name is a reserved system name',
-                   ["task", "list", "-r", "help"], 6, note="-r help")
+        # COMMANDS.md § Existing Roadmap Name Resolution: a selector value that
+        # is a refused form -- a hidden name, a separator, a control character,
+        # invalid UTF-8 -- receives the one refused-form line, exit 6, whether
+        # or not an entry of that name exists.
+        for name, note in ((".archive", "-r hidden name"), ("payments/q4", "-r separator"),
+                           ("payments\x07q4", "-r control character"),
+                           ("payments\udcffq4", "-r invalid UTF-8")):
+            self.check("Error: Roadmap name must not be empty, hidden, or contain path separators, "
+                       "control characters, or invalid UTF-8",
+                       ["task", "list", "-r", name], 6, note=note)
+        # The same section and HELP.md § Help tokens: the selector refuses no
+        # reserved name, so `-r help` with no roadmap of that name is not found.
+        self.check('Error: resource not found: roadmap "X"',
+                   ["task", "list", "-r", "help"], 4, subs={"X": "help"}, note="-r help")
 
         # COMMANDS.md § Note on assign and unassign: the template itself.
         self.check("Error: unknown task subcommand: X", ["task", "reassign"], 127,

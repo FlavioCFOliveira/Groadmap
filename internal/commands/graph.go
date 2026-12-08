@@ -260,10 +260,10 @@ func resolveGraphDir(roadmapName string) (string, error) {
 	if valErr != nil {
 		// A classification is stated once, by whoever owns the failure.
 		//
-		// GetRoadmapDir refuses a name through utils.ValidateRoadmapName, and
-		// every branch of that function already carries utils.ErrValidation
-		// together with the sentinel naming WHICH rule the name broke
-		// (reserved, hyphen-leading, too long, bad characters). Restating the
+		// GetRoadmapDir refuses a name through
+		// utils.ValidateExistingRoadmapName, and every branch of that function
+		// already carries utils.ErrValidation together with the sentinel naming
+		// WHICH form the name is (empty, or another refused form). Restating the
 		// classification here therefore added nothing to the chain and cost the
 		// reader a second prefix: `rmp graph execute -r CON`, on the statement
 		// subcommand since withdrawn, rendered
@@ -289,18 +289,21 @@ func resolveGraphDir(roadmapName string) (string, error) {
 		return "", fmt.Errorf("%w: %w", utils.ErrValidation, valErr)
 	}
 
-	// A roadmap home that is a regular file, or any other entry that is
-	// neither a directory nor a symbolic link, is a roadmap that does not
-	// exist, refused here with the same line and at the same point as a name
-	// under which nothing exists (SPEC/GRAPH.md § Error Handling and Exit
-	// Codes, rule 10), so neither subcommand creates or probes anything
-	// beneath it.
-	_, occupied, occErr := utils.RoadmapHomeOccupied(roadmapName)
-	if occErr != nil {
-		return "", occErr
+	// The roadmap must be one the listing of ~/.roadmaps/ holds under exactly
+	// this name. A roadmap home that is a regular file, or any other entry that
+	// is neither a directory nor a symbolic link, a directory without
+	// project.db, and a name that matches a listed roadmap only when letter case
+	// is ignored are each a roadmap that does not exist, refused here with the
+	// same line and at the same point as a name under which nothing exists
+	// (SPEC/GRAPH.md § Error Handling and Exit Codes, rule 10), so neither
+	// subcommand creates or probes anything beneath it. A home that is a
+	// symbolic link is refused by RoadmapExists as SPEC/ARCHITECTURE.md
+	// § Directory Structure, location rule 10, requires.
+	exists, existsErr := utils.RoadmapExists(roadmapName)
+	if existsErr != nil {
+		return "", existsErr
 	}
-	dbPath := filepath.Join(roadmapDir, utils.DBFileName)
-	if _, statErr := os.Stat(dbPath); occupied || os.IsNotExist(statErr) {
+	if !exists {
 		return "", fmt.Errorf("%w: roadmap %q not found", utils.ErrNotFound, roadmapName)
 	}
 

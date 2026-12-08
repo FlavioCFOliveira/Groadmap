@@ -118,16 +118,18 @@ func TestSidebarSectionLabel_UsesTablerSectionTitle(t *testing.T) {
 	if got := strings.Count(sidebar, label); got != 1 {
 		t.Fatalf("the sidebar carries %d copies of %q, want exactly 1:\n%s", got, label, sidebar)
 	}
-	// The label sits directly inside the sidebar's navbar-nav list: the element
-	// that precedes it closes the roadmap-index entry, and the element that
-	// follows it opens the first of the roadmap's own links.
+	// The label sits directly inside the sidebar's navbar-nav list as its first
+	// item: the sidebar carries no roadmap-index entry, so the list's opening tag
+	// precedes the label, and the element that follows it opens the first of the
+	// roadmap's own links (SPEC/WEB.md § UI Framework, rule 14; Acceptance
+	// Criterion 312).
 	list := strings.Index(sidebar, `<ul class="navbar-nav`)
 	at := strings.Index(sidebar, label)
 	if list < 0 || at < list || strings.Contains(sidebar[list:at], "</ul>") {
 		t.Errorf("the section label is not inside the sidebar's <ul class=\"navbar-nav\">:\n%s", sidebar)
 	}
-	if before := strings.TrimSpace(sidebar[:at]); !strings.HasSuffix(before, "</li>") {
-		t.Errorf("the section label is not preceded by the roadmap-index <li>; the markup before it ends %q",
+	if before := strings.TrimSpace(sidebar[:at]); !strings.HasSuffix(before, `<ul class="navbar-nav pt-lg-3">`) {
+		t.Errorf("the section label is not the first item of the sidebar's list; the markup before it ends %q",
 			before[max(0, len(before)-80):])
 	}
 	if after := strings.TrimSpace(sidebar[at+len(label):]); !strings.HasPrefix(after, `<li class="nav-item`) {

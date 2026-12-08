@@ -3037,7 +3037,7 @@ graph subcommand can reach would be incomplete without it.
 |-----------|----------|-----------|
 | No roadmap selected and none provided via `-r` | `utils.ErrNoRoadmap` | 3 |
 | Selected roadmap does not exist, which includes a roadmap home path that is not a directory (see rule 10 below) | `utils.ErrNotFound` | 4 |
-| The roadmap name given to `-r` / `--roadmap` breaks a rule of `COMMANDS.md § Roadmap Name Validation` | `utils.ErrValidation` | 6 |
+| The roadmap name given to `-r` / `--roadmap` is a form `COMMANDS.md § Existing Roadmap Name Resolution` refuses | `utils.ErrValidation` | 6 |
 | No query supplied: `--query` absent and standard input empty, whitespace only, or a terminal; or `--query` present with an empty, whitespace-only, or absent value (see [Cypher Input Source and Precedence](#cypher-input-source-and-precedence)) | `utils.ErrRequired` | 2 |
 | `graph client` receives a positional argument, a bare Cypher query included; it accepts none (see [No Positional Query: A Stray Token Is Refused](#no-positional-query-a-stray-token-is-refused)) | `utils.ErrInvalidInput` | 2 |
 | Query longer than the maximum query length of 1 MiB, from either source (see [Maximum Query Length](#maximum-query-length)) | `utils.ErrValidation` | 6 |
@@ -3072,8 +3072,8 @@ Rules:
    commands for their own reasons (see `ARCHITECTURE.md § Exit Codes`); within the
    graph feature the over-long query is its single cause on a statement. The one
    other cause of exit code 6 on the two graph subcommands is not about a
-   statement at all: a roadmap name that breaks a rule of
-   `COMMANDS.md § Roadmap Name Validation` is refused with exit code 6 by both,
+   statement at all: a roadmap name that is a form
+   `COMMANDS.md § Existing Roadmap Name Resolution` refuses is refused with exit code 6 by both,
    exactly as by every subcommand that takes `-r`, and that section is canonical
    for it. The three refusals that
    precede the engine are all decided by `graph client` before it resolves the
@@ -3223,7 +3223,10 @@ Rules:
     of the later steps of [Server Startup](#server-startup), and `rmp graph client`
     probes no socket beneath it. A symbolic link at that path is not covered by
     this rule: it is refused as `ARCHITECTURE.md § Directory Structure` requires
-    for a roadmap home that is a symbolic link. The definition is the CLI-wide one
+    for a roadmap home that is a symbolic link. The name is matched against the
+    listing of `~/.roadmaps/` byte for byte, letter case significant, so a name that
+    differs from a roadmap's only in letter case is a name under which no entry
+    exists (`COMMANDS.md § Existing Roadmap Name Resolution`). The definition is the CLI-wide one
     of `COMMANDS.md § Roadmap Selection (Always Required)`, which every other
     roadmap-scoped subcommand applies in the same way.
 11. **A recovery that was not clean ends the start with a line of its own.** It
@@ -3638,13 +3641,27 @@ Behaviour:
    a diagnostic that named the path twice and the cause not at all.
 8. **The derived path reaches the bound without an unusual roadmap name.** The
    default path is the home directory, 22 fixed bytes for `/.roadmaps/` and
-   `/graph.sock`, and the roadmap name. A roadmap name may be 50 bytes, so a home
-   directory of 36 bytes puts the derived path one byte over the 107-byte figure
-   Linux and Windows yield, and one of 32 bytes puts it over the 103-byte figure
-   macOS, FreeBSD and OpenBSD yield. It has been reached in practice on a three-character roadmap name under
+   `/graph.sock`, and the roadmap name. A name `roadmap create` accepts may be 50
+   bytes, so a home directory of 36 bytes puts the derived path one byte over the
+   107-byte figure Linux and Windows yield, and one of 32 bytes puts it over the
+   103-byte figure macOS, FreeBSD and OpenBSD yield. It has been reached in practice on a three-character roadmap name under
    a deep home directory, at 139 bytes — 32 over the limit in force there. The
    bound is a live constraint on ordinary installations, and not a limit only a
    deliberately long `--socket` can find.
+
+   **An existing roadmap may carry a longer name.** A roadmap directory made
+   outside the CLI may hold a name longer than 50 bytes, which
+   `COMMANDS.md § Existing Roadmap Name Resolution` accepts with no length limit
+   beyond the filesystem's own. The derived path holds at least the 22 fixed bytes
+   besides the name, whatever the home directory, so a name of 86 bytes or more puts it over the 107-byte figure whatever the home
+   directory, and one of 82 bytes or more over the 103-byte figure. Such a roadmap
+   is listed and served like any other, and its graph is refused exactly as rules
+   5, 6 and 9 fix for any path over the bound, with the same line, the same exit
+   code and the same HTTP status; this section adds no condition for it. The
+   command-line remedy of rule 6 holds for it unchanged, and the web graph data
+   endpoint's only remedy is a shorter home directory or a shorter roadmap name,
+   the second being a rename the operator makes outside `rmp`, which renames no
+   roadmap.
 9. **On a platform with POSIX file modes, `rmp graph serve` also measures the
    transient path it binds, and refuses a target whose transient path exceeds
    the bound.** The server binds first at a path inside its staging directory

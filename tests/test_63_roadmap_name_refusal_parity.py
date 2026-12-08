@@ -30,24 +30,39 @@ in a DIFFERENT family reaching the SAME string, so a per-string gate could not
 see it: `roadmap create con` was correct throughout. What was missing was a
 per-FAMILY comparison, and that is what this module adds.
 
-What is asserted, for each of four invalid names:
+The rule the refusal comes from. A `-r` value selects an EXISTING roadmap, so
+it is judged by the open rule of SPEC/COMMANDS.md § Existing Roadmap Name
+Resolution and not by the creation rule of § Roadmap Name Validation (rmp task
+#680). The open rule refuses a name that is empty, holds `/`, `\\` or NUL, is `.`
+or `..`, begins with `.`, holds a control character, or is not valid UTF-8, and
+every such form other than the empty name receives ONE published line, which
+carries no sentinel. A name the creation rule alone refuses -- `CON`, a name
+with `#`, a 51-character name -- is well formed on this path and, when no
+roadmap of exactly that name exists, is a roadmap that does not exist (exit 4).
 
-  * `roadmap create <name>` supplies the reference line, because that is the
-    invocation SPEC/COMMANDS.md § Roadmap Name Validation documents and the one
-    test_55 already pins to the published string. Nothing here is a second copy
-    of a published literal.
+What is asserted, for each refused form:
+
+  * `roadmap remove <name>` supplies the reference line, because its positional
+    <name> is judged by the same open rule (SPEC/COMMANDS.md § Remove Roadmap),
+    and the reference is required to be the published refused-form line.
   * every other entry point -- the five SQLite-backed families and BOTH `graph`
     subcommands -- must print that line BYTE FOR BYTE and exit with the same
     code.
   * the classification `validation error` appears in each family's line exactly
-    as often as it appears in the reference, so a family may neither double it
-    nor add one where the SPEC publishes none.
+    as often as it appears in the reference -- never, since the published line
+    carries none -- so a family that restates the classification INVENTS a
+    prefix and fails.
   * stdout is empty (SPEC/HELP.md § Stdout silence on failure).
 
-Non-vacuity. The four names are asserted to produce four DISTINCT reference
-lines, at least one carrying the classification and at least one not, and every
-invocation is required to exit 6 -- so a run in which every command happened to
-fail for some unrelated shared reason cannot pass.
+And, for each name the creation rule alone refuses, every entry point exits 4
+with its roadmap-not-found line naming it, with no classification of exit 6 in
+the line, and creates nothing.
+
+Non-vacuity. The refused forms reach the open rule through four different
+conditions (hidden, separator, control character, invalid UTF-8), every
+invocation is required to exit 6 with the published line, and the
+creation-refused names are required to exit 4 -- so a run in which every command
+happened to fail for some unrelated shared reason cannot pass.
 
 The graph half of the table is now TWO subcommands, not five. `rmp graph
 execute` is withdrawn along with the four operation-class subcommands that
@@ -72,8 +87,8 @@ exactly why:
     third subcommand added later fails this module until it is driven too, and a
     subcommand deleted without its driver being removed fails it as well.
 
-Nothing is written by any invocation: the name is invalid, so the refusal
-precedes the graph directory being created, any socket being bound and any store
+Nothing is written by any invocation: the name is refused, or names no roadmap,
+so the refusal precedes the graph directory being created, any socket being bound and any store
 being opened, and the throwaway HOME this module runs under holds no roadmap at
 all.
 """
@@ -97,35 +112,47 @@ EXIT_VALIDATION = 6
 CLASSIFICATION = "validation error"
 
 # The bound on one invocation. Every command here is expected to be refused for
-# its roadmap name and to exit at once. `graph serve` is why the bound is
+# its roadmap name, or as a roadmap that does not exist, and to exit at once. `graph serve` is why the bound is
 # written down: a regression that resolved the name after binding the socket
 # would start a long-lived server, and this turns that into a failed test rather
 # than a hung suite.
 INVOCATION_TIMEOUT_SECONDS = 30.0
 
-# The four names, one per rule utils.ValidateRoadmapName enforces that a `-r`
-# value can actually reach. The fifth rule -- the empty name -- is refused
-# earlier as "no roadmap selected" (exit 3) on every family, so it never reaches
-# the name validator through `-r` and is not a case here.
-#
-# Two of these produce a line carrying the classification and two produce a line
-# the SPEC publishes without one, which is what makes the corpus cover both
-# halves of the defect: the wrap doubled the prefix on the first pair and
-# invented one on the second.
+# The published line every refused form other than the empty name receives
+# (SPEC/COMMANDS.md § Existing Roadmap Name Resolution, "Outcomes on the command
+# line"). It is the reference's required value, so the comparison of each family
+# against the reference is also a comparison against the SPEC.
+REFUSED_FORM_LINE = (
+    "Error: Roadmap name must not be empty, hidden, or contain path separators, "
+    "control characters, or invalid UTF-8"
+)
+
+# SPEC/ARCHITECTURE.md § Exit Codes: a resource that does not exist is 4.
+EXIT_NOT_FOUND = 4
+
+# One refused form per condition of the open rule a `-r` value can reach. The
+# empty name is refused earlier as "no roadmap selected" (exit 3) on every
+# family, so it never reaches the open rule through `-r` and is not a case here.
+# The invalid-UTF-8 name is written with a surrogate escape, which subprocess
+# encodes back to the raw byte 0xFF on the command line.
 INVALID_NAMES = [
-    # Reserved on Windows; checked before the charset rule, so the uppercase
-    # form reaches the reserved branch rather than the regex branch.
+    ("hidden name", ".payments-archive"),
+    ("path separator", "payments/gateway"),
+    ("control character", "payments\x07gateway"),
+    ("invalid UTF-8", "payments\udcffgateway"),
+]
+
+# Names the creation rule refuses and the open rule accepts. With no roadmap of
+# exactly that name, each selects nothing and is not found.
+CREATION_ONLY_REFUSED_NAMES = [
     ("reserved system name", "CON"),
-    # A leading hyphen is refused so a name can never be read as a flag.
-    ("leading hyphen", "-payments"),
-    # '#' is outside ^[a-z0-9_-]+$.
-    ("characters outside the charset", "payments#gateway"),
-    # One character past the 50-character maximum.
-    ("longer than the maximum", "n" * 51),
+    ("characters outside the creation charset", "payments#gateway"),
+    ("longer than the creation maximum", "n" * 51),
+    ("a space and capitals", "Q4 Planning"),
 ]
 
 # The invocation that supplies the reference line for each name.
-REFERENCE = ("roadmap create", lambda name: ["roadmap", "create", name])
+REFERENCE = ("roadmap remove", lambda name: ["roadmap", "remove", name])
 
 # A statement that would succeed against a served roadmap, so that `graph
 # client` is refused for the NAME and for nothing about the Cypher. It never
@@ -215,8 +242,9 @@ class TestRoadmapNameRefusalParity:
         assert code == EXIT_VALIDATION, (
             f"{label} {name!r}: exit={code}, want {EXIT_VALIDATION}; stderr={stderr!r}")
         assert stdout == "", f"{label} {name!r}: stdout must stay empty, got {stdout!r}"
-        assert line.startswith("Error: "), (
-            f"{label} {name!r}: the reference is not an error line: {line!r}")
+        assert line == REFUSED_FORM_LINE, (
+            f"{label} {name!r}: the reference is not the published refused-form "
+            f"line\n     got: {line!r}\n    want: {REFUSED_FORM_LINE!r}")
         return line, code
 
     def test_every_family_renders_the_same_refusal(self):
@@ -254,24 +282,40 @@ class TestRoadmapNameRefusalParity:
                     f"`{REFERENCE[0]}` states it {want_count} time(s)\n"
                     f"    line: {line!r}")
 
-    def test_the_corpus_covers_both_shapes(self):
-        """Non-vacuity: four distinct refusals, both with and without the
-        sentinel, so neither half of the defect can pass unobserved."""
-        lines = []
-        for _note, name in INVALID_NAMES:
+    def test_the_corpus_reaches_every_condition(self):
+        """Non-vacuity: each refused form is refused by every entry point with
+        the published line, which carries no classification, so a family that
+        invents one is observed."""
+        for note, name in INVALID_NAMES:
             line, _code = self.reference_for(name)
-            lines.append(line)
+            assert CLASSIFICATION not in line, (
+                f"the {note} reference carries {CLASSIFICATION!r}, which the "
+                f"published line does not: {line!r}")
+        assert len({note for note, _name in INVALID_NAMES}) == 4, (
+            "the corpus must reach four distinct conditions of the open rule")
 
-        assert len(set(lines)) == len(lines), (
-            f"the four names must produce four distinct refusals; got {lines!r}")
-        with_sentinel = [line for line in lines if CLASSIFICATION in line]
-        without_sentinel = [line for line in lines if CLASSIFICATION not in line]
-        assert with_sentinel, (
-            f"no case carries {CLASSIFICATION!r}, so doubling it could not be "
-            f"observed; got {lines!r}")
-        assert without_sentinel, (
-            f"every case carries {CLASSIFICATION!r}, so inventing one where the "
-            f"SPEC publishes none could not be observed; got {lines!r}")
+    def test_a_creation_only_refused_name_is_not_found(self):
+        """A name only the creation rule refuses is well formed on the open
+        path: every entry point refuses it as a roadmap that does not exist,
+        exit 4, naming it, and creates nothing."""
+        roadmaps_dir = self.test.home_dir / ".roadmaps"
+        before = sorted(os.listdir(roadmaps_dir)) if roadmaps_dir.exists() else []
+        for note, name in CREATION_ONLY_REFUSED_NAMES:
+            for label, build in ENTRY_POINTS + [REFERENCE]:
+                code, stdout, stderr = self.run(build(name))
+                line = error_line(stderr)
+                assert code == EXIT_NOT_FOUND, (
+                    f"{label} {name!r} ({note}): exit={code}, want {EXIT_NOT_FOUND}; "
+                    f"stderr={stderr!r}")
+                assert line.startswith(f'Error: resource not found: roadmap "{name}"'), (
+                    f"{label} {name!r}: want the roadmap-not-found line naming it, "
+                    f"got {line!r}")
+                assert CLASSIFICATION not in line, (
+                    f"{label} {name!r}: the not-found line carries {CLASSIFICATION!r}: {line!r}")
+                assert stdout == "", f"{label} {name!r}: stdout must stay empty, got {stdout!r}"
+        after = sorted(os.listdir(roadmaps_dir)) if roadmaps_dir.exists() else []
+        assert after == before, (
+            f"a not-found invocation changed the set of roadmap homes: {before!r} then {after!r}")
 
     def test_every_graph_subcommand_is_driven(self):
         """The graph half of the table must cover the whole family.

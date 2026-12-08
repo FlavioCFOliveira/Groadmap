@@ -535,7 +535,9 @@ func TestTaskPage_HeaderActiveViewAndWayBack(t *testing.T) {
             <a class="nav-link" href="/roadmaps/payments/tasks" aria-current="page">`) {
 		t.Errorf("the sidebar's Tasks entry is not the active one")
 	}
-	if got := strings.Count(body, " active\""); got != 1 {
+	// Counted in the sidebar alone: the top navbar's roadmap switcher marks the
+	// selected roadmap's item active too, which is a different set of links.
+	if got := strings.Count(regionBetween(t, body, "<aside", "</aside>"), " active\""); got != 1 {
 		t.Errorf("%d sidebar entries are active, want exactly the Tasks entry", got)
 	}
 	if got := strings.Count(body, `aria-current="page"`); got != 1 {
@@ -873,6 +875,8 @@ func TestTaskPage_Layout(t *testing.T) {
 		`<h3 class="card-title">Technical requirements</h3>`,
 		`<h3 class="card-title">Acceptance criteria</h3>`,
 		`<h3 class="card-title">Completion summary</h3>`,
+		`data-role="task-relationships-card"`,
+		`<h3 class="card-title">Relationships</h3>`,
 		`data-role="task-comments-card"`,
 	}
 	last := -1
@@ -911,6 +915,7 @@ type taskPageCounter struct {
 	sprintResolves int
 	sprints        int
 	members        int
+	related        int
 }
 
 func (c *taskPageCounter) GetTask(ctx context.Context, id int) (*models.Task, error) {
@@ -939,14 +944,21 @@ func (c *taskPageCounter) GetSprintTasksFull(ctx context.Context, sprintID int, 
 	return c.DB.GetSprintTasksFull(ctx, sprintID, status, byPriority)
 }
 
-func (c *taskPageCounter) total() int {
-	return c.tasks + c.comments + c.sprintResolves + c.sprints + c.members
+func (c *taskPageCounter) ListRelatedTasks(ctx context.Context, taskID int) ([]db.RelatedTask, error) {
+	c.related++
+	return c.DB.ListRelatedTasks(ctx, taskID)
 }
 
-// TestTaskPage_ReadCostIsFixed is the gate for Acceptance Criterion 226: five
-// reads for a task in a sprint and three for a task in none, the same for a task
-// with no comment and with fifty and for a sprint of one member and of fifty;
-// exactly one comment listing, for this task; and no audit entry.
+func (c *taskPageCounter) total() int {
+	return c.tasks + c.comments + c.sprintResolves + c.sprints + c.members + c.related
+}
+
+// TestTaskPage_ReadCostIsFixed is the gate for Acceptance Criterion 226: six
+// reads for a task in a sprint and four for a task in none, the same for a task
+// with no comment and with fifty, for a sprint of one member and of fifty, and for
+// a task with no related task and with twelve dependencies, twelve dependants, and
+// twelve subtasks; exactly one comment listing, for this task; exactly one
+// related-tasks read; and no audit entry.
 func TestTaskPage_ReadCostIsFixed(t *testing.T) {
 	t.Setenv("HOME", shortHome(t))
 	const name = "payment-read-cost"
@@ -984,6 +996,22 @@ func TestTaskPage_ReadCostIsFixed(t *testing.T) {
 	if err := database.AddTasksToSprint(context.Background(), crowdedSprint, members); err != nil {
 		t.Fatalf("membership: %v", err)
 	}
+	// A task with twelve dependencies, twelve dependants, and twelve subtasks.
+	linked := mk("Migrate the payout scheduler to the new ledger")
+	for i := 0; i < 12; i++ {
+		dependency := mk(fmt.Sprintf("Freeze the legacy payout table, shard %d", i+1))
+		dependant := mk(fmt.Sprintf("Switch the payout report %d to the new ledger", i+1))
+		for _, dep := range [][2]int{{linked, dependency}, {dependant, linked}} {
+			if err := database.AddTaskDependencyWithAudit(context.Background(), dep[0], dep[1]); err != nil {
+				t.Fatalf("adding dependency %v: %v", dep, err)
+			}
+		}
+		sub := seededTask(now, fmt.Sprintf("Port payout job %d to the new scheduler", i+1))
+		sub.ParentTaskID = &linked
+		if _, err := seedTask(database, sub); err != nil {
+			t.Fatalf("creating subtask: %v", err)
+		}
+	}
 	var auditBefore int
 	if err := database.QueryRow(`SELECT COUNT(*) FROM audit`).Scan(&auditBefore); err != nil {
 		t.Fatalf("counting audit rows: %v", err)
@@ -995,10 +1023,11 @@ func TestTaskPage_ReadCostIsFixed(t *testing.T) {
 		id    int
 		want  int
 	}{
-		{"a task in no sprint with no comment", quiet, 3},
-		{"a task in no sprint with fifty comments", chatty, 3},
-		{"a task in a sprint of one member", solo, 5},
-		{"a task in a sprint of fifty members", crowded, 5},
+		{"a task in no sprint with no comment and no related task", quiet, 4},
+		{"a task in no sprint with fifty comments", chatty, 4},
+		{"a task in a sprint of one member", solo, 6},
+		{"a task in a sprint of fifty members", crowded, 6},
+		{"a task with twelve dependencies, dependants, and subtasks", linked, 4},
 	} {
 		ro, oerr := db.OpenReadOnly(name)
 		if oerr != nil {
@@ -1012,8 +1041,9 @@ func TestTaskPage_ReadCostIsFixed(t *testing.T) {
 		if src.total() != c.want {
 			t.Errorf("%s: %d reads, want %d", c.label, src.total(), c.want)
 		}
-		if src.tasks != 1 || src.comments != 1 || src.sprintResolves != 1 {
-			t.Errorf("%s: task=%d comments=%d resolves=%d, want 1 each", c.label, src.tasks, src.comments, src.sprintResolves)
+		if src.tasks != 1 || src.comments != 1 || src.sprintResolves != 1 || src.related != 1 {
+			t.Errorf("%s: task=%d comments=%d resolves=%d related=%d, want 1 each",
+				c.label, src.tasks, src.comments, src.sprintResolves, src.related)
 		}
 		if len(src.commentTaskIDs) != 1 || src.commentTaskIDs[0] != c.id {
 			t.Errorf("%s: the comment listing was issued for %v, want only task #%d", c.label, src.commentTaskIDs, c.id)
@@ -1022,7 +1052,7 @@ func TestTaskPage_ReadCostIsFixed(t *testing.T) {
 
 	// Serving the pages through the handler writes no audit entry.
 	mux := buildMux()
-	for _, id := range []int{quiet, chatty, solo, crowded} {
+	for _, id := range []int{quiet, chatty, solo, crowded, linked} {
 		servePage(t, mux, "/roadmaps/"+name+"/tasks/"+itoa(id))
 	}
 	ro, err := db.OpenReadOnly(name)
@@ -1043,8 +1073,8 @@ func TestTaskPage_ReadCostIsFixed(t *testing.T) {
 
 // TestTaskPage_StacksOnANarrowViewport pins the markup Acceptance Criterion 227
 // depends on: below the lg breakpoint both columns are col-12, so they stack in
-// document order — Sprint card, Details card, the four field cards, the Comments
-// card — each spanning the page body; the page carries no inline style; the back
+// document order — Sprint card, Details card, the four field cards, the
+// Relationships card, the Comments card — each spanning the page body; the page carries no inline style; the back
 // link is a Tabler button, and the sprint link is padded, so both present a
 // touch target larger than their text; and a rendered table sits in the
 // Markdown container whose stylesheet scrolls it inside its own box.
@@ -1136,9 +1166,9 @@ func TestTaskPage_DetailsGridColumnsAndWholeHashes(t *testing.T) {
 // ==================== AC 229: VISIBLE KEYBOARD FOCUS ====================
 
 // TestFocusVisible_BackLinksAndSidebarLinks pins UI Framework rule 21 in the
-// stylesheet and the markup (Acceptance Criterion 229): one rule gives the header
-// back link and every sidebar nav-link a solid 2px outline in #dce1e7 on
-// :focus-visible only; a focused back link keeps its resting colours, so the
+// stylesheet and the markup (Acceptance Criteria 229 and 323): one rule gives the
+// header back link, every sidebar nav-link, and the top navbar's roadmap switcher
+// toggle a solid 2px outline in #dce1e7 on :focus-visible only; a focused back link keeps its resting colours, so the
 // outline stands against the dark page (11.5:1 against #262626, computed below);
 // the selectors are the ones the task page's and the sprint page's markup
 // actually carry. The outline in a real browser, its contrast against the
@@ -1147,7 +1177,7 @@ func TestTaskPage_DetailsGridColumnsAndWholeHashes(t *testing.T) {
 func TestFocusVisible_BackLinksAndSidebarLinks(t *testing.T) {
 	css := stripSpace(embeddedSheet(t, "static/style.css"))
 	for _, want := range []string{
-		".page-headera.btn:focus-visible,.navbar-vertical.nav-link:focus-visible{outline:2pxsolid#dce1e7;outline-offset:2px;}",
+		".page-headera.btn:focus-visible,.navbar-vertical.nav-link:focus-visible,header.navbar.btn:focus-visible{outline:2pxsolid#dce1e7;outline-offset:2px;}",
 		".page-headera.btn:focus-visible{--tblr-btn-hover-color:var(--tblr-btn-color);--tblr-btn-hover-bg:var(--tblr-btn-bg);--tblr-btn-hover-border-color:var(--tblr-btn-border-color);}",
 	} {
 		if !strings.Contains(css, want) {
@@ -1178,10 +1208,20 @@ func TestFocusVisible_BackLinksAndSidebarLinks(t *testing.T) {
 			t.Errorf("%s: the back link is not the a.btn the focus rule selects", path)
 		}
 		sidebar := regionBetween(t, body, `<aside class="navbar navbar-vertical`, "</aside>")
-		// The roadmap index entry and the roadmap's five views (Acceptance
-		// Criterion 266).
-		if got := strings.Count(sidebar, `class="nav-link"`); got != 6 {
-			t.Errorf("%s: %d sidebar nav-links, want 6", path, got)
+		// The roadmap's five views, and no roadmap-index entry (Acceptance
+		// Criteria 266 and 312).
+		if got := strings.Count(sidebar, `class="nav-link"`); got != 5 {
+			t.Errorf("%s: %d sidebar nav-links, want 5", path, got)
+		}
+		// The switcher's toggle is the top navbar's one btn, the element the
+		// header.navbar .btn:focus-visible selector reaches, and the navbar holds
+		// no nav-link (Acceptance Criterion 313).
+		navbar := regionBetween(t, body, `<header class="navbar d-print-none">`, "</header>")
+		if got := strings.Count(navbar, `class="btn `); got != 1 || !strings.Contains(navbar, `class="btn dropdown-toggle mw-100"`) {
+			t.Errorf("%s: %d btn elements in the top navbar, want the roadmap switcher toggle alone", path, got)
+		}
+		if strings.Contains(navbar, "nav-link") {
+			t.Errorf("%s: the top navbar carries a nav-link", path)
 		}
 		if strings.Contains(body, "style=") {
 			t.Errorf("%s carries an inline style attribute", path)

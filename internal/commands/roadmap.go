@@ -104,11 +104,11 @@ Output: empty (exit 0 on success).
 // roadmapList lists all roadmaps.
 //
 // The enumeration is utils.ListRoadmapEntries, the one rule the CLI and the web
-// interface share: an immediate subdirectory of ~/.roadmaps/ whose name
-// satisfies every roadmap name rule and that holds a project.db. Every other
-// entry — a directory whose name no command could select among them — is
-// skipped silently (SPEC/COMMANDS.md § List Roadmaps; SPEC/ARCHITECTURE.md
-// § Directory Structure, location rule 9).
+// interface share: an immediate subdirectory of ~/.roadmaps/ whose name is not a
+// form the open rule refuses and that holds a project.db, listed under its name
+// exactly as the directory holds it. Every other entry is skipped silently
+// (SPEC/COMMANDS.md § List Roadmaps; SPEC/ARCHITECTURE.md § Directory Structure,
+// location rule 9).
 //
 // args are the tokens written after the subcommand name. This command reads
 // the data directory rather than one roadmap's database, so it takes neither
@@ -174,7 +174,7 @@ func roadmapCreate(args []string) error {
 	// Check if exists. This is the refusal of the sequential case; the claim
 	// on the name that decides a concurrent one is CreateRoadmapDatabase's own,
 	// and it refuses a loser with the same line.
-	exists, err := utils.RoadmapExists(name)
+	exists, err := utils.RoadmapDatabasePresent(name)
 	if err != nil {
 		return err
 	}
@@ -204,8 +204,11 @@ func roadmapRemove(args []string) error {
 
 	name := args[0]
 
-	// Validate name
-	if err := utils.ValidateRoadmapName(name); err != nil {
+	// <name> selects an existing roadmap, so it is judged by the open rule and
+	// not by the creation rule: a roadmap whose name `roadmap create` would
+	// refuse is removed by its exact name (SPEC/COMMANDS.md § Remove Roadmap;
+	// § Existing Roadmap Name Resolution).
+	if err := utils.ValidateExistingRoadmapName(name); err != nil {
 		return err
 	}
 
@@ -215,8 +218,10 @@ func roadmapRemove(args []string) error {
 		return err
 	}
 
-	// Check if exists. A regular file at the roadmap home is not a roadmap, so
-	// it is refused as one that does not exist and nothing is removed
+	// Check if exists, against the listing of the data directory and byte for
+	// byte. A regular file at the roadmap home is not a roadmap, and neither is a
+	// name that matches a listed roadmap only when letter case is ignored, so each
+	// is refused as one that does not exist and nothing is removed
 	// (SPEC/COMMANDS.md § Remove Roadmap).
 	exists, err := utils.RoadmapExists(name)
 	if err != nil {
@@ -363,7 +368,9 @@ func printRoadmapHelp() {
 
 Aliases: road.
 
-Roadmap names must match the regex ^[a-z0-9_-]+$ and not exceed 50 characters.
+New roadmap names (roadmap create) must match the regex ^[a-z0-9_-]+$ and not
+exceed 50 characters. An existing roadmap is selected by the exact name of its
+directory under ~/.roadmaps/, whatever that name is.
 Each roadmap lives in its own home directory ~/.roadmaps/<name>/ (mode 0700),
 with the SQLite database at ~/.roadmaps/<name>/project.db (mode 0600).
 

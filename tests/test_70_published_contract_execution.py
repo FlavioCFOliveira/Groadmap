@@ -1981,13 +1981,13 @@ RESIDUE_DRIVERS = {
         ["backlog", "show-next", "-r", FIXTURE_ROADMAP, "5", "surplus"]),
     ("audit history", 2): _driver_plain(["audit", "history", "-r", FIXTURE_ROADMAP]),
     ("stats", 2): _driver_plain(["stats", "-r", FIXTURE_ROADMAP, "--zzz-unknown"]),
-    # The one cause of exit 6 on these four subcommands: a roadmap name that
-    # breaks a rule of SPEC/COMMANDS.md § Roadmap Name Validation, judged where
-    # the roadmap is resolved (rmp task 493).
-    ("stats", 6): _driver_plain(["stats", "-r", "con"]),
-    ("graph serve", 6): _driver_plain(["graph", "serve", "-r", "con"]),
-    ("task comment-remove", 6): _driver_plain(["task", "comment-remove", "-r", "con", "1"]),
-    ("sprint comment-remove", 6): _driver_plain(["sprint", "comment-remove", "-r", "con", "1"]),
+    # The one cause of exit 6 on these four subcommands: a roadmap name that is
+    # a form SPEC/COMMANDS.md § Existing Roadmap Name Resolution refuses -- here
+    # a hidden name -- judged where the roadmap is resolved (rmp tasks 493, 680).
+    ("stats", 6): _driver_plain(["stats", "-r", ".archive"]),
+    ("graph serve", 6): _driver_plain(["graph", "serve", "-r", ".archive"]),
+    ("task comment-remove", 6): _driver_plain(["task", "comment-remove", "-r", ".archive", "1"]),
+    ("sprint comment-remove", 6): _driver_plain(["sprint", "comment-remove", "-r", ".archive", "1"]),
     ("graph serve", 2): _driver_plain(["graph", "serve", "-r", FIXTURE_ROADMAP, "--zzz"]),
     ("web", 2): _driver_plain(["web", "--zzz-unknown"]),
     ("web", 6): _driver_plain(["web", "--port", "70000"]),
@@ -1995,7 +1995,7 @@ RESIDUE_DRIVERS = {
     ("roadmap create", 1): _driver_occupied_roadmap_home,
     ("roadmap remove", 1): _driver_unopenable_graph_lock,
     ("roadmap create", 6): _driver_plain(["roadmap", "create", "My Project!"]),
-    ("roadmap remove", 6): _driver_plain(["roadmap", "remove", "My Project!"]),
+    ("roadmap remove", 6): _driver_plain(["roadmap", "remove", "my/project"]),
     ("sprint create", 6): _driver_plain(
         ["sprint", "create", "-r", FIXTURE_ROADMAP, "-t", "T",
          "-d", "Deliver the range refusal.", "--max-tasks", "0"]),

@@ -183,26 +183,33 @@ func handleFallback(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 }
 
-// resolveRoadmap validates the {name} path parameter and confirms the
-// roadmap exists, WITHOUT touching the filesystem for an invalid name. It
-// returns the validated name and true on success. On failure it has already
-// written a 404 response and returns false: a name that fails the
-// roadmap-name rules (the path-traversal guard) and a syntactically valid
-// but non-existent roadmap both map to 404 (SPEC/WEB.md § Routes and Pages,
-// path-parameter rules 1 and 2).
+// resolveRoadmap judges the {name} path parameter by the open rule and confirms
+// the roadmap exists, WITHOUT touching the filesystem for a refused name. It
+// returns the name and true on success. On failure it has already written a 404
+// response and returns false: a refused form (the path-traversal guard) and a
+// name that matches no roadmap in the listing of ~/.roadmaps/ both map to 404
+// (SPEC/WEB.md § Routes and Pages, path-parameter rules 1 and 2;
+// SPEC/COMMANDS.md § Existing Roadmap Name Resolution).
+//
+// The router hands the segment over percent-decoded: the mux matches the
+// escaped path segment by segment and PathValue unescapes the matched segment,
+// so /roadmaps/Q4%20Planning yields `Q4 Planning`, and %2F, %2E%2E, %00 or %FF
+// yield a name holding `/`, the name `..`, NUL, or invalid UTF-8 — each of
+// which the open rule refuses here.
 func resolveRoadmap(w http.ResponseWriter, r *http.Request) (string, bool) {
 	name := r.PathValue("name")
 
-	// Validate BEFORE building any filesystem path. A crafted name (e.g.
-	// "../etc") fails this check and is rejected without a filesystem touch.
-	if err := utils.ValidateRoadmapName(name); err != nil {
+	// Judge BEFORE building any filesystem path. A crafted name (e.g. "..",
+	// "a/b") is refused without a filesystem touch.
+	if err := utils.ValidateExistingRoadmapName(name); err != nil {
 		http.NotFound(w, r)
 		return "", false
 	}
 
 	exists, err := utils.RoadmapExists(name)
 	if err != nil {
-		// An I/O error while stat-ing the (now validated) path is an
+		// An I/O error while listing the data directory or stat-ing the
+		// roadmap's project.db, or a roadmap home that is a symbolic link, is an
 		// internal read error, not a not-found. It is the one case in which a
 		// roadmap that cannot be resolved is logged: the 404 branches below are
 		// ordinary navigation outcomes and stay silent
