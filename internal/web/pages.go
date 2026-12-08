@@ -38,13 +38,93 @@ const (
 // and the roadmap sprint page — and makes the head partial link the vendored
 // Tabler vendors stylesheet, which carries Tabler's ApexCharts styling, after the
 // Tabler stylesheet (SPEC/WEB.md § Dashboard Chart Library, rules 2 and 3).
+//
+// Switcher is the menu of the top navbar's roadmap switcher: one item per
+// roadmap, in the roadmap index order, built by switcherItems from the roadmap
+// list the page read for this request (SPEC/WEB.md § UI Framework, rule 19).
 type chrome struct {
 	Title    string
 	Roadmap  string
 	Active   string
 	Heading  pageHeading
+	Switcher []switcherItem
 	Markdown bool
 	Charts   bool
+}
+
+// switcherItem is one roadmap in the menu of the top navbar's roadmap switcher.
+// Name is the roadmap's name, Href the switch target switcherItems computed for
+// it, and Active marks the roadmap whose data the page shows; on the roadmap
+// index page no item is active. Name and Href are rendered through
+// html/template, Name as text and Href as a URL attribute value (SPEC/WEB.md
+// § UI Framework, rule 19).
+type switcherItem struct {
+	Name   string
+	Href   string
+	Active bool
+}
+
+// switcherItems builds the roadmap switcher's menu for a page: one item per
+// name, in the order given, which is the order the roadmap index lists the
+// roadmaps. selected is the roadmap the page belongs to, empty on the roadmap
+// index page, and its item alone is marked active. section is the page's chrome
+// Active value, and it alone decides every item's href (SPEC/WEB.md § UI
+// Framework, rule 19, Switch target):
+//
+//   - the roadmap index ("roadmaps") and the dashboard ("dashboard") lead to
+//     /roadmaps/{target};
+//   - the sprints, tasks, audit, and graph views lead to the same view of
+//     {target}, /roadmaps/{target}/{view}.
+//
+// A sprint's own page and a task's own page carry the Active value of their
+// parent list ("sprints" and "tasks"), so they lead to that list: a record
+// identifier belongs to its own roadmap and names nothing in another. The href
+// is built from the path alone, so it never carries the current request's query
+// string or fragment. The names are roadmap names discovery has already
+// validated against SPEC/COMMANDS.md § Roadmap Name Validation, so they hold no
+// character that is special in a URL path.
+func switcherItems(names []string, selected, section string) []switcherItem {
+	suffix := switchTargetSuffix(section)
+	items := make([]switcherItem, len(names))
+	for i, name := range names {
+		items[i] = switcherItem{
+			Name:   name,
+			Href:   "/roadmaps/" + name + suffix,
+			Active: selected != "" && name == selected,
+		}
+	}
+	return items
+}
+
+// switchTargetSuffix returns the path segment that follows /roadmaps/{target}
+// in the switch target of a page whose chrome Active value is section. The
+// dashboard and the roadmap index lead to the roadmap's landing page, which has
+// no suffix; so does any other value, the landing page being the one view every
+// roadmap is guaranteed to have (SPEC/WEB.md § UI Framework, rule 19).
+func switchTargetSuffix(section string) string {
+	switch section {
+	case "sprints", "tasks", "audit", "graph":
+		return "/" + section
+	default:
+		return ""
+	}
+}
+
+// readSwitcher reads the roadmap list for the roadmap switcher of a page
+// belonging to the roadmap selected, and builds its menu. The list is read
+// afresh on every call, so a roadmap created or removed while the server runs
+// shows on the next page load. When the list cannot be read the request is
+// answered as the roadmap index answers the same failure — HTTP 500 with the
+// opaque body and one ERROR record — and ok is false: the page is never
+// rendered with an empty or partial switcher (SPEC/WEB.md § UI Framework,
+// rule 19; § What Is Logged).
+func readSwitcher(w http.ResponseWriter, r *http.Request, selected, section string) (items []switcherItem, ok bool) {
+	names, err := loadRoadmapNames()
+	if err != nil {
+		failServer(w, r, "roadmap list read failed", err, slog.String("roadmap", selected))
+		return nil, false
+	}
+	return switcherItems(names, selected, section), true
 }
 
 // titleSeparator joins the segments of a page's document title: one space,
@@ -127,8 +207,8 @@ type pageHeading struct {
 // indexView is the view model for the roadmap index page. Roadmaps is the
 // discovered roadmap list (empty renders the Tabler empty state).
 type indexView struct {
-	Chrome   chrome
 	Roadmaps []string
+	Chrome   chrome
 }
 
 // graphPageView is the view model for the knowledge-graph page shell. Name
@@ -149,6 +229,8 @@ func handleIndex(w http.ResponseWriter, r *http.Request) {
 		failServer(w, r, "roadmap list read failed", err)
 		return
 	}
+	// The one roadmap list read feeds both the page's own list and the roadmap
+	// switcher, which on this page belongs to no roadmap and marks none.
 	renderHTML(w, r, "index.html", indexView{
 		Chrome: chrome{
 			Title:  documentTitle("", "Roadmaps", serverHostname),
@@ -158,6 +240,7 @@ func handleIndex(w http.ResponseWriter, r *http.Request) {
 				Lead:     "Read-only view of the roadmaps under",
 				LeadCode: "~/.roadmaps/",
 			},
+			Switcher: switcherItems(names, "", "roadmaps"),
 		},
 		Roadmaps: names,
 	})
@@ -184,12 +267,17 @@ func handleDashboard(w http.ResponseWriter, r *http.Request) {
 		failServer(w, r, "dashboard load failed", err, slog.String("roadmap", name))
 		return
 	}
+	switcher, ok := readSwitcher(w, r, name, "dashboard")
+	if !ok {
+		return
+	}
 	data.Chrome = chrome{
-		Title:   documentTitle(name, "Dashboard", serverHostname),
-		Roadmap: name,
-		Active:  "dashboard",
-		Heading: pageHeading{Title: "Dashboard"},
-		Charts:  true,
+		Title:    documentTitle(name, "Dashboard", serverHostname),
+		Roadmap:  name,
+		Active:   "dashboard",
+		Heading:  pageHeading{Title: "Dashboard"},
+		Charts:   true,
+		Switcher: switcher,
 	}
 	renderHTML(w, r, "dashboard.html", data)
 }
@@ -215,12 +303,17 @@ func handleSprints(w http.ResponseWriter, r *http.Request) {
 		failServer(w, r, "sprints page load failed", err, slog.String("roadmap", name))
 		return
 	}
+	switcher, ok := readSwitcher(w, r, name, "sprints")
+	if !ok {
+		return
+	}
 	data.Chrome = chrome{
 		Title:    documentTitle(name, "Sprints", serverHostname),
 		Roadmap:  name,
 		Active:   "sprints",
 		Heading:  pageHeading{Title: "Sprints"},
 		Markdown: true,
+		Switcher: switcher,
 	}
 	renderHTML(w, r, "sprints.html", data)
 }
@@ -258,11 +351,16 @@ func handleTasks(w http.ResponseWriter, r *http.Request) {
 		failServer(w, r, "task list load failed", err, slog.String("roadmap", name))
 		return
 	}
+	switcher, ok := readSwitcher(w, r, name, "tasks")
+	if !ok {
+		return
+	}
 	data.Chrome = chrome{
-		Title:   documentTitle(name, "Tasks", serverHostname),
-		Roadmap: name,
-		Active:  "tasks",
-		Heading: pageHeading{Title: "Tasks"},
+		Title:    documentTitle(name, "Tasks", serverHostname),
+		Roadmap:  name,
+		Active:   "tasks",
+		Heading:  pageHeading{Title: "Tasks"},
+		Switcher: switcher,
 	}
 	if req.explicit {
 		if cookie := filterCookie(data.query.cookieValue()); cookie != nil {
@@ -311,6 +409,10 @@ func handleTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	switcher, ok := readSwitcher(w, r, name, "tasks")
+	if !ok {
+		return
+	}
 	// The second hierarchical page header: the page presents an individual
 	// record, so its pretitle is the task's id followed by the task's status
 	// badge, and its title is the task's title alone. The page belongs to the
@@ -327,6 +429,7 @@ func handleTask(w http.ResponseWriter, r *http.Request) {
 			BadgeClass: taskStatusBadge(data.Task.Status),
 		},
 		Markdown: true,
+		Switcher: switcher,
 	}
 	renderHTML(w, r, "task.html", data)
 }
@@ -366,11 +469,16 @@ func handleAudit(w http.ResponseWriter, r *http.Request) {
 			slog.String("roadmap", name), slog.Int("page", requestedPage))
 		return
 	}
+	switcher, ok := readSwitcher(w, r, name, "audit")
+	if !ok {
+		return
+	}
 	data.Chrome = chrome{
-		Title:   documentTitle(name, "Audit", serverHostname),
-		Roadmap: name,
-		Active:  "audit",
-		Heading: pageHeading{Title: "Audit"},
+		Title:    documentTitle(name, "Audit", serverHostname),
+		Roadmap:  name,
+		Active:   "audit",
+		Heading:  pageHeading{Title: "Audit"},
+		Switcher: switcher,
 	}
 	renderHTML(w, r, "audit.html", data)
 }
@@ -412,6 +520,10 @@ func handleSprint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	switcher, ok := readSwitcher(w, r, name, "sprints")
+	if !ok {
+		return
+	}
 	// The one hierarchical page header: it presents an individual record, not a
 	// view of the roadmap, so it alone carries a pretitle, and that pretitle is
 	// the sprint's id followed by the sprint's status badge; the title is the
@@ -431,7 +543,8 @@ func handleSprint(w http.ResponseWriter, r *http.Request) {
 		// The Sprint progress card's gauge is drawn with ApexCharts, styled by
 		// the Tabler vendors stylesheet (SPEC/WEB.md § Sprint Detail
 		// Sub-Template, rule 7, Page script).
-		Charts: true,
+		Charts:   true,
+		Switcher: switcher,
 	}
 	renderHTML(w, r, "sprint.html", data)
 }
@@ -446,12 +559,17 @@ func handleGraphPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	switcher, ok := readSwitcher(w, r, name, "graph")
+	if !ok {
+		return
+	}
 	renderHTML(w, r, "graph.html", graphPageView{
 		Chrome: chrome{
-			Title:   documentTitle(name, "Knowledge graph", serverHostname),
-			Roadmap: name,
-			Active:  "graph",
-			Heading: pageHeading{Title: "Knowledge graph"},
+			Title:    documentTitle(name, "Knowledge graph", serverHostname),
+			Roadmap:  name,
+			Active:   "graph",
+			Heading:  pageHeading{Title: "Knowledge graph"},
+			Switcher: switcher,
 		},
 		Name: name,
 	})

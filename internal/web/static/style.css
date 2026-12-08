@@ -41,8 +41,8 @@
    Criterion 2.4.7, Focus Visible; Acceptance Criterion 93). */
 .task-card:focus-visible { outline: 2px solid #dce1e7; outline-offset: -2px; }
 
-/* ---- Keyboard focus on the header back links and the sidebar links
-   (SPEC/WEB.md § UI Framework, rule 21) ----
+/* ---- Keyboard focus on the header back links, the sidebar links, and the
+   roadmap switcher's toggle (SPEC/WEB.md § UI Framework, rule 21) ----
    The vendored focus ring of a button and of a nav-link is a translucent
    primary outline, which on the dark theme does not reach the 3:1 contrast WCAG
    2.2 Success Criterion 1.4.11 asks of a state indicator. These rules replace it,
@@ -51,10 +51,13 @@
    button backgrounds. A pointer focus does not match :focus-visible and shows
    none. The colour is one fixed light grey, #dce1e7: the interface has the dark
    theme only (UI Framework, rule 2), so no light-theme variant is needed.
+   The switcher's toggle is the top navbar's one nav-link, and `header.navbar`
+   names that navbar alone: the sidebar is an <aside>.
    The selectors outrank the vendored `.btn:focus-visible` and
    `.nav-link:focus-visible`, so no !important is needed. */
 .page-header a.btn:focus-visible,
-.navbar-vertical .nav-link:focus-visible {
+.navbar-vertical .nav-link:focus-visible,
+header.navbar .nav-link:focus-visible {
   outline: 2px solid #dce1e7;
   outline-offset: 2px;
 }

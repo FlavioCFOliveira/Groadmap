@@ -6484,19 +6484,19 @@ class TestWebInterface:
             ), f"page {path} is not in the dark theme (no data-bs-theme=\"dark\" on <html>)"
 
     def test_every_page_renders_admin_shell(self):
-        """AC30/AC31: every page renders the Tabler admin-shell.
+        """AC30/AC31/AC324: every page renders the Tabler admin-shell.
 
-        The shell is a vertical navigation sidebar (listing Roadmaps and,
-        within a roadmap, that roadmap's views), a page wrapper, a page
-        header, and the top navbar. The navbar-toggler + collapse markup is
-        what Tabler's JS turns into an off-canvas hamburger menu on small
-        viewports (AC31), so its presence is the structural proof of the
-        responsive sidebar.
+        The shell is a vertical navigation sidebar (within a roadmap, listing
+        that roadmap's views), a page wrapper, a page header, and the top
+        navbar holding the roadmap switcher. On a roadmap-scoped page the
+        navbar-toggler + collapse markup is what Tabler's JS turns into an
+        off-canvas hamburger menu on small viewports (AC31), so its presence is
+        the structural proof of the responsive sidebar; the roadmap index
+        page's sidebar holds the brand alone and offers no such menu (AC324).
 
-        What the top navbar CARRIES is roadmap-dependent — the selected
-        roadmap's name, and nothing at all on the roadmap index page — so it
-        is covered by test_top_navbar_names_the_selected_roadmap rather than
-        by this sweep, which asserts only what every page shares.
+        What the switcher CARRIES is page-dependent, so it is covered by
+        test_top_navbar_names_the_selected_roadmap and the
+        test_roadmap_switcher_* scenarios rather than by this sweep.
         """
         proc, port = self._start(["--port", "0"])
         for path in ("/", f"/roadmaps/{ROADMAP}", f"/roadmaps/{ROADMAP}/tasks", f"/roadmaps/{ROADMAP}/audit", f"/roadmaps/{ROADMAP}/graph"):
@@ -6505,11 +6505,15 @@ class TestWebInterface:
                 "navbar-vertical",   # vertical sidebar
                 "page-wrapper",      # content wrapper
                 "page-header",       # per-page header
-                "navbar-toggler",    # hamburger / off-canvas toggle
-                "Roadmaps",          # always-present sidebar link
                 '<header class="navbar d-print-none">',  # top navbar
+                'data-role="roadmap-switcher"',          # the switcher it holds
             ):
                 assert marker in body, f"page {path} missing admin-shell marker {marker!r}"
+            for marker in ("navbar-toggler", 'id="sidebar-menu"'):  # hamburger / off-canvas toggle
+                if path == "/":
+                    assert marker not in body, f"the roadmap index page carries {marker!r}; its sidebar holds the brand alone"
+                else:
+                    assert marker in body, f"page {path} missing admin-shell marker {marker!r}"
 
     @staticmethod
     def _top_navbar(path, body):
@@ -6647,18 +6651,20 @@ class TestWebInterface:
             )
 
     def test_top_navbar_names_the_selected_roadmap(self):
-        """AC108: the top navbar names the roadmap the page belongs to.
+        """AC108: the top navbar's roadmap switcher names the page's roadmap.
 
-        Every roadmap-scoped page shows that roadmap's name in the navbar,
-        prominently (the Tabler `h3` type utility) and standing alone, with no
-        glyph beside it; the roadmap index page belongs to no roadmap and
-        renders the region empty. No page's navbar carries the badge that used to
-        declare the interface read-only: that the server never writes is
-        covered by the 405 and no-write-affordance scenarios, not by a label.
+        Every roadmap-scoped page's switcher toggle reads the visually hidden
+        "Current roadmap: " prefix and then that roadmap's name, at the
+        nav-link size and with no glyph beside it; the roadmap index page
+        belongs to no roadmap and its toggle reads "Select roadmap". No page's
+        navbar carries the badge that used to declare the interface read-only:
+        that the server never writes is covered by the 405 and
+        no-write-affordance scenarios, not by a label.
         """
         proc, port = self._start(["--port", "0"])
 
-        named = f'<span class="h3 mb-0 text-truncate" data-role="active-roadmap">{ROADMAP}</span>'
+        named = ('<span class="visually-hidden">Current roadmap: </span>'
+                 f'<span class="text-truncate" data-role="active-roadmap">{ROADMAP}</span>')
         for path in (
             f"/roadmaps/{ROADMAP}",
             f"/roadmaps/{ROADMAP}/tasks",
@@ -6666,20 +6672,17 @@ class TestWebInterface:
             f"/roadmaps/{ROADMAP}/graph",
         ):
             _, _, body = self._req(port, path)
-            navbar = self._top_navbar(path, body)
-            assert named in navbar, f"page {path}: top navbar does not name its roadmap; navbar={navbar!r}"
-            assert "<i " not in navbar and "<svg" not in navbar, (
-                f"page {path}: top navbar carries an icon beside the roadmap name; "
-                f"the name stands alone; navbar={navbar!r}"
+            toggle = self._switcher_toggle(path, body)
+            assert toggle.strip() == named, f"page {path}: the switcher toggle does not name its roadmap; toggle={toggle!r}"
+            assert "<i " not in toggle and "<svg" not in toggle and not re.search(r'class="[^"]*\bh\d', toggle), (
+                f"page {path}: the switcher toggle carries an icon or a type utility; toggle={toggle!r}"
             )
 
         _, _, index_body = self._req(port, "/")
-        index_navbar = self._top_navbar("/", index_body)
-        for unwanted in ('data-role="active-roadmap"', ROADMAP, "<span", "<i ", "<svg"):
-            assert unwanted not in index_navbar, (
-                f"the roadmap index page belongs to no roadmap, so its top navbar must render "
-                f"empty, but it carries {unwanted!r}; navbar={index_navbar!r}"
-            )
+        index_toggle = self._switcher_toggle("/", index_body)
+        assert index_toggle.strip() == '<span class="text-truncate" data-role="active-roadmap">Select roadmap</span>', (
+            f"the roadmap index page belongs to no roadmap, so its switcher reads Select roadmap; toggle={index_toggle!r}"
+        )
 
         for path in ("/", f"/roadmaps/{ROADMAP}", f"/roadmaps/{ROADMAP}/tasks", f"/roadmaps/{ROADMAP}/audit", f"/roadmaps/{ROADMAP}/graph"):
             _, _, body = self._req(port, path)
@@ -6687,8 +6690,214 @@ class TestWebInterface:
             for gone in ("Read-only", "read-only", "icon-tabler-lock", "badge"):
                 assert gone not in navbar, (
                     f"page {path}: top navbar carries {gone!r}; the read-only indicator was "
-                    f"replaced by the selected roadmap's name; navbar={navbar!r}"
+                    f"replaced by the roadmap switcher; navbar={navbar!r}"
                 )
+
+    # ====================================================================
+    # AC312-AC324: the roadmap switcher in the top navbar
+    # ====================================================================
+
+    SWITCHER_ROADMAPS = ("checkout-platform", "groadmap", ROADMAP)
+
+    def _switcher_toggle(self, path, body):
+        """Return the content of the roadmap switcher's toggle button."""
+        navbar = self._top_navbar(path, body)
+        opening = 'data-role="roadmap-switcher">'
+        start = navbar.find(opening)
+        assert start >= 0, f"page {path}: the top navbar holds no roadmap switcher; navbar={navbar!r}"
+        rest = navbar[start + len(opening):]
+        end = rest.find("</button>")
+        assert end >= 0, f"page {path}: the switcher toggle is never closed"
+        return rest[:end]
+
+    def _switcher_menu(self, path, body):
+        """Return the content of the roadmap switcher's dropdown menu."""
+        navbar = self._top_navbar(path, body)
+        opening = '<div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable">'
+        start = navbar.find(opening)
+        assert start >= 0, f"page {path}: the switcher has no menu; navbar={navbar!r}"
+        rest = navbar[start + len(opening):]
+        end = rest.find("</div>")
+        assert end >= 0, f"page {path}: the switcher menu is never closed"
+        return rest[:end]
+
+    def _switcher_items(self, path, body):
+        """Parse the menu's <a> items into (class, href, current, text) tuples."""
+        menu = self._switcher_menu(path, body)
+        items = [
+            (cls, href, bool(current), html_lib.unescape(text))
+            for cls, href, current, text in re.findall(
+                r'<a class="([^"]*)" href="([^"]*)"( aria-current="true")?>([^<]*)</a>', menu)
+        ]
+        assert menu.count("<a ") == len(items), f"page {path}: an <a> in the menu escaped the item pattern; menu={menu!r}"
+        return items
+
+    def _seed_switcher_roadmaps(self):
+        """Build the fixture of AC314 beside ROADMAP: two more roadmaps, a
+        directory holding no project.db, and one whose name fails the roadmap
+        name validation. Returns the eight pages of AC312 mapped to the path
+        that follows /roadmaps/<target> in their switch target."""
+        self._run(["roadmap", "create", "checkout-platform"])
+        self._run(["roadmap", "create", "groadmap"])
+        data_dir = Path(self.home) / ".roadmaps"
+        (data_dir / "archive").mkdir()
+        invalid = data_dir / "Quarterly Plans"
+        invalid.mkdir()
+        (invalid / "project.db").write_bytes(b"")
+        listed = [r["name"] if isinstance(r, dict) else r for r in json.loads(self._run(["roadmap", "list"])[1])]
+        assert listed == list(self.SWITCHER_ROADMAPS), f"precondition: rmp roadmap list = {listed!r}"
+        base = f"/roadmaps/{ROADMAP}"
+        return {
+            "/": "",
+            base: "",
+            f"{base}/sprints": "/sprints",
+            f"{base}/sprints/{self.open_sid}": "/sprints",
+            f"{base}/tasks": "/tasks",
+            f"{base}/tasks/{self.open_task_ids[0]}": "/tasks",
+            f"{base}/audit": "/audit",
+            f"{base}/graph": "/graph",
+        }
+
+    def test_roadmap_switcher_markup_order_and_selection(self):
+        """AC312-AC316: on each of the eight pages the switcher has the markup
+        of rule 19, lists every roadmap in the index order and nothing else,
+        marks the page's roadmap alone (none on the index), and the sidebar
+        lists no roadmaps."""
+        pages = self._seed_switcher_roadmaps()
+        proc, port = self._start(["--port", "0"])
+        _, _, index = self._req(port, "/")
+        index_order = re.findall(r'<a [^>]*href="/roadmaps/([a-z0-9_-]+)"', index.split('<div class="page-body">', 1)[1])
+        index_order = list(dict.fromkeys(index_order))
+        assert index_order == list(self.SWITCHER_ROADMAPS), f"precondition: the index lists {index_order!r}"
+
+        button = ('<button type="button" class="nav-link dropdown-toggle min-w-0" data-bs-toggle="dropdown" '
+                  'aria-expanded="false" data-role="roadmap-switcher">')
+        for path in pages:
+            status, _, body = self._req(port, path)
+            assert status == 200, f"GET {path}: {status}"
+            navbar = self._top_navbar(path, body)
+            container = navbar.split('<div class="container-xl">', 1)[1].strip()
+            assert container.startswith('<div class="navbar-nav flex-row ms-auto min-w-0">'), (path, container[:120])
+            assert navbar.count('<div class="nav-item dropdown min-w-0">') == 1, path
+            assert button in navbar, f"page {path}: the switcher toggle markup differs; navbar={navbar!r}"
+            assert navbar.index(button) < navbar.index('<div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable">'), path
+            assert self._switcher_menu(path, body).strip().startswith('<span class="dropdown-header">Roadmaps</span>'), path
+            for gone in ("dropdown-menu-arrow", "overflow-hidden", "navbar-expand", "style=", "<script", "<svg"):
+                assert gone not in navbar, f"page {path}: the top navbar carries {gone!r}"
+
+            items = self._switcher_items(path, body)
+            assert [text for _, _, _, text in items] == list(self.SWITCHER_ROADMAPS), (path, items)
+            menu = self._switcher_menu(path, body)
+            assert "archive" not in menu and "Quarterly" not in menu, f"page {path}: a skipped directory is listed"
+            for cls, _, current, text in items:
+                selected = path != "/" and text == ROADMAP
+                want = "dropdown-item text-wrap text-break" + (" active" if selected else "")
+                assert cls == want, f"page {path}: item {text!r} class {cls!r}, want {want!r}"
+                assert current == selected, f"page {path}: item {text!r} aria-current={current}, want {selected}"
+            if path == "/":
+                assert "aria-current" not in menu and "visually-hidden" not in self._switcher_toggle(path, body), path
+
+            aside = body[body.index("<aside"):body.index("</aside>")]
+            assert aside.count('href="/"') == 1 and ">Roadmaps<" not in aside, (
+                f"page {path}: the sidebar lists the roadmaps or links to / beyond its brand"
+            )
+            if path != "/":
+                listing = aside.split('<ul class="navbar-nav pt-lg-3">', 1)[1].split("</ul>", 1)[0].strip()
+                assert listing.startswith(f'<li class="nav-section-title">{ROADMAP}</li>'), (path, listing[:120])
+                assert listing.count('<li class="nav-item') == 5, path
+                positions = [listing.index(f">{view}<") for view in ("Dashboard", "Sprints", "Tasks", "Audit", "Graph")]
+                assert positions == sorted(positions), f"page {path}: the sidebar views are out of order"
+
+    def test_roadmap_switcher_switch_targets(self):
+        """AC317-AC320: each item leads to the same view of its own roadmap,
+        a record page to the parent list, the index to the dashboard, and no
+        href carries the query string, a fragment, or a record identifier."""
+        pages = self._seed_switcher_roadmaps()
+        base = f"/roadmaps/{ROADMAP}"
+        pages[f"{base}/tasks?q=signing&status=DOING&type=BUG&page=2&size=50"] = "/tasks"
+        pages[f"{base}/audit?page=3"] = "/audit"
+        proc, port = self._start(["--port", "0"])
+        for path, suffix in pages.items():
+            status, _, body = self._req(port, path)
+            assert status == 200, f"GET {path}: {status}"
+            items = self._switcher_items(path, body)
+            assert len(items) == len(self.SWITCHER_ROADMAPS), (path, items)
+            for _, href, _, text in items:
+                assert href == f"/roadmaps/{text}{suffix}", f"page {path}: item {text!r} leads to {href!r}"
+                assert "?" not in href and "#" not in href, f"page {path}: item {text!r} carries a query or fragment"
+                assert f"/sprints/{self.open_sid}" not in href and f"/tasks/{self.open_task_ids[0]}" not in href, (path, href)
+
+    def test_roadmap_switcher_with_no_roadmap(self):
+        """AC321: with no roadmap the index answers 200, its switcher reads
+        Select roadmap, and the menu says No roadmaps with no link."""
+        empty_home = tempfile.mkdtemp(prefix="rmp-web-switcher-empty-")
+        self._extra_homes.append(empty_home)
+        proc, port = self._start(["--port", "0"], home=empty_home)
+        status, _, body = self._req(port, "/")
+        assert status == 200, status
+        assert self._switcher_toggle("/", body).strip() == (
+            '<span class="text-truncate" data-role="active-roadmap">Select roadmap</span>')
+        menu = " ".join(self._switcher_menu("/", body).split())
+        assert menu == ('<span class="dropdown-header">Roadmaps</span> '
+                        '<span class="dropdown-item disabled">No roadmaps</span>'), menu
+
+    def test_roadmap_switcher_reads_the_list_on_every_page_load(self):
+        """AC322: a roadmap created or removed while the server runs shows in,
+        or leaves, the next page's switcher; a roadmap list that cannot be
+        read answers the page and the index HTTP 500 with the opaque body and
+        exactly one ERROR record each."""
+        self._seed_switcher_roadmaps()
+        proc, port = self._start(["--port", "0"])
+        path = f"/roadmaps/{ROADMAP}/tasks"
+
+        def listed():
+            status, _, body = self._req(port, path)
+            assert status == 200, f"GET {path}: {status}"
+            return [text for _, _, _, text in self._switcher_items(path, body)]
+
+        assert "billing" not in listed()
+        self._run(["roadmap", "create", "billing"])
+        assert listed() == ["billing", *self.SWITCHER_ROADMAPS], "the created roadmap is not listed on the next load"
+        self._run(["roadmap", "remove", "billing"])
+        assert listed() == list(self.SWITCHER_ROADMAPS), "the removed roadmap is still listed on the next load"
+
+        data_dir = Path(self.home) / ".roadmaps"
+        before = len(self._log_records(self._drain(proc.err_file)))
+        os.chmod(data_dir, 0o100)
+        try:
+            for target in (path, "/"):
+                status, _, body = self._req(port, target)
+                assert status == 500, f"GET {target} with an unlistable data directory: {status}"
+                assert body == "internal server error\n", f"GET {target}: body {body!r} is not the opaque body"
+                records = self._log_records(self._drain(proc.err_file))[before:]
+                errors = [r for r in records if r["level"] == "ERROR"]
+                assert len(records) == 1 and len(errors) == 1, (
+                    f"GET {target}: exactly one ERROR record expected; got {[r['raw'] for r in records]}"
+                )
+                assert f"path={target}" in errors[0]["raw"] and "status=500" in errors[0]["raw"], errors[0]["raw"]
+                before += 1
+        finally:
+            os.chmod(data_dir, 0o700)
+
+    def test_roadmap_index_sidebar_holds_the_brand_alone(self):
+        """AC324 (and AC75): the index page's sidebar holds the brand alone,
+        while every roadmap-scoped page keeps the one toggler and the labelled
+        collapse inside the <aside>."""
+        pages = self._seed_switcher_roadmaps()
+        proc, port = self._start(["--port", "0"])
+        _, _, index = self._req(port, "/")
+        aside = index[index.index("<aside"):index.index("</aside>")]
+        assert aside.count('class="navbar-brand') == 1 and 'href="/"' in aside, aside
+        for gone in ("navbar-toggler", 'id="sidebar-menu"', "navbar-collapse", "<nav", '<ul class="navbar-nav', "<button"):
+            assert gone not in aside, f"the index sidebar carries {gone!r}; it holds the brand alone"
+        for path in pages:
+            if path == "/":
+                continue
+            _, _, body = self._req(port, path)
+            aside = body[body.index("<aside"):body.index("</aside>")]
+            assert body.count('data-bs-target="#sidebar-menu"') == 1 and 'data-bs-target="#sidebar-menu"' in aside, path
+            assert '<nav class="collapse navbar-collapse" id="sidebar-menu" aria-label="Sidebar">' in aside, path
+            assert body.count('class="navbar-brand') == 1, path
 
     def test_roadmap_pages_link_sprints_tasks_graph_in_sidebar(self):
         """A roadmap's pages surface its five views in the sidebar, each

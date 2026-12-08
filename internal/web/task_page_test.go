@@ -535,7 +535,9 @@ func TestTaskPage_HeaderActiveViewAndWayBack(t *testing.T) {
             <a class="nav-link" href="/roadmaps/payments/tasks" aria-current="page">`) {
 		t.Errorf("the sidebar's Tasks entry is not the active one")
 	}
-	if got := strings.Count(body, " active\""); got != 1 {
+	// Counted in the sidebar alone: the top navbar's roadmap switcher marks the
+	// selected roadmap's item active too, which is a different set of links.
+	if got := strings.Count(regionBetween(t, body, "<aside", "</aside>"), " active\""); got != 1 {
 		t.Errorf("%d sidebar entries are active, want exactly the Tasks entry", got)
 	}
 	if got := strings.Count(body, `aria-current="page"`); got != 1 {
@@ -1164,9 +1166,9 @@ func TestTaskPage_DetailsGridColumnsAndWholeHashes(t *testing.T) {
 // ==================== AC 229: VISIBLE KEYBOARD FOCUS ====================
 
 // TestFocusVisible_BackLinksAndSidebarLinks pins UI Framework rule 21 in the
-// stylesheet and the markup (Acceptance Criterion 229): one rule gives the header
-// back link and every sidebar nav-link a solid 2px outline in #dce1e7 on
-// :focus-visible only; a focused back link keeps its resting colours, so the
+// stylesheet and the markup (Acceptance Criteria 229 and 323): one rule gives the
+// header back link, every sidebar nav-link, and the top navbar's roadmap switcher
+// toggle a solid 2px outline in #dce1e7 on :focus-visible only; a focused back link keeps its resting colours, so the
 // outline stands against the dark page (11.5:1 against #262626, computed below);
 // the selectors are the ones the task page's and the sprint page's markup
 // actually carry. The outline in a real browser, its contrast against the
@@ -1175,7 +1177,7 @@ func TestTaskPage_DetailsGridColumnsAndWholeHashes(t *testing.T) {
 func TestFocusVisible_BackLinksAndSidebarLinks(t *testing.T) {
 	css := stripSpace(embeddedSheet(t, "static/style.css"))
 	for _, want := range []string{
-		".page-headera.btn:focus-visible,.navbar-vertical.nav-link:focus-visible{outline:2pxsolid#dce1e7;outline-offset:2px;}",
+		".page-headera.btn:focus-visible,.navbar-vertical.nav-link:focus-visible,header.navbar.nav-link:focus-visible{outline:2pxsolid#dce1e7;outline-offset:2px;}",
 		".page-headera.btn:focus-visible{--tblr-btn-hover-color:var(--tblr-btn-color);--tblr-btn-hover-bg:var(--tblr-btn-bg);--tblr-btn-hover-border-color:var(--tblr-btn-border-color);}",
 	} {
 		if !strings.Contains(css, want) {
@@ -1206,10 +1208,16 @@ func TestFocusVisible_BackLinksAndSidebarLinks(t *testing.T) {
 			t.Errorf("%s: the back link is not the a.btn the focus rule selects", path)
 		}
 		sidebar := regionBetween(t, body, `<aside class="navbar navbar-vertical`, "</aside>")
-		// The roadmap index entry and the roadmap's five views (Acceptance
-		// Criterion 266).
-		if got := strings.Count(sidebar, `class="nav-link"`); got != 6 {
-			t.Errorf("%s: %d sidebar nav-links, want 6", path, got)
+		// The roadmap's five views, and no roadmap-index entry (Acceptance
+		// Criteria 266 and 312).
+		if got := strings.Count(sidebar, `class="nav-link"`); got != 5 {
+			t.Errorf("%s: %d sidebar nav-links, want 5", path, got)
+		}
+		// The switcher's toggle is the top navbar's one nav-link, the element the
+		// header.navbar .nav-link:focus-visible selector reaches.
+		navbar := regionBetween(t, body, `<header class="navbar d-print-none">`, "</header>")
+		if got := strings.Count(navbar, `class="nav-link dropdown-toggle min-w-0"`); got != 1 {
+			t.Errorf("%s: %d roadmap switcher toggles in the top navbar, want 1", path, got)
 		}
 		if strings.Contains(body, "style=") {
 			t.Errorf("%s carries an inline style attribute", path)

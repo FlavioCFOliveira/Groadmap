@@ -251,10 +251,10 @@ func asGraphUnavailable(err error) (*graphUnavailableError, bool) {
 // Acceptance Criteria 8/12/38).
 type sprintsData struct {
 	Name            string
-	Chrome          chrome
 	SprintsUpcoming []sprintView
 	SprintsCurrent  []sprintView
 	SprintsClosed   []sprintView
+	Chrome          chrome
 }
 
 // taskView pairs one task with its comment count. It is the context the card of
@@ -300,9 +300,9 @@ const auditPageSize = 100
 // ellipsis).
 type auditData struct {
 	Name       string
-	Chrome     chrome
 	Entries    []models.AuditEntry
 	PageItems  []pageItem
+	Chrome     chrome
 	Page       int
 	TotalPages int
 	PrevPage   int
@@ -786,12 +786,21 @@ type sprintSource interface {
 	taskCommentCounter
 }
 
+// listRoadmaps is the roadmap discovery loadRoadmapNames reads through:
+// utils.ListRoadmaps in production. Tests replace it to make the list read fail
+// on a roadmap-scoped page while that roadmap's existence check still succeeds,
+// a combination no file mode produces for the superuser; the package runs no
+// test with t.Parallel, so the swap is unsynchronised.
+var listRoadmaps = utils.ListRoadmaps
+
 // loadRoadmapNames returns the names of all roadmaps under ~/.roadmaps/,
 // using the same discovery rule the CLI uses (immediate subdirectories with
 // a project.db). An empty result is not an error: the index renders an
-// empty state.
+// empty state, and the roadmap switcher a "No roadmaps" line. The roadmap
+// index and the roadmap switcher of every page read it once per request
+// (SPEC/WEB.md § UI Framework, rule 19).
 func loadRoadmapNames() ([]string, error) {
-	return utils.ListRoadmaps()
+	return listRoadmaps()
 }
 
 // loadSprints reads a roadmap's sprints read-only for the sprints landing page.

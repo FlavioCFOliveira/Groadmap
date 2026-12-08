@@ -93,14 +93,16 @@ on disk (see
 The interface is built on the Tabler admin-dashboard framework and presents a
 Tabler admin-shell layout in Tabler's dark theme across every page: a
 navigation sidebar, a top navbar, page headers, and Tabler cards, tables, and
-badges. The sidebar lists the roadmaps and, within a roadmap, links to that
+badges. Within a roadmap, the sidebar links to that
 roadmap's Dashboard, Sprints, Tasks, Audit, and Graph views, in that order: the
 Dashboard link points to the roadmap's landing page at `/roadmaps/{name}`, the
 Sprints link points to `/roadmaps/{name}/sprints`, the Tasks link points to
 `/roadmaps/{name}/tasks`, the Audit link points to `/roadmaps/{name}/audit`, and
 the Graph link points to `/roadmaps/{name}/graph`;
 the sidebar highlights whichever of these views is active, and a task's own page
-counts as the Tasks view. Tabler and its assets
+counts as the Tasks view. The sidebar brand leads to the roadmap index, and the
+top navbar of every page holds a roadmap switcher, a dropdown listing every
+roadmap whose items lead to the corresponding view of the roadmap chosen. Tabler and its assets
 are vendored
 and served locally, never from a content delivery network or any remote origin
 (see [Frontend and Embedded Assets](#frontend-and-embedded-assets) and
@@ -365,12 +367,14 @@ displays all of the task's fields (see [Roadmap Task Page](#roadmap-task-page)).
     (see [Responsive and Mobile-First Design](#responsive-and-mobile-first-design)).
 17. **Tabler admin-shell layout in the dark theme.** The interface presents a
     Tabler admin-shell layout in Tabler's dark theme across every page: a
-    navigation sidebar (listing the roadmaps and, within a roadmap, that
+    navigation sidebar (listing, within a roadmap, that
     roadmap's Dashboard, Sprints, Tasks, Audit, and Graph views, in that order,
     resolving to `/roadmaps/{name}`, `/roadmaps/{name}/sprints`,
     `/roadmaps/{name}/tasks`, `/roadmaps/{name}/audit`, and
     `/roadmaps/{name}/graph` respectively and
-    highlighting the active view), a top navbar naming the selected roadmap, page
+    highlighting the active view, with the sidebar brand leading to the roadmap
+    index), a top navbar holding the roadmap switcher, which names the selected
+    roadmap and lists every roadmap (see [UI Framework](#ui-framework), rule 19), page
     headers, and Tabler cards, tables, and badges. The interface is built on the vendored Tabler framework;
     on small viewports the navigation sidebar collapses to an off-canvas
     (hamburger) menu. Wherever the sidebar is shown beside the content, the
@@ -6211,7 +6215,8 @@ timestamp references this section and does not restate it.
     roadmap's own links, which is how Tabler's own sidebar menu renders a section
     label. No divider precedes it: Tabler's section title separates the section
     by its own top margin, so the sidebar carries no `dropdown-divider` and no
-    other horizontal rule between the roadmap-index entry and the label. The vendored
+    other horizontal rule before the label, which is the first item of the
+    sidebar's `<ul class="navbar-nav">`. The vendored
     distribution styles `.navbar-nav .nav-section-title` inside a vertical navbar
     — small, uppercase, letter-spaced, and muted — and gives it the same
     horizontal padding it gives the sidebar's `nav-link` elements, so the label
@@ -6302,15 +6307,28 @@ timestamp references this section and does not restate it.
     (hamburger) behaviour specified in
     [Responsive and Mobile-First Design](#responsive-and-mobile-first-design) is
     unchanged, with a single control driving it.
+
+    **The roadmap index page is the one exception.** The sidebar's menu lists
+    only the views of a roadmap (rule 19), and `/` belongs to no roadmap, so on
+    the roadmap index page the menu would be empty and the toggler would open
+    nothing. On that page the sidebar `<aside>` holds the sidebar brand of rule 11
+    and nothing else: it renders no `navbar-toggler` and no `#sidebar-menu`
+    collapse, and therefore no `<nav aria-label="Sidebar">` landmark. The brand is
+    shown at every viewport width, and the page offers no off-canvas menu. Every
+    roadmap-scoped page renders the toggler and the collapse exactly as this rule
+    states.
 14. **`aria-current` on the active navigation link.** Tabler marks the active entry
     of its vertical navbar with the `active` class on the `<li class="nav-item">`,
     and marks the active link of its navigation examples with `aria-current="page"`
     on the `<a class="nav-link">`. The templates MUST do both wherever they
     highlight the active view: the `<li>` carries `active` and the `<a>` inside it
-    carries `aria-current="page"`. This applies to the sidebar's roadmap-index entry
-    and to the active view among a roadmap's Dashboard, Sprints, Tasks, Audit, and
-    Graph links (see rule 1), so the active view reaches assistive technology and is not
-    conveyed by colour alone.
+    carries `aria-current="page"`. This applies to the active view among a
+    roadmap's Dashboard, Sprints, Tasks, Audit, and Graph links (see rule 1), so
+    the active view reaches assistive technology and is not conveyed by colour
+    alone. The sidebar carries no roadmap-index entry: the sidebar brand is the
+    way to the roadmap index, and on the roadmap index page the sidebar holds no
+    link but the brand (rule 13). The roadmap switcher's active item marks the selected roadmap, not the
+    page, and carries `aria-current="true"` instead (rule 19).
 15. **Pagination is wrapped in a labelled `nav`.** Tabler emits its pagination
     component inside a `<nav>` element carrying a descriptive `aria-label`, which is
     also how Bootstrap, the framework Tabler is built on (see rule 1), specifies
@@ -6371,38 +6389,153 @@ timestamp references this section and does not restate it.
     distribution governs: the templates MUST NOT render the page body as
     `<main class="page-body">`, and MUST NOT place the page header outside the
     `<main>`.
-19. **The top navbar names the selected roadmap.** The shell's top navbar carries
-    one thing: the name of the roadmap whose data the current page shows. Every
-    page but the roadmap index is scoped to a single roadmap — its dashboard, its
-    sprints, one of those sprints, its tasks, one of those tasks, its audit log, or its knowledge
-    graph — and the name
-    is what tells one roadmap's pages from another's at a glance. The sidebar's own
-    per-roadmap section label collapses out of sight behind the off-canvas menu on
-    a small viewport (rule 5), so the top navbar is the one region that names the
-    selected roadmap at every viewport width.
+19. **The top navbar holds the roadmap switcher.** The shell's top navbar
+    carries one thing on every page, the roadmap index included: the roadmap
+    switcher, a Tabler dropdown that names the roadmap whose data the current page
+    shows and lists every roadmap, each item leading to the corresponding view
+    of that roadmap (see **Switch target** below). Every page but the roadmap index is scoped to a single roadmap — its
+    dashboard, its sprints, one of those sprints, its tasks, one of those tasks,
+    its audit log, or its knowledge graph — and the name is what tells one
+    roadmap's pages from another's at a glance. The sidebar's own per-roadmap
+    section label collapses out of sight behind the off-canvas menu on a small
+    viewport (rule 5), so the top navbar is the one region that names the selected
+    roadmap at every viewport width. The sidebar carries no entry listing the
+    roadmaps: the sidebar brand, a link to `/`, is the way to the roadmap index
+    (rules 11 and 14).
 
-    The name is rendered prominently and with vendored Tabler classes only: the
-    name alone, carrying Tabler's `h3` type utility, inside the
-    `navbar-nav flex-row` / `nav-item` idiom Tabler uses for the top navbar's own
-    content. Because the top `<header>` carries no `navbar-expand-*` class (rule 12),
-    the vendored `.navbar-nav` rule lays the list out as a column, and the
-    `flex-row` utility is what keeps it a row. **No glyph precedes it.** An icon here would be the same on every
-    page of every roadmap, so it would distinguish nothing, while the sidebar
-    already gives each of the roadmap's views its own distinguishing glyph; a
-    roadmap is identified by its name, which is what the URL, the sidebar label,
-    and the document title all use (see [Document Title](#document-title)). A long name is truncated with Tabler's `text-truncate`
-    rather than wrapped or allowed to overflow, so the navbar keeps its height and
-    the page never scrolls horizontally because of it (see
-    [Responsive and Mobile-First Design](#responsive-and-mobile-first-design)). The
-    name shown is the validated roadmap segment of the request path — the same
-    value that selected the database (see [Routes and Pages](#routes-and-pages)) —
-    rendered through `html/template` as text, so it is escaped exactly like every
-    other value the interface shows.
+    **Markup.** The switcher is the last child of the top navbar's `container-xl`
+    (rule 17) and sits at its right edge. It follows the language selector of
+    Tabler's own top navbar (`shared/components/navbar/NavbarSideLanguage.astro`),
+    within the `navbar-nav flex-row` / `nav-item` idiom Tabler uses for the top
+    navbar's content. Because the top `<header>` carries no `navbar-expand-*`
+    class (rule 12), the vendored `.navbar-nav` rule lays the list out as a
+    column, and the `flex-row` utility is what keeps it a row. The markup is
+    exactly:
 
-    **The roadmap index page names no roadmap.** `/` lists the roadmaps and belongs
-    to none of them, so its top navbar renders nothing at all: no name and no
-    placeholder text. The region is simply empty, exactly as the sidebar's
-    per-roadmap section is absent on that page.
+    ```html
+    <div class="navbar-nav flex-row ms-auto min-w-0">
+      <div class="nav-item dropdown min-w-0">
+        <button type="button" class="nav-link dropdown-toggle min-w-0" data-bs-toggle="dropdown" aria-expanded="false" data-role="roadmap-switcher">
+          <span class="visually-hidden">Current roadmap: </span><span class="text-truncate" data-role="active-roadmap">NAME</span>
+        </button>
+        <div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable">
+          <span class="dropdown-header">Roadmaps</span>
+          <a class="dropdown-item text-wrap text-break" href="TARGET">NAME</a>
+        </div>
+      </div>
+    </div>
+    ```
+
+    - **The toggle.** On a roadmap-scoped page the toggle holds the visually
+      hidden prefix `Current roadmap: ` followed by the
+      `<span class="text-truncate" data-role="active-roadmap">` holding the
+      selected roadmap's name, so assistive technology announces the control as
+      `Current roadmap: <name>`. On the roadmap index page, which belongs to no
+      roadmap, the toggle holds no visually hidden prefix, and its
+      `data-role="active-roadmap"` span holds the text `Select roadmap`. The name
+      shown is the validated roadmap segment of the request path — the same value
+      that selected the database (see [Routes and Pages](#routes-and-pages)) —
+      rendered through `html/template` as text, so it is escaped exactly like
+      every other value the interface shows. The toggle text is set at the
+      `nav-link` size: it carries no `h3` or other type utility. **No glyph
+      precedes it.** An icon here would be the same on every page of every
+      roadmap, so it would distinguish nothing, while the sidebar already gives
+      each of the roadmap's views its own distinguishing glyph; a roadmap is
+      identified by its name, which is what the URL, the sidebar label, and the
+      document title all use (see [Document Title](#document-title)). The caret
+      the vendored `dropdown-toggle` class draws is the only mark beside the
+      text. A long name is truncated by `text-truncate` rather than wrapped or
+      allowed to overflow: the `min-w-0` utility on the switcher's three
+      enclosing elements lets them shrink below the width of the name, so the
+      navbar keeps its height and the page never scrolls horizontally because of
+      it (see
+      [Responsive and Mobile-First Design](#responsive-and-mobile-first-design)).
+    - **The menu.** The menu holds, first, the
+      `<span class="dropdown-header">Roadmaps</span>` header, and then one
+      `<a class="dropdown-item text-wrap text-break">` per roadmap, whose text is
+      the roadmap's name, escaped as above, and whose `href` is the switch target
+      below. A long name wraps inside its item and breaks where it must, so no
+      item widens the menu beyond the viewport. The items list every roadmap
+      discovered under `~/.roadmaps/`, by the discovery rule of
+      [Roadmap Index Page](#roadmap-index-page), in the same order as the roadmap
+      index page lists them. On a roadmap-scoped page the item of the selected
+      roadmap carries the `active` class and `aria-current="true"`, and no other
+      item carries either; on the roadmap index page no item carries either.
+      `aria-current="true"` marks the current item of a set, which is what the
+      selected roadmap is: the item does not necessarily lead to the page being
+      shown (rule 14 reserves `aria-current="page"` for that). `dropdown-menu-end`
+      aligns the menu's right edge with the toggle's, so the menu opens inward
+      from the navbar's right edge, and `dropdown-menu-scrollable` caps the
+      menu's height at the vendored `--tblr-dropdown-scrollable-height` and
+      scrolls a list longer than that.
+    - **No roadmap.** When no roadmap exists, which only the roadmap index page
+      can show, the menu holds the header followed by exactly one non-interactive
+      line, `<span class="dropdown-item disabled">No roadmaps</span>`, and no
+      `<a>` element. The vendored `.dropdown-item.disabled` rule mutes it and
+      removes it from pointer interaction, and, not being a link or a button, it
+      takes no keyboard focus.
+    - **Recorded deviations from the upstream model.** The upstream language
+      selector's toggle is an `<a href="#">`; the switcher's toggle is a
+      `<button type="button">`, because it opens a menu and navigates nowhere. The
+      upstream menu carries `dropdown-menu-arrow`; the switcher's menu MUST NOT,
+      because the arrow is drawn outside the menu's box and
+      `dropdown-menu-scrollable` clips it. The upstream toggle hides the selector
+      below the `md` breakpoint; the switcher is shown at every viewport width.
+    - **Nothing clips the menu.** The top `<header>` stays
+      `<header class="navbar d-print-none">` and gains no `navbar-expand-*`
+      class, which would hide the vertical sidebar (rule 12). No element that
+      encloses the switcher carries `overflow-hidden` or any other rule that
+      clips its overflow, because the open menu extends below the navbar and such
+      a rule would clip it.
+
+    **Behaviour.** The switcher is driven by the Bootstrap dropdown data API
+    alone, through its `data-bs-toggle="dropdown"` attribute, in the vendored
+    `/static/vendor/tabler/tabler.min.js` every page already loads. It adds no
+    script file, no inline script, no `style` attribute, and no
+    Content-Security-Policy change (see [Security Headers](#security-headers)),
+    and every class it uses is one the vendored distribution ships (rule 10). Its
+    keyboard behaviour is Bootstrap's: Enter or Space on the toggle opens the
+    menu, ArrowDown and ArrowUp move the focus among its items, Escape closes the
+    menu and returns the focus to the toggle, and Enter on a focused item follows
+    its link. The toggle shows the focus indicator of rule 21. Selecting an item
+    is an ordinary link navigation: the server renders the destination page, and
+    no script carries any state across.
+
+    **Switch target.** The server computes each item's `href` from the page
+    being rendered and the item's roadmap, `{target}`, as the table below fixes.
+    The target keeps the current view where that view exists in every roadmap; a
+    sprint or a task identifier belongs to its own roadmap and names nothing in
+    another, so a record page leads to the parent list of its view instead. The
+    query string and the fragment of the current request are never carried over:
+    no `href` contains a `?` or a `#`. The selected roadmap's own item follows the
+    same mapping, so on a record page it leads to that roadmap's parent list.
+
+    | Page being rendered | `href` of the item of roadmap `{target}` |
+    |---|---|
+    | Roadmap Index (`/`) | `/roadmaps/{target}` |
+    | Roadmap Dashboard (`/roadmaps/{name}`) | `/roadmaps/{target}` |
+    | Roadmap Sprints (`/roadmaps/{name}/sprints`) | `/roadmaps/{target}/sprints` |
+    | Roadmap Sprint (`/roadmaps/{name}/sprints/{id}`) | `/roadmaps/{target}/sprints` |
+    | Roadmap Tasks (`/roadmaps/{name}/tasks`) | `/roadmaps/{target}/tasks` |
+    | Roadmap Task (`/roadmaps/{name}/tasks/{id}`) | `/roadmaps/{target}/tasks` |
+    | Roadmap Audit Log (`/roadmaps/{name}/audit`) | `/roadmaps/{target}/audit` |
+    | Roadmap Knowledge-Graph (`/roadmaps/{name}/graph`) | `/roadmaps/{target}/graph` |
+
+    `{target}` is the roadmap's name as discovered, which the discovery rule has
+    already validated against `COMMANDS.md § Roadmap Name Validation`, and it is
+    written into the `href` through `html/template`. No error response renders
+    the shell — each is answered with the plain body its own rule fixes — so the
+    switcher appears on the eight pages of the table and nowhere else.
+
+    **The roadmap list is read per request.** Each page reads the roadmap list
+    afresh when it is rendered, through the same discovery the roadmap index page
+    uses, so a roadmap created or removed while the server runs appears in, or
+    disappears from, the switcher on the next page load. A failure to read the
+    list is handled exactly as the roadmap index page handles it: the page is not
+    rendered, the request is answered HTTP `500` with the opaque
+    `internal server error` body, and the server writes exactly one `ERROR`
+    record (see [What Is Logged](#what-is-logged)). The page is never rendered
+    with an empty or partial switcher in place of the list it could not read.
 
     **The navbar carries no read-only indicator.** It MUST NOT carry a badge,
     label, or icon declaring the interface read-only. That the interface never
@@ -6432,10 +6565,11 @@ timestamp references this section and does not restate it.
     variation. Below the `lg` breakpoint the sidebar collapses to the off-canvas
     menu (rule 5) and this rule does not apply.
 21. **Keyboard focus is clearly visible on the header actions, the sidebar
-    links, the tasks list, the sprint board, and the scrollable tables.** The back link of a record page's header actions column — `Back to
+    links, the roadmap switcher, the tasks list, the sprint board, and the scrollable tables.** The back link of a record page's header actions column — `Back to
     tasks` on the Roadmap Task Page and the link back to the roadmap's sprints page
     on the Roadmap Sprint Page, both rendered in the page-header idiom of rule 16 —
-    and every `nav-link` of the sidebar show a clearly visible focus indicator
+    every `nav-link` of the sidebar, and the toggle of the top navbar's roadmap
+    switcher (rule 19) show a clearly visible focus indicator
     whenever they match `:focus-visible` (WCAG 2.2 Success Criterion 2.4.7, Focus
     Visible). The indicator is a solid outline at least `2px` thick drawn around
     the element, and its colour has a contrast ratio of at least 3:1 against every
@@ -7332,6 +7466,7 @@ original meaning and its original scope: a fault the server cannot recover from.
 | any route, and the helpers | the request was abandoned by its client before the server answered it ([Requests Abandoned by the Client](#requests-abandoned-by-the-client)) | `INFO` | 499 |
 | any roadmap-scoped route | the roadmap's existence check fails with an I/O error | `ERROR` | 500 |
 | `GET /` | the roadmap list cannot be read | `ERROR` | 500 |
+| every roadmap-scoped page route | the roadmap list the roadmap switcher shows cannot be read ([UI Framework](#ui-framework), rule 19) | `ERROR` | 500 |
 | `GET /roadmaps/{name}` | the dashboard cannot be loaded | `ERROR` | 500 |
 | `GET /roadmaps/{name}/sprints` | the sprints view cannot be loaded | `ERROR` | 500 |
 | `GET /roadmaps/{name}/tasks` | the task list cannot be loaded | `ERROR` | 500 |
@@ -8216,13 +8351,16 @@ Rules:
     tag, and no page loads a CSS framework or reset from a remote origin; the
     Tabler CSS framework in use is vendored and served from `/static/...`.
 30. Every page renders in the Tabler admin-shell layout — a navigation sidebar
-    (listing the roadmaps and, within a roadmap, that roadmap's Dashboard,
-    Sprints, Tasks, Audit, and Graph views), a top navbar naming the selected
-    roadmap, and a page header — using Tabler cards, tables, and badges, and the interface renders in
+    (listing, within a roadmap, that roadmap's Dashboard,
+    Sprints, Tasks, Audit, and Graph views), a top navbar holding the roadmap
+    switcher, and a page header — using Tabler cards, tables, and badges, and the interface renders in
     Tabler's dark theme.
-31. On a small phone-sized viewport, the admin-shell navigation sidebar is not
+31. On a small phone-sized viewport, the admin-shell navigation sidebar of every
+    roadmap-scoped page is not
     shown expanded inline; it collapses to an off-canvas (hamburger) menu that the
-    user can open, so each page stays usable without horizontal overflow.
+    user can open, so each page stays usable without horizontal overflow. The
+    roadmap index page, whose sidebar holds the brand alone, offers no such menu
+    (Acceptance Criterion 324).
 32. Multi-line free-text that the interface shows as plain text renders preserving
     its source line breaks: a property value shown in the knowledge-graph detail
     panel displays the author's newlines rather than collapsing them, while the text
@@ -8639,18 +8777,19 @@ Rules:
     left edge lies at the sidebar's right edge. No page renders a `<footer>` element: the page body is the last region
     inside `<div class="page-wrapper">` on every page, including the knowledge-graph
     page (see [UI Framework](#ui-framework), rule 12).
-75. The sidebar's collapsible region carries `class="collapse navbar-collapse"` and
+75. On every roadmap-scoped page the sidebar's collapsible region carries `class="collapse navbar-collapse"` and
     `id="sidebar-menu"`, is rendered as a `<nav>` element with `aria-label="Sidebar"`,
     and lives inside the sidebar `<aside>`. Exactly one `navbar-toggler` in the
     rendered page targets `#sidebar-menu`, and it lives inside that same `<aside>`;
     the top navbar carries neither a second toggler for `#sidebar-menu` nor a second
-    brand, so each page renders exactly one `navbar-brand` element (see
+    brand. The roadmap index page renders neither the toggler nor the collapse
+    (Acceptance Criterion 324). Each page, the roadmap index included, renders
+    exactly one `navbar-brand` element (see
     [UI Framework](#ui-framework), rules 11 and 13).
 76. The active navigation entry is marked twice: its `<li class="nav-item">` carries
     the `active` class and the `<a class="nav-link">` inside it carries
-    `aria-current="page"`. This holds for the sidebar's roadmap-index entry and for
-    the active view among a roadmap's Dashboard, Sprints, Tasks, Audit, and Graph
-    links (see
+    `aria-current="page"`. This holds for the active view among a roadmap's
+    Dashboard, Sprints, Tasks, Audit, and Graph links (see
     [UI Framework](#ui-framework), rule 14).
 77. The audit log page's `<ul class="pagination">` list sits inside a `<nav>` element
     carrying a descriptive `aria-label`. The pagination structure and behaviour
@@ -8971,11 +9110,14 @@ Rules:
 108. The top navbar of every roadmap-scoped page — the roadmap's dashboard page,
     the roadmap's sprints page, a
     sprint's own page, the tasks page, a task's own page, the audit log page, and
-    the knowledge-graph page — shows the name of the roadmap in the request path, rendered prominently
-    with the vendored Tabler `h3` type utility and with no glyph or other element
-    beside it, and a long name is truncated rather than wrapped or overflowing.
-    The roadmap index page, which belongs to no roadmap, renders that region
-    empty: no name and no placeholder text. No page's top navbar carries a badge,
+    the knowledge-graph page — holds the roadmap switcher, whose
+    `data-role="active-roadmap"` span holds the name of the roadmap in the request
+    path, at the `nav-link` size with no `h3` or other type utility, and with no
+    glyph beside it other than the caret of the `dropdown-toggle` class; a long
+    name is truncated rather than wrapped or overflowing. The roadmap index page,
+    which belongs to no roadmap, holds the same switcher with the text
+    `Select roadmap` in that span (Acceptance Criteria 312 to 323). No page's top
+    navbar carries a badge,
     label, or icon declaring the interface read-only. The name is HTML-escaped
     through `html/template` like every other value, the markup uses only classes
     the vendored Tabler distribution ships, and no template carries a `style`
@@ -11733,6 +11875,127 @@ Rules:
     whose text is exactly `No related tasks`. The Details card of all three pages
     still holds its thirteen fields (see [Roadmap Task Page](#roadmap-task-page),
     **Relationships card**).
+312. **The sidebar lists no roadmaps.** On each of the eight pages — the roadmap
+    index, and, for a roadmap named `payments`, its dashboard, sprints, sprint,
+    tasks, task, audit log, and knowledge-graph pages — the sidebar's
+    `<ul class="navbar-nav">` holds no element whose text is `Roadmaps` and no
+    `<a>` element whose `href` is `/`; the one link to `/` in the sidebar is the
+    sidebar brand's. On the roadmap index page the sidebar renders no such list
+    (Acceptance Criterion 324). On each roadmap-scoped page its first
+    item is the `<li class="nav-section-title">` holding `payments`, followed by
+    exactly five `nav-item` elements whose links read `Dashboard`, `Sprints`,
+    `Tasks`, `Audit`, and `Graph`, in that order (see
+    [UI Framework](#ui-framework), rules 14 and 19).
+313. **The roadmap switcher's markup.** On each of the eight pages of criterion
+    312 the top `<header>`'s `class` attribute is exactly `navbar d-print-none`,
+    and the last child of its `container-xl` is a
+    `<div class="navbar-nav flex-row ms-auto min-w-0">` holding exactly one
+    `<div class="nav-item dropdown min-w-0">`. That element holds, in this order, a
+    `<button>` carrying `type="button"`, the classes `nav-link`,
+    `dropdown-toggle`, and `min-w-0`, `data-bs-toggle="dropdown"`,
+    `aria-expanded="false"`, and `data-role="roadmap-switcher"`, and a
+    `<div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable">`,
+    whose first child is `<span class="dropdown-header">Roadmaps</span>`. No
+    element of the switcher carries `dropdown-menu-arrow`, the button holds no
+    `<svg>` element and no element carrying a class that begins with `h` followed
+    by a digit, and neither the `<header>`, its `container-xl`, nor any element of
+    the switcher carries `overflow-hidden`. Every class the switcher uses is
+    present in the vendored `tabler.min.css`. In a browser at a viewport width of
+    `992px` or wider the sidebar `<aside>` is displayed (Acceptance Criterion 74
+    continues to hold), and opening the menu shows it whole: no part of it is
+    clipped by the top navbar (see [UI Framework](#ui-framework), rules 12
+    and 19).
+314. **The switcher lists every roadmap, in the index order.** With
+    `~/.roadmaps/` holding the roadmaps `checkout-platform`, `groadmap`, and
+    `payments`, a directory `archive` holding no `project.db`, and a directory
+    whose name fails `COMMANDS.md § Roadmap Name Validation`, the menu of each of
+    the eight pages of criterion 312 holds exactly three
+    `<a class="dropdown-item text-wrap text-break">` elements, after its header,
+    whose texts are `checkout-platform`, `groadmap`, and `payments` in the order
+    the roadmap index page lists those three roadmaps; neither skipped directory
+    is named anywhere in the menu.
+315. **The selected roadmap is marked.** On each roadmap-scoped page of
+    `payments`, with the roadmaps of criterion 314, the item reading `payments`
+    carries the `active` class and `aria-current="true"`, and the items reading
+    `checkout-platform` and `groadmap` carry neither. The switcher's button holds,
+    in this order, `<span class="visually-hidden">Current roadmap: </span>` and
+    `<span class="text-truncate" data-role="active-roadmap">payments</span>`, so its
+    accessible name is `Current roadmap: payments`.
+316. **The index page marks no roadmap.** On `GET /`, with the roadmaps of
+    criterion 314, no item of the menu carries the `active` class or an
+    `aria-current` attribute, and the switcher's button holds no
+    `visually-hidden` element and exactly one
+    `<span class="text-truncate" data-role="active-roadmap">` whose text is
+    `Select roadmap`.
+317. **A view page switches to the same view.** With the roadmaps of criterion
+    314, the three items' `href` values are, in the menu's order:
+    `/roadmaps/checkout-platform`, `/roadmaps/groadmap`, and `/roadmaps/payments`
+    on `GET /roadmaps/payments`; `/roadmaps/<roadmap>/sprints` on
+    `GET /roadmaps/payments/sprints`; `/roadmaps/<roadmap>/tasks` on
+    `GET /roadmaps/payments/tasks`; `/roadmaps/<roadmap>/audit` on
+    `GET /roadmaps/payments/audit`; and `/roadmaps/<roadmap>/graph` on
+    `GET /roadmaps/payments/graph`, where `<roadmap>` is the item's own text, the
+    item of `payments` included (see [UI Framework](#ui-framework), rule 19,
+    **Switch target**).
+318. **A record page switches to the parent list.** With the roadmaps of
+    criterion 314, sprint `7` and task `42` being records of `payments`, every
+    item's `href` on `GET /roadmaps/payments/sprints/7` is
+    `/roadmaps/<roadmap>/sprints`, and every item's `href` on
+    `GET /roadmaps/payments/tasks/42` is `/roadmaps/<roadmap>/tasks`, where
+    `<roadmap>` is the item's own text; the item of `payments` leads to
+    `/roadmaps/payments/sprints` and `/roadmaps/payments/tasks` respectively, and
+    no `href` in either menu contains `/sprints/7` or `/tasks/42`.
+319. **The index page switches to the dashboard.** With the roadmaps of
+    criterion 314, the three items' `href` values on `GET /` are
+    `/roadmaps/checkout-platform`, `/roadmaps/groadmap`, and
+    `/roadmaps/payments`, in that order.
+320. **The query string and the fragment are never carried over.** With the
+    roadmaps of criterion 314, every item's `href` on
+    `GET /roadmaps/payments/tasks?q=signing&status=DOING&type=BUG&page=2&size=50`
+    is exactly `/roadmaps/<roadmap>/tasks`, and every item's `href` on
+    `GET /roadmaps/payments/audit?page=3` is exactly `/roadmaps/<roadmap>/audit`,
+    where `<roadmap>` is the item's own text. On every page of criterion 312, no
+    item's `href` contains `?` or `#`.
+321. **With no roadmap, the menu says so.** With `~/.roadmaps/` holding no
+    roadmap, `GET /` is answered HTTP `200`, the switcher's button holds the
+    `Select roadmap` span of criterion 316, and the menu holds, in this order,
+    `<span class="dropdown-header">Roadmaps</span>` and exactly one
+    `<span class="dropdown-item disabled">No roadmaps</span>`, and no `<a>`
+    element.
+322. **The roadmap list is read on every page load, and its failure is the
+    index page's.** While `rmp web` runs, creating the roadmap `billing` with
+    `rmp roadmap create billing` makes the next `GET /roadmaps/payments/tasks`
+    list it in the switcher, and removing it with `rmp roadmap remove billing`
+    makes the next one omit it, with no restart. When `~/.roadmaps/` is then given
+    the mode `0100`, the server running as a user other than root, so that its entries can still be reached but the directory
+    can no longer be listed, `GET /roadmaps/payments/tasks` and `GET /` are each
+    answered HTTP `500` with the opaque `internal server error` body, and each
+    request produces exactly one `ERROR` record on the server's log (see
+    [UI Framework](#ui-framework), rule 19, and [What Is Logged](#what-is-logged)).
+323. **The switcher works from the keyboard, with no new script.** In a browser,
+    on `GET /roadmaps/payments/tasks` with the roadmaps of criterion 314, moving
+    keyboard focus with Tab onto the switcher's button gives it the focus
+    indicator Acceptance Criterion 229 requires of a sidebar `nav-link`; pressing
+    Enter opens the menu and sets the button's `aria-expanded` to `true`; pressing
+    ArrowDown moves the focus onto the item reading `checkout-platform`, and
+    pressing it again onto the item reading `groadmap`; pressing Escape closes the
+    menu and returns the focus to the button; and pressing Space on the button
+    opens the menu again. On every page of criterion 312 the switcher adds no
+    `<script>` element, no inline script, and no `style` attribute, the scripts
+    each page loads are unchanged, and the Content-Security-Policy remains exactly
+    the value fixed in Acceptance Criterion 33 (see
+    [UI Framework](#ui-framework), rules 19 and 21).
+324. **The roadmap index page's sidebar holds the brand alone.** With the
+    roadmaps of criterion 314, the sidebar `<aside>` of `GET /` holds exactly one
+    `navbar-brand` element, whose link's `href` is `/`, and no other element: it
+    holds no `navbar-toggler`, no element whose `id` is `sidebar-menu`, no element
+    carrying `navbar-collapse`, no `<nav>` element, and no `<ul class="navbar-nav">`.
+    In a browser at a viewport width of `375px` and at one of `992px` the brand is
+    displayed, and no control on the page opens an off-canvas menu. Each
+    roadmap-scoped page of `payments` still renders exactly one `navbar-toggler`
+    targeting `#sidebar-menu` and the `<nav class="collapse navbar-collapse"
+    id="sidebar-menu" aria-label="Sidebar">` inside the `<aside>`, as Acceptance
+    Criterion 75 states (see [UI Framework](#ui-framework), rule 13).
 
 ## See Also
 

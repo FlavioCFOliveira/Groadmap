@@ -792,7 +792,10 @@ func TestTaskList_ReadOnlyAndScriptFree(t *testing.T) {
 	if got, inForm := strings.Count(body, `type="checkbox"`), strings.Count(form, `type="checkbox"`); got != wantBoxes || inForm != wantBoxes {
 		t.Errorf("the page carries %d checkboxes, %d of them in the filter bar; want the %d dropdown boxes alone", got, inForm, wantBoxes)
 	}
-	if got, inForm := strings.Count(body, `<button type="button"`), strings.Count(form, `<button type="button"`); got != 2 || inForm != 2 {
+	// The top navbar's roadmap switcher toggle is the shell's, not the page's, so
+	// it is counted out (SPEC/WEB.md § UI Framework, rule 19).
+	page := body[mustIndex(t, body, "</header>"):]
+	if got, inForm := strings.Count(page, `<button type="button"`), strings.Count(form, `<button type="button"`); got != 2 || inForm != 2 {
 		t.Errorf("the page carries %d type=\"button\" buttons, %d in the filter bar; want the two dropdown toggles alone", got, inForm)
 	}
 	if got := strings.Count(body, "<form"); got != 1 || !strings.Contains(body, `method="get"`) {

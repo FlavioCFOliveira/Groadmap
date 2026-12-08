@@ -14,9 +14,9 @@
   a child of it. The vendored stylesheet offsets both with the same sibling rule
   (.navbar-expand-lg.navbar-vertical~.navbar and ~.page-wrapper both get an
   inline-start margin of var(--tblr-sidebar-width), 16rem), which only applies to
-  that shape. The #sidebar-menu
-  collapse has exactly one toggler, the one inside the <aside>; the top navbar
-  carries no second toggler and no second brand.
+  that shape. On a roadmap-scoped page the #sidebar-menu collapse has exactly
+  one toggler, the one inside the <aside>; the roadmap index page renders
+  neither; the top navbar carries no toggler and no second brand.
 
   Asset order in <head> is fixed: Inter font, Tabler core CSS, then the
   reworked override stylesheet. No icon stylesheet is linked: every icon is a
@@ -43,32 +43,38 @@
   <link rel="stylesheet" href="/static/highlight.css">{{end}}
   <link rel="stylesheet" href="/static/style.css">{{end}}
 
+{{/*
+  The vertical sidebar. On a roadmap-scoped page it holds the brand, the one
+  #sidebar-menu toggler, and the collapse: a <nav aria-label="Sidebar"> listing
+  the roadmap's section label and its five views. It carries no entry listing
+  the roadmaps: the brand, a link to /, is the way to the roadmap index, and the
+  top navbar's roadmap switcher is the way to another roadmap (SPEC/WEB.md § UI
+  Framework, rules 13, 14, and 19).
+
+  The roadmap index page belongs to no roadmap, so its menu would be empty and
+  the toggler would open nothing: there the <aside> holds the brand alone — no
+  toggler, no collapse, no <nav>, no list — and the page offers no off-canvas
+  menu (rule 13; Acceptance Criterion 324).
+*/}}
 {{define "sidebar"}}  <aside class="navbar navbar-vertical navbar-expand-lg" data-bs-theme="dark">
-    <div class="container-fluid">
+    <div class="container-fluid">{{with .Chrome.Roadmap}}
       <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#sidebar-menu" aria-controls="sidebar-menu" aria-expanded="false" aria-label="Toggle navigation">
         <span class="navbar-toggler-icon"></span>
-      </button>
+      </button>{{end}}
       <h1 class="navbar-brand navbar-brand-autodark">
         <a href="/" class="text-decoration-none d-flex align-items-center">
           <img src="/static/favicon.svg" width="28" height="28" alt="" class="me-2">
           <span class="fw-bold">Groadmap</span>
         </a>
-      </h1>
+      </h1>{{with .Chrome.Roadmap}}
       <nav class="collapse navbar-collapse" id="sidebar-menu" aria-label="Sidebar">
         <ul class="navbar-nav pt-lg-3">
-          <li class="nav-item{{if eq .Chrome.Active "roadmaps"}} active{{end}}">
-            <a class="nav-link" href="/"{{if eq .Chrome.Active "roadmaps"}} aria-current="page"{{end}}>
-              <span class="nav-link-icon d-md-none d-lg-inline-block">{{icon "list"}}</span>
-              <span class="nav-link-title">Roadmaps</span>
-            </a>
-          </li>
-          {{with .Chrome.Roadmap}}
           {{/*
             The per-roadmap section label is Tabler's sidebar section title, the
             `<li class="nav-section-title">` Tabler's own NavbarMenu renders
-            before a section's links. The vendored stylesheet styles it inside a
-            vertical navbar (small, uppercase, letter-spaced, muted), separates it
-            from the entries above with its own top margin, and pads it with
+            before a section's links, and the first item of the list. The
+            vendored stylesheet styles it inside a vertical navbar (small,
+            uppercase, letter-spaced, muted) and pads it with
             var(--tblr-sidebar-nav-padding-x), the padding it gives the sidebar's
             nav-link elements, so the label lines up with the link icons with no
             divider, no spacing utility, and no project CSS (SPEC/WEB.md § UI
@@ -105,16 +111,16 @@
               <span class="nav-link-title">Graph</span>
             </a>
           </li>
-          {{end}}
         </ul>
-      </nav>
+      </nav>{{end}}
     </div>
   </aside>{{end}}
 
 {{/*
-  The top navbar. It names the roadmap the current page belongs to, and holds
-  nothing else: the sidebar already owns the brand and the single #sidebar-menu
-  toggler, so repeating either here would give a small viewport two hamburgers
+  The top navbar. It holds one thing on every page, the roadmap index included:
+  the roadmap switcher, a Tabler dropdown that names the roadmap whose data the
+  page shows and lists every roadmap. The sidebar already owns the brand and the
+  single #sidebar-menu toggler, so the header repeats neither: two hamburgers
   driving one collapse and the word Groadmap twice. Tabler's own header toggler
   targets its own #navbar-menu, which this interface does not have (SPEC/WEB.md
   § UI Framework, rules 13 and 19).
@@ -124,42 +130,59 @@
   .page:has(>[class*=navbar-expand]:not(.navbar-vertical))>.navbar-vertical rule
   hides the sidebar, and a companion rule sets --tblr-sidebar-width to 0px on the
   header and the page wrapper. This header holds no collapsible menu, so it has
-  no use for an expand breakpoint (SPEC/WEB.md § UI Framework, rule 12). Without
-  one the vendored .navbar-nav rule lays the list out as a column, and the
-  flex-row utility is what keeps it a row (rule 19).
+  no use for an expand breakpoint (rule 12). Without one the vendored
+  .navbar-nav rule lays the list out as a column, and the flex-row utility is
+  what keeps it a row (rule 19).
 
-  The name is what tells one roadmap's pages from another's at a glance, and the
-  sidebar's own per-roadmap label collapses out of sight behind the off-canvas
-  menu on a small viewport, so this is the one region that names the selected
-  roadmap at every viewport width. It replaces a badge reading "Read-only", which
-  spent the one region that can identify the page's subject on a claim the
-  interface does not hold everywhere: the pages are read-only, but the
-  knowledge-graph query bar runs the statement it is given, writes included.
+  The switcher follows the language selector of Tabler's own top navbar
+  (shared/components/navbar/NavbarSideLanguage.astro), with three recorded
+  deviations: the toggle is a <button type="button">, because it opens a menu
+  and navigates nowhere; the menu carries no dropdown-menu-arrow, which
+  dropdown-menu-scrollable would clip; and the switcher is shown at every
+  viewport width. It is the last child of the container-xl, and ms-auto puts it
+  at the right edge; dropdown-menu-end opens the menu inward from there.
 
-  .Chrome.Roadmap is empty on the roadmap index page, which belongs to no
-  roadmap, and the {{with}} leaves the region empty there — no name, no glyph, no
-  placeholder. The value is the validated roadmap segment of the request path and
-  goes through html/template as text, so it is escaped like every other value.
+  The toggle names the selected roadmap: .Chrome.Roadmap, the validated roadmap
+  segment of the request path, rendered as text through html/template, after a
+  visually hidden "Current roadmap: " prefix so assistive technology announces
+  the control as "Current roadmap: <name>". On the roadmap index page, which
+  belongs to no roadmap, the toggle reads "Select roadmap" with no prefix. The
+  text is set at the nav-link size, with no h3 or other type utility, and no
+  glyph precedes it: an icon here would be the same on every page of every
+  roadmap and so would distinguish nothing. The caret dropdown-toggle draws is
+  the only mark beside it. min-w-0 on the three enclosing elements lets them
+  shrink below the width of a long name, so text-truncate clips it instead of
+  widening the navbar; no enclosing element carries overflow-hidden, which would
+  clip the open menu.
 
-  The name stands alone: no glyph precedes it. An icon here would be the same on
-  every page of every roadmap and so would distinguish nothing, while the sidebar
-  already gives each of the roadmap's views its own.
+  The menu lists .Chrome.Switcher, one item per roadmap in the roadmap index
+  order, each leading to the switch target the server computed for it
+  (switcherItems in pages.go). The selected roadmap's item carries active and
+  aria-current="true", which marks the current item of a set; aria-current="page"
+  stays reserved for a link to the page being shown (rule 14). A long name wraps
+  and breaks inside its item. With no roadmap, which only the roadmap index page
+  can show, the menu holds one disabled, non-interactive line instead.
 
-  overflow-hidden on the flex items is what lets text-truncate act: a flex item's
-  automatic minimum size is its content, so without it a long name would push the
-  navbar wider instead of being clipped. The nav-item needs no d-flex now that it
-  holds a single child (SPEC/WEB.md § UI Framework, rule 19; Acceptance
-  Criterion 108).
+  The dropdown is driven by the Bootstrap data API in the vendored tabler.min.js
+  every page already loads: no script, no style attribute, no CSP change. The
+  navbar carries no badge, label, or icon declaring the interface read-only
+  (rule 19; Acceptance Criteria 108 and 312 to 323).
 */}}
 {{define "topnavbar"}}  <header class="navbar d-print-none">
     <div class="container-xl">
-      {{with .Chrome.Roadmap}}
-      <div class="navbar-nav flex-row overflow-hidden">
-        <div class="nav-item overflow-hidden">
-          <span class="h3 mb-0 text-truncate" data-role="active-roadmap">{{.}}</span>
+      <div class="navbar-nav flex-row ms-auto min-w-0">
+        <div class="nav-item dropdown min-w-0">
+          <button type="button" class="nav-link dropdown-toggle min-w-0" data-bs-toggle="dropdown" aria-expanded="false" data-role="roadmap-switcher">
+            {{with .Chrome.Roadmap}}<span class="visually-hidden">Current roadmap: </span><span class="text-truncate" data-role="active-roadmap">{{.}}</span>{{else}}<span class="text-truncate" data-role="active-roadmap">Select roadmap</span>{{end}}
+          </button>
+          <div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable">
+            <span class="dropdown-header">Roadmaps</span>
+            {{range .Chrome.Switcher}}<a class="dropdown-item text-wrap text-break{{if .Active}} active{{end}}" href="{{.Href}}"{{if .Active}} aria-current="true"{{end}}>{{.Name}}</a>
+            {{else}}<span class="dropdown-item disabled">No roadmaps</span>
+            {{end}}
+          </div>
         </div>
       </div>
-      {{end}}
     </div>
   </header>{{end}}
 

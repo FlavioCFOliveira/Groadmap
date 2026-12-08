@@ -122,16 +122,16 @@ func TestPages_DarkThemeAttribute(t *testing.T) {
 }
 
 // TestPages_AdminShellMarkup asserts every page renders the Tabler admin-shell
-// chrome: a vertical navigation sidebar that lists Roadmaps, the page-wrapper
-// shell, a page header, and the top navbar. The off-canvas collapse
-// is driven by Tabler's JS via the navbar-toggler + collapse markup, so its
-// presence is the structural proof of the hamburger menu on small viewports
-// (SPEC/WEB.md Acceptance Criteria 30/31).
+// chrome: a vertical navigation sidebar, the page-wrapper shell, a page header,
+// and the top navbar. On a roadmap-scoped page the off-canvas collapse is driven
+// by Tabler's JS via the navbar-toggler + collapse markup, so its presence is the
+// structural proof of the hamburger menu on small viewports; the roadmap index
+// page's sidebar holds the brand alone and offers no such menu (SPEC/WEB.md
+// Acceptance Criteria 30, 31, and 324).
 //
-// What the top navbar CARRIES is roadmap-dependent — the selected roadmap's
-// name, and nothing at all on the roadmap index page — so it is asserted by
-// TestShell_TopNavbarNamesTheSelectedRoadmap rather than by this sweep, which
-// covers only what every page shares.
+// What the top navbar's roadmap switcher CARRIES is page-dependent, so it is
+// asserted by TestShell_TopNavbarNamesTheSelectedRoadmap and the
+// TestRoadmapSwitcher_* tests rather than by this sweep.
 func TestPages_AdminShellMarkup(t *testing.T) {
 	t.Setenv("HOME", shortHome(t))
 	name := seedRoadmap(t, "platform-core")
@@ -139,15 +139,27 @@ func TestPages_AdminShellMarkup(t *testing.T) {
 
 	for _, path := range pagePaths(name) {
 		body := servePage(t, mux, path)
-		for _, marker := range []string{
+		markers := []string{
 			"navbar-vertical",                      // Tabler vertical sidebar
 			"page-wrapper",                         // admin-shell content wrapper
 			"page-header",                          // per-page header
-			"navbar-toggler",                       // hamburger control (off-canvas collapse on small viewports)
-			`id="sidebar-menu"`,                    // collapsible sidebar target the toggler controls
-			">Roadmaps<",                           // the always-present Roadmaps sidebar link
 			`<header class="navbar d-print-none">`, // the top navbar
-		} {
+			`data-role="roadmap-switcher"`,         // the roadmap switcher it holds
+		}
+		menu := []string{
+			"navbar-toggler",    // hamburger control (off-canvas collapse on small viewports)
+			`id="sidebar-menu"`, // collapsible sidebar target the toggler controls
+		}
+		if path == "/" {
+			for _, marker := range menu {
+				if strings.Contains(body, marker) {
+					t.Errorf("the roadmap index page carries %q; its sidebar holds the brand alone", marker)
+				}
+			}
+		} else {
+			markers = append(markers, menu...)
+		}
+		for _, marker := range markers {
 			if !strings.Contains(body, marker) {
 				t.Errorf("page %s missing admin-shell marker %q", path, marker)
 			}
