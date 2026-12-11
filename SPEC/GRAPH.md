@@ -1318,14 +1318,21 @@ Rules:
     ([Concurrency and Recovery](#concurrency-and-recovery)).
 
     **The engine's own record of the conversion is forwarded, and it decides
-    nothing.** When it converts a store from the earlier relationship-property
-    format by restoring that store's snapshot, the engine emits one structured
-    record during the open; a store in that format that has no snapshot is
-    converted with no record, and Groadmap emits no substitute for it. The server
-    forwards the record whenever the engine emits it. It is at level
-    `INFO`, or at level `WARN` when the engine counted relationship pairs whose
-    converted state may differ from what the earlier engine's Cypher read. That
-    record is one of the server's structured records
+    nothing.** Every conversion recovery performs of a store in the earlier
+    relationship-property format — a single-file store whose log holds a record
+    included — makes the engine emit exactly one structured record during the
+    open, once the control file has been rewritten at the version the pinned
+    engine writes, whether the store had a snapshot or not. Completing a
+    conversion interrupted after it published its snapshot, which rule 2 opens
+    without a backup, also emits exactly one record, stating that the conversion
+    was completed. A single-file store converted when the write-ahead log is
+    opened for writing, which holds no history, and a recovery that is not clean,
+    which converts nothing, emit none. The record is at level `INFO`, or at level
+    `WARN` when the engine counted relationship pairs whose converted state may
+    differ from what the earlier engine's Cypher read. The record is emitted
+    through the default logger of the process, which `rmp graph serve` routes to
+    its own stderr handler, and the server forwards it whenever the engine emits
+    it. That record is one of the server's structured records
     ([Server Diagnostics on Stderr](#server-diagnostics-on-stderr), rule 1): the
     server writes it to stderr with the engine's level, message and attributes
     unchanged, and, being emitted during step 6 of
@@ -4356,11 +4363,12 @@ the plain text the rest of this product writes.
    tool. The two startup warnings of
    [Socket Path and Permissions](#socket-path-and-permissions), rules 5 and 6,
    are records of this kind, so is the record of
-   [Processor Parallelism](#processor-parallelism), rule 4, so is the record the
-   engine emits when it converts a store during the open by restoring its
-   snapshot, forwarded unchanged at the engine's level whenever the engine emits
-   it, which decides nothing and has no substitute when the engine emits none
-   ([Graph Store Format Migration](#graph-store-format-migration), rule 11), and so
+   [Processor Parallelism](#processor-parallelism), rule 4, so is the one record
+   the engine emits, through the default logger of the process, for every
+   conversion recovery performs of a store in the earlier relationship-property
+   format, with or without a snapshot, and for the completion of an interrupted
+   one — forwarded unchanged at the engine's level, and deciding nothing
+   ([Graph Store Format Migration](#graph-store-format-migration), rule 11) — and so
    is everything the engine reports while a session is being served. It is the same handler
    type, configured the same way, that `rmp web` uses for the same purpose
    (`WEB.md § Logger Configuration`); the two long-lived surfaces MUST NOT answer

@@ -98,8 +98,10 @@ func fixtureRoot(t *testing.T, fx migrationFixture) (root, graphDir string) {
 // server's handler writes it: the engine's level, message and attributes,
 // unchanged. Its wording is the engine's and is not fixed by the specification;
 // what is under test is that it is forwarded (SPEC/GRAPH.md § Graph Store Format
-// Migration, rule 11).
-var conversionRecord = regexp.MustCompile(`level=(INFO|WARN) msg="recovery: [^"]*" mixed_pairs=\d+ records_without_slot=\d+`)
+// Migration, rule 11). It is therefore matched by its level and its message
+// alone: the attributes, and the order in which the engine writes them, are the
+// engine's and differ between releases.
+var conversionRecord = regexp.MustCompile(`level=(INFO|WARN) msg="recovery: [^"]*"`)
 
 // backupEntries lists every name in root that a backup could have left, final or
 // staging.
@@ -213,21 +215,7 @@ func TestServe_BacksUpConvertsAndRemovesTheBackup(t *testing.T) {
 		started := time.Now().UTC().Truncate(time.Second)
 
 		p := launchServerProcess(t, root, "convert")
-		// The first moment the announcement is on stdout, stderr must already
-		// carry every record: the server flushes its queue before it announces
-		// (rules 10 and 11).
-		deadline := time.Now().Add(serverStartDeadline)
-		var stderrAtAnnouncement string
-		for {
-			if out, err := os.ReadFile(p.stdout); err == nil && len(out) > 0 {
-				stderrAtAnnouncement = p.capturedStderr(t)
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("the server announced nothing within %s.\nstderr:\n%s", serverStartDeadline, p.capturedStderr(t))
-			}
-			time.Sleep(time.Millisecond)
-		}
+		stderrAtAnnouncement := stderrWhenAnnounced(t, p)
 		p.waitUntilServed(t)
 		p.requireAnnounced(t)
 
@@ -284,6 +272,90 @@ func TestServe_BacksUpConvertsAndRemovesTheBackup(t *testing.T) {
 			t.Errorf("graph/ carries no write-ahead-log control file after the start; the store was not converted")
 		}
 	})
+}
+
+// stderrWhenAnnounced waits for the socket announcement on p's stdout and
+// returns what p's stderr held at that first moment. Every record queued during
+// startup must already be there: the server flushes its queue before it
+// announces (SPEC/GRAPH.md § Graph Store Format Migration, rules 10 and 11).
+func stderrWhenAnnounced(t *testing.T, p *serverProcess) string {
+	t.Helper()
+
+	deadline := time.Now().Add(serverStartDeadline)
+	for {
+		if out, err := os.ReadFile(p.stdout); err == nil && len(out) > 0 {
+			return p.capturedStderr(t)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the server announced nothing within %s.\nstderr:\n%s", serverStartDeadline, p.capturedStderr(t))
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// TestServe_ForwardsTheConversionRecordOfAStoreWithoutASnapshot is the
+// no-snapshot half of SPEC/GRAPH.md § Graph Store Format Migration, rule 11:
+// the engine emits exactly one record for every conversion recovery performs of
+// a store in the earlier relationship-property format, whether the store had a
+// snapshot or not, and the server forwards it before the socket announcement.
+// Both fixtures of acceptance criterion 88 carry a snapshot, so this one does
+// not: testenv.RelPropNoSnapshotStoreFixture is a store written by GoGraph
+// v0.17.2 whose whole history is in its segmented log. It is neither of the
+// rule's exceptions — it is not a single-file store, and its recovery is clean —
+// so a record is owed.
+//
+// The fixture was generated as fixture (b) was (see
+// internal/graphstore/relprop_upgrade_test.go), in one server lifetime, in an
+// isolated HOME:
+//
+//  1. `git archive 3a58980 | tar -x`, the commit that pinned GoGraph v0.17.2,
+//     and `go build -o rmp0172 ./cmd/rmp` in that tree.
+//  2. `rmp0172 roadmap create groadmap`, then `rmp0172 graph serve -r groadmap`;
+//     through `rmp0172 graph client`, each statement in its own transaction and
+//     acknowledged: (:Component {key: 'internal/graphstore', layer: 'code'}),
+//     (:Spec {key: 'SPEC/GRAPH.md', title: 'Knowledge graph'}), an IMPLEMENTS
+//     relationship from the first to the second carrying section and since, and
+//     a REFERENCES relationship from the second to the first carrying rule.
+//  3. The server killed with SIGKILL before any fold, so graph/ holds no
+//     snapshot: a control file at version 1, and two segments.
+//  4. The graph directory copied as it stood, and read back by a second
+//     `rmp0172 graph serve` over a separate copy: two nodes, and one
+//     relationship of each type carrying three properties between them.
+func TestServe_ForwardsTheConversionRecordOfAStoreWithoutASnapshot(t *testing.T) {
+	root := graphRoot(t)
+	graphDir := filepath.Join(root, "graph")
+	if err := os.RemoveAll(graphDir); err != nil {
+		t.Fatal(err)
+	}
+	testenv.CopyTree(t, filepath.Join("..", "..", testenv.RelPropNoSnapshotStoreFixture), graphDir)
+	if _, err := os.Stat(filepath.Join(graphDir, "snapshot")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the fixture holds a snapshot directory (%v); this test needs a store without one", err)
+	}
+
+	p := launchServerProcess(t, root, "nosnapshot")
+	stderrAtAnnouncement := stderrWhenAnnounced(t, p)
+	p.waitUntilServed(t)
+	p.requireAnnounced(t)
+
+	if conv := conversionRecord.FindAllString(stderrAtAnnouncement, -1); len(conv) != 1 {
+		t.Errorf("stderr carried %d record(s) of the engine's conversion when the socket was announced, "+
+			"want exactly 1 for a store without a snapshot:\n%s", len(conv), stderrAtAnnouncement)
+	}
+	if records := backupRecords(stderrAtAnnouncement); len(records) != 2 {
+		t.Errorf("stderr carried backup records %v when the socket was announced, want 2 (taken, then "+
+			"removed): a store without a snapshot is still in the earlier format", records)
+	}
+
+	if got := fmt.Sprint(mustSend(t, p.socket, "MATCH (n) RETURN n.key ORDER BY n.key").Rows); got !=
+		`[["SPEC/GRAPH.md"] ["internal/graphstore"]]` {
+		t.Errorf("the converted store holds the nodes %s, want the fixture's two", got)
+	}
+	if got := fmt.Sprint(mustSend(t, p.socket,
+		"MATCH ()-[r]->() RETURN type(r), count(*), sum(size(keys(r))) ORDER BY type(r)").Rows); got !=
+		`[["IMPLEMENTS" 1 2] ["REFERENCES" 1 1]]` {
+		t.Errorf("the converted store's relationships are %s, want the fixture's", got)
+	}
+	p.signalAndWait(t, syscall.SIGINT)
 }
 
 // assertRelPropFixtureContent is the content half of acceptance criterion 88 for
