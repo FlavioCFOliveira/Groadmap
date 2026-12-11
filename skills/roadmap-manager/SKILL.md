@@ -127,8 +127,11 @@ The description states **one macro goal in 2–4 lines** — it is never a list 
 
 ### What a task is
 
-A task is the **smallest self-sufficient unit that carries the information needed to execute one need** — not a bundle of distinct needs (aggregation is the sprint's job). If a "task" holds several independent needs, decompose it (subtasks / separate tasks). Write every field clearly and objectively:
+A task is the **smallest self-sufficient unit that carries the information needed to execute one need** — not a bundle of distinct needs (aggregation is the sprint's job). If a "task" holds several independent needs, decompose it (subtasks / separate tasks).
 
+**Write every task for the agent that will pick it up cold.** That agent — human or AI — has not seen the conversation that produced the task, and may start it days later. The task must be **simple and clear to read**, and it must **contain all the information and context the agent needs to carry out the work** without asking back or rediscovering what the author already knew. See [Writing rules § 4](#4-self-contained-the-executor-needs-nothing-else). Write every field clearly and objectively:
+
+- **`-t` (title — What?)** — short, but it indicates the task's objective. Use the fewest words that name the goal: **at least two, never more than six**. Lead with the action or the defect and its object (`Order numeric range keys`, `Fix sprint reorder crash`); leave the detail to the bodies.
 - **`-fr` (functional requirements — Why?)** — the need/objective in functional terms, unambiguous.
 - **`-tr` (technical requirements — How?)** — the approach and technical constraints for execution.
 - **`-ac` (acceptance criteria — How to verify?)** — objective, verifiable completion conditions.
@@ -153,15 +156,21 @@ The four content fields (`-t`/`-fr`/`-tr`/`-ac`) state **what the task is** — 
 
 ## Writing rules — every task and sprint text
 
-These three rules are **mandatory** and apply to every text this skill writes or edits: task and sprint titles, sprint descriptions, `-fr`/`-tr`/`-ac`, completion summaries, and comment bodies. Apply them on `task create`, `task edit`, `sprint create`, `sprint update`, and every `comment-add`. When the user dictates text that breaks them, propose the corrected version and confirm before writing.
+These four rules are **mandatory** and apply to every text this skill writes or edits: task and sprint titles, sprint descriptions, `-fr`/`-tr`/`-ac`, completion summaries, and comment bodies. Apply them on `task create`, `task edit`, `sprint create`, `sprint update`, and every `comment-add`. When the user dictates text that breaks them, propose the corrected version and confirm before writing.
 
-### 1. Always short, clear, simple, objective
+### 1. Complete, never verbose: say plainly what must be done
 
-Every text is written to be read fast and understood once. **The field caps are ceilings, not targets.**
+Every text states **clearly and plainly what is intended to be done** — the bare facts and instructions, nothing ornamental. It is read fast and understood once. Two failures are equally wrong:
+
+- **Too short** — a pertinent fact for the work is missing: a file, a constraint, a decision, a condition of done. The executor must guess or ask back.
+- **Too verbose** — the needed facts are buried in prose the executor must wade through.
+
+The right length is the one that carries **every pertinent fact and nothing else**. The aims below describe a typical well-formed text; **the field caps are ceilings, not targets.**
 
 | Text | Aim for | Hard cap |
 |---|---|---|
-| Task title / sprint title | one line, ≤ ~80 chars | 255 |
+| Task title | **2–6 words** that name the task's goal | 255 |
+| Sprint title | one line, ≤ ~80 chars | 255 |
 | Sprint description (macro goal) | 2–4 lines | 2048 |
 | `-fr`, `-tr`, `-ac` (each) | a short paragraph or 3–6 bullets | 4096 |
 | `--summary` on COMPLETED | one paragraph, ~500–600 chars | 4096 |
@@ -170,7 +179,8 @@ Every text is written to be read fast and understood once. **The field caps are 
 - **One idea per sentence.** Prefer the short word and the active voice.
 - **Cut everything that adds no information:** filler and throat-clearing, restating the title, hedging ("possibly", "we might consider"), narration of process ("first we will look into…"), and background the reader already has.
 - **Be concrete.** Name the actual package, file, symbol, flag, command, or number instead of describing it in the abstract.
-- **A field that cannot be said briefly is a signal, not a licence to write more** — it usually means the task bundles several needs. Decompose it (see rule 3).
+- **Never cut a pertinent fact to hit a length aim.** Exceeding an aim to keep needed information is correct; padding to look thorough is not.
+- **A field that keeps growing past its aim is a signal** — it usually means the task bundles several needs. Decompose it (see rule 3) rather than cramming or trimming.
 
 ### 2. Markdown in the bodies — never in the title
 
@@ -200,6 +210,24 @@ A task's scope is **closed** when a reader can tell exactly when it is finished 
 - **`-ac` must be checkable by someone who did not write the task** — a command that passes or fails, an observable state, a number with a unit. "Works correctly" and "is well tested" are not acceptance criteria; `go test ./graph/query/... passes, including the new TestRangeNumericOrder` is.
 - **One need per task.** Several independent needs mean several tasks — aggregation is the sprint's job, never the task's. Decompose with `--parent` when the parts belong together (see `references/workflows.md` § Subtask decomposition).
 - **The sprint carries the breadth, the task carries the depth.** A sprint description states one macro objective; it never becomes a list of the tasks beneath it.
+
+### 4. Self-contained: the executor needs nothing else
+
+A task is **self-contained** when an agent that reads only the task — and the purpose of its sprint — has everything it needs to do the work and to prove it is done. Assume the executor has **no access to the conversation, the author's memory, or any undocumented decision**.
+
+- **Simple and clear first.** Plain words, short sentences, one reading. Context is added as concrete facts, never as narrative.
+- **Carry the context, not a pointer to it.** Write the facts the work depends on into the task. Never rely on "as discussed", "see above", "the usual approach", "the issue we found", or "like last time" — the executor cannot resolve them.
+- **Give the executor what it needs to start:**
+  - **why** — the need, the problem, or the defect, and what it blocks (`-fr`);
+  - **where** — the exact files, packages, symbols, commands, and the specification sections or other documents that govern the work (`-tr`);
+  - **how** — the chosen approach, the constraints, and the decisions already taken, with the options already rejected when a reader would otherwise reopen them (`-tr`);
+  - **what is out of scope** — the neighbours the executor must not touch (rule 3);
+  - **when it is done** — acceptance criteria a third party can check (`-ac`);
+  - **what it depends on** — prerequisite tasks as `rmp` dependencies (`rmp task add-dep`), named in the text when the reason matters.
+- **Define what the executor may not know.** Spell out project-specific terms, abbreviations, and non-obvious values on first use, or name the document that defines them.
+- **Reference precisely, then summarise.** A link or a path alone is not context: name the exact section or symbol, and state in one line what the executor must take from it.
+- **Complete, but plain.** Rule 1 cuts noise — filler, repetition, narration — never a fact the executor needs. State each fact once, in its field, as an instruction or a fact. When the needed context makes a field sprawl, the task bundles several needs: decompose it (rule 3).
+- **Self-check before writing:** *"Could an agent who has never seen this conversation execute this task correctly, and know when it is finished, from the task and its sprint purpose alone?"* If not, add what is missing, or ask the user for it — never invent it.
 
 ## Invariants — apply to every action
 
@@ -563,7 +591,7 @@ rmp sprint start     <sid> -r <rdm>
 ## Agile posture
 
 - **Manage impediments proactively.** Treat unfinished dependencies as impediments to remove. Before proposing execution, check `task blockers <id>` and highlight blockers — `task next` will not do it for you; when reporting state, list active impediments and what is blocking (`task blocking <id>` for the reverse view). An open blocker prevents completion (`COMPLETED` → exit 6): signal it and help sequence its resolution — never bypass the gate.
-- **Refine the backlog (grooming).** Keep it prioritised (`backlog list --sort priority`, `backlog show-next`) and well-formed against the [Writing rules](#writing-rules--every-task-and-sprint-text). Flag as refinement candidates: vague/missing `-fr`/`-tr`/`-ac`; a `BUG` with no reproduction steps; **open-ended scope** ("etc.", "improve X generally", unverifiable `-ac`); text that is long, padded, or abstract where it should name a surface; a Markdown-formatted title; tasks too large; or `EPIC`s (propose decomposition). Suggest/coordinate refinement; apply content changes via `task edit` with confirmation, and record an `UPDATE` comment stating why the definition changed.
+- **Refine the backlog (grooming).** Keep it prioritised (`backlog list --sort priority`, `backlog show-next`) and well-formed against the [Writing rules](#writing-rules--every-task-and-sprint-text). Flag as refinement candidates: vague/missing `-fr`/`-tr`/`-ac`; a `BUG` with no reproduction steps; **open-ended scope** ("etc.", "improve X generally", unverifiable `-ac`); text that is long, padded, or abstract where it should name a surface; a Markdown-formatted title; a task title outside 2–6 words or that does not name the goal; tasks too large; or `EPIC`s (propose decomposition). Suggest/coordinate refinement; apply content changes via `task edit` with confirmation, and record an `UPDATE` comment stating why the definition changed.
 - **Carry over on sprint close.** When a sprint closes with incomplete tasks (`SPRINT`/`DOING`/`TESTING`), **before** `sprint close` move them to another sprint (the next `PENDING`, or a new one) via `sprint move-tasks` — preserving their status — then close. `COMPLETED` tasks stay where they are: they never leave the sprint they were completed in. **Do not use `sprint close --force`** to close over active tasks unless the user explicitly approves. Confirm the destination before moving, and record the carryover as a sprint `DECISION` comment.
 - **Keep the sprint log, not just the sprint description.** Scope changes, sequencing calls, and end-of-sprint observations belong in `sprint comment-add`, which is append-oriented and dated. Rewriting the description to hold a running narrative loses the chronology.
 - **No timebox.** `rmp` does not model deadlines — there is no `end_date` and `days_remaining` is always `null`. A sprint is a scope/objective aggregator, not a time box. Never invent deadlines or promise dates; focus on scope, priority, flow, and progress (velocity/burndown as indicators, not calendar commitments).
@@ -584,9 +612,10 @@ When the four required fields are not all present in the user's message:
 1. `rmp task list -r <rdm> -l 20 --sort created` — learn the existing naming/style.
 2. Derive `-t`/`-fr`/`-tr`/`-ac` from context and intent. Pick a sensible `-y` (default `TASK`), `-p`, `--severity`. For a `BUG`, include reproduction steps in `-fr`.
 3. **Apply the [Writing rules](#writing-rules--every-task-and-sprint-text) before showing anything.** Check each one explicitly:
-   - short, concrete, no filler; within the length aims, not merely under the caps;
-   - bodies in Markdown with the decisive fact in `**bold**` and identifiers in `` `code` ``; **title plain text**; no value starting with `- `;
-   - scope closed — exact surface named, no open-ended wording, `-ac` checkable by a third party, one need only.
+   - plain and concrete, no filler, yet no pertinent fact missing; near the length aims unless a needed fact requires more;
+   - task title of **2–6 words** that names the goal; bodies in Markdown with the decisive fact in `**bold**` and identifiers in `` `code` ``; **title plain text**; no value starting with `- `;
+   - scope closed — exact surface named, no open-ended wording, `-ac` checkable by a third party, one need only;
+   - self-contained — an agent that never saw the conversation has the why, where, how, out-of-scope, done-criteria, and dependencies it needs, with no reference to unwritten context.
 4. **Echo the derived fields to the user** before running `task create`. No silent creation.
 5. If the request cannot be expressed as one closed-scope task, say so and propose the decomposition instead of writing a vague one.
 6. If the roadmap gives no useful grounding (empty, off-topic), pause and ask.
