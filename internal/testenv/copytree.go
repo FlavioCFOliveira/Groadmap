@@ -26,6 +26,15 @@ const SingleFileStoreFixture = "internal/graphstore/testdata/singlefile-store"
 // written and what the previous engine read back from it.
 const RelPropStoreFixture = "internal/graphstore/testdata/relprop-v0172-store"
 
+// RelPropNoSnapshotStoreFixture is the path, relative to the module root, of a
+// graph store written by `rmp graph serve` built against GoGraph v0.17.2 and
+// killed before any fold: a store in the earlier relationship-property format
+// with a segmented write-ahead log and no snapshot, whose whole history is in
+// the log. internal/graphserve/migration_test.go
+// (TestServe_ForwardsTheConversionRecordOfAStoreWithoutASnapshot) records how it
+// was written and what the previous engine read back from it.
+const RelPropNoSnapshotStoreFixture = "internal/graphstore/testdata/relprop-v0172-nosnapshot-store"
+
 // CopyTree copies the directory tree at src to dst, which must not exist yet,
 // with every directory at 0700 and every file at 0600 — the modes a roadmap's
 // graph store carries. It copies regular files and directories only, reading

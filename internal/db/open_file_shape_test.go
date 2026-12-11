@@ -208,9 +208,9 @@ func rawWritable(t *testing.T, path string) *sql.DB {
 }
 
 func TestOpen_NewerSchemaIsRefusedForEveryOpenAndNothingIsWritten(t *testing.T) {
-	// 1.100.0 is newer than 1.17.0 numerically and older lexically: the
+	// 1.100.0 is newer than 1.18.0 numerically and older lexically: the
 	// comparison must be the numeric one.
-	for _, version := range []string{"1.100.0", "2.0.0", "1.17.1"} {
+	for _, version := range []string{"1.100.0", "2.0.0", "1.18.1"} {
 		t.Run(version, func(t *testing.T) {
 			path, before := newerFixture(t, "future-ledger", version)
 			for _, open := range []struct {

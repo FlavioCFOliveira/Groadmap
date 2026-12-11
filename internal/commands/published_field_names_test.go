@@ -274,7 +274,7 @@ func TestOneCommandNamesOneFieldOneWayWhateverTheRule(t *testing.T) {
 	}{
 		{"empty value", "", published + " cannot be empty"},
 		{"oversize value", strings.Repeat("x", models.MaxTaskFunctionalRequirements+1),
-			published + " exceeds maximum length of 4096 characters"},
+			published + " exceeds maximum length of 16384 characters"},
 		{"control character", controlCharProbe, published + ": control characters are not allowed"},
 	}
 

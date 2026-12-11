@@ -228,8 +228,8 @@ func FieldTooLargeError(field Field, limit int) error {
 // It is one exported function rather than a call to utf8.RuneCountInString at
 // each cap because the defect it closes was not a wrong count in one place — it
 // was TWO UNITS in one codebase. The comment body counted code points while the
-// seven task and sprint caps counted bytes with len(), so a body of 4096 CJK
-// characters was accepted at its documented maximum while a title of 102 CJK
+// seven task and sprint caps counted bytes with len(), so a body of CJK
+// characters at its documented maximum was accepted while a title of 102 CJK
 // characters was refused for exceeding one of 255. A single definition is what
 // makes that divergence impossible to reintroduce a field at a time;
 // internal/utils/field_length_unit_test.go is the gate that keeps every cap

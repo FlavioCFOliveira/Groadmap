@@ -3,12 +3,12 @@ name: roadmap-manager
 model: inherit
 description: Sole operator of the local Groadmap CLI (`rmp`) — the single source of truth for a project's tasks, sprints, and backlog, in per-roadmap SQLite databases under `~/.roadmaps/<name>/`. Self-contained: needs no other skill to plan, coordinate, and report roadmap work. Trigger it to create/list/inspect/edit/transition tasks, sprints, or backlog items; run the sprint lifecycle (plan/start/close/reopen); move a task across `BACKLOG → SPRINT → DOING → TESTING → COMPLETED`; set priority or severity; manage dependencies and subtasks; reorder or move tasks within or between sprints; read the audit log or statistics; work out what to do next; resume an interrupted task; or produce a status report ("ponto de situação", PDS). Trigger it equally for the typed comment log — write a FINDING, HYPOTHESIS, TEST, DECISION, PROGRESS, UPDATE or NOTE entry as the work happens, and read it back to recover a task's history and the reasoning behind past decisions. Bare cues: "rmp", "groadmap", "roadmap", "sprint", "backlog", "pds", ids like `#42`, "what's next?", "mark this done", "reopen task N", "block A on B", "close the sprint", "log this decision", "keep this test result", "why was this decided?", "what was already tried?". Do NOT use it for GitHub Issues, Jira, Linear or any remote tracker; to write code, tests, audits, git operations or specifications (delegate those); or for `rmp graph …` — the knowledge graph belongs to the `knowledge-authority` skill.
 metadata:
-  rmp-version: "1.22.0"
+  rmp-version: "1.23.0"
 ---
 
 # Roadmap Manager
 
-Drive the `rmp` (Groadmap) CLI — aligned with **binary v1.22.0** — and coordinate all roadmap, sprint, task, and backlog work. This skill is the single source of truth for a project's planning and execution state.
+Drive the `rmp` (Groadmap) CLI — aligned with **binary v1.23.0** — and coordinate all roadmap, sprint, task, and backlog work. This skill is the single source of truth for a project's planning and execution state.
 
 **Coordinate, never implement.** This skill operates the CLI autonomously; the actual work behind a task — code, tests, security/performance audits, git operations, specifications — is out of scope and is handed to the appropriate specialist agent or human. Never mark a task `COMPLETED` without confirmation that its acceptance criteria are met.
 
@@ -75,7 +75,7 @@ Every command in this skill's scope except `roadmap list/create/remove` and the 
 
    | Key | Owner | Meaning |
    |---|---|---|
-   | `roadmap` | **shared** | The rmp roadmap holding this project's tasks and sprints. Passed as `-r`. Must match `^[a-z0-9_-]+$`, ≤ 50 chars. |
+   | `roadmap` | **shared** | The rmp roadmap holding this project's tasks and sprints. Passed as `-r`: the exact name of an existing roadmap directory under `~/.roadmaps/`, byte for byte and letter case significant; no character set or length limit applies (only `roadmap create` requires `^[a-z0-9_-]+$`, ≤ 50 chars). |
    | `socket` | `knowledge-authority` | The knowledge-graph server socket. **Not this skill's concern** — read it never, write it never, and above all **never drop it** when editing the file. |
 
    **Legacy bare form — still supported and still in use.** A `.rmp` containing no
@@ -172,9 +172,9 @@ The right length is the one that carries **every pertinent fact and nothing else
 | Task title | **2–6 words** that name the task's goal | 255 |
 | Sprint title | one line, ≤ ~80 chars | 255 |
 | Sprint description (macro goal) | 2–4 lines | 2048 |
-| `-fr`, `-tr`, `-ac` (each) | a short paragraph or 3–6 bullets | 4096 |
-| `--summary` on COMPLETED | one paragraph, ~500–600 chars | 4096 |
-| Comment body | one focused entry, a few lines | 4096 |
+| `-fr`, `-tr`, `-ac` (each) | a short paragraph or 3–6 bullets | 16384 |
+| `--summary` on COMPLETED | one paragraph, ~500–600 chars | 16384 |
+| Comment body | one focused entry, a few lines | 16384 |
 
 - **One idea per sentence.** Prefer the short word and the active voice.
 - **Cut everything that adds no information:** filler and throat-clearing, restating the title, hedging ("possibly", "we might consider"), narration of process ("first we will look into…"), and background the reader already has.
@@ -237,11 +237,11 @@ These are correctness gates the CLI enforces; it rejects violations.
 2. **Task lifecycle:** `BACKLOG → SPRINT → DOING → TESTING → COMPLETED`, plus `TESTING → DOING` for rework. Those are the only manual transitions (`task stat`); any other is rejected (exit 6) — including `BACKLOG → DOING`, which skips the sprint, and `task stat <id> BACKLOG` on any sprint member, `COMPLETED` included.
 3. **Never set `SPRINT` manually.** `task stat <id> SPRINT` is rejected (exit 6). Only `sprint add-tasks` (`BACKLOG → SPRINT`, atomically) and `task reopen` (back to `SPRINT` inside the task's sprint) set it.
 4. **`→ DOING` requires `--commit-open <hash>`; `→ COMPLETED` requires `--commit-close <hash>`.** Each flag is rejected on every other transition (exit 6). 7–64 hex characters, any case, stored lowercase. `rmp` runs no git command — the caller supplies the hash. See [Commit-hash discipline](#commit-hash-discipline).
-5. **`--summary` / `-s` is valid ONLY on the `→ COMPLETED` transition** (≤ 4096), where it is **optional**. Using it on any other transition is rejected (exit 6).
+5. **`--summary` / `-s` is valid ONLY on the `→ COMPLETED` transition** (≤ 16384), where it is **optional**. Using it on any other transition is rejected (exit 6).
 6. **`COMPLETED` is gated** — rejected (exit 6) if any subtask or dependency is not `COMPLETED`. **`task next` does NOT pre-filter blocked tasks** — check `task blockers <id>` yourself.
 7. **`task remove` is BACKLOG-only AND subtask-free.** A sprint member leaves its sprint through `sprint remove-tasks` first; a COMPLETED task must first be returned to SPRINT with `task reopen`, because a COMPLETED task never leaves its sprint. A task with any subtask is rejected until the subtasks are removed.
 8. **`task reopen`** returns a `DOING`, `TESTING` or `COMPLETED` task to **`SPRINT` inside the sprint it belongs to** — it keeps its sprint and its position. It clears `started_at`, `tested_at`, `closed_at`, `completion_summary`, and `commit_close`; it **preserves `commit_open`** (the commit the work started from stays a historical fact). Ids already in `SPRINT` or `BACKLOG` are skipped with a note on stderr. A task whose sprint is `CLOSED` is refused (exit 6) — `sprint reopen` first. A reopened `COMPLETED` task counts against the sprint's `--max-tasks` again, so a reopen that would exceed the cap is refused too (exit 6, `reopening N task(s) would exceed sprint #S capacity (L/M tasks active)`). A reopened `COMPLETED` task counts against the sprint's `--max-tasks` again, so a reopen that would exceed the cap is refused too (exit 6, `reopening N task(s) would exceed sprint #S capacity (L/M tasks active)`).
-9. **`task create`** requires four non-empty fields: `-t` (≤ 255), `-fr`, `-tr`, `-ac` (each ≤ 4096). `--parent <id>` makes it a subtask but does **not** force `-y SUB_TASK` — set the type explicitly if you want it.
+9. **`task create`** requires four non-empty fields: `-t` (≤ 255), `-fr`, `-tr`, `-ac` (each ≤ 16384). `--parent <id>` makes it a subtask but does **not** force `-y SUB_TASK` — set the type explicitly if you want it.
 10. **Sprint lifecycle:** `create → start → close → reopen`. **At most one OPEN sprint per roadmap.**
 11. **`sprint create` requires BOTH `-t` (≤ 255) AND `-d` (≤ 2048)** — both mandatory; together they state the macro objective.
 12. **`sprint close`** rejects if any task is still `SPRINT`/`DOING`/`TESTING`. `--force` bypasses the check (warns on stderr) — only with explicit user approval.
@@ -451,7 +451,7 @@ rmp sprint comment-list <sid> -r <rdm>                 # the sprint's own narrat
 ### Mechanics and hygiene
 
 - **Long bodies go through stdin.** Omit `--body` and pipe the text (`cat finding.md | rmp task comment-add <id> -r <rdm> --type FINDING`) — this avoids shell-quoting damage on multi-paragraph text. Supplying neither `--body` nor stdin is exit 2. A type-only `comment-edit` never reads a terminal, but it does read a piped or redirected stdin to check that it is empty: data there is refused (exit 2), and a pipe that never closes keeps it waiting — run it with `</dev/null` from a script.
-- **Bodies obey the [Writing rules](#writing-rules--every-task-and-sprint-text):** Markdown, the decisive fact in `**bold**`, identifiers in `` `code` ``, `*` for bullets (never `- `), ≤ 4096 chars, one focused entry per comment. One entry per fact — do not batch a day's work into a single wall of text.
+- **Bodies obey the [Writing rules](#writing-rules--every-task-and-sprint-text):** Markdown, the decisive fact in `**bold**`, identifiers in `` `code` ``, `*` for bullets (never `- `), ≤ 16384 chars, one focused entry per comment. One entry per fact — do not batch a day's work into a single wall of text.
 - **`-y`/`--type` on `comment-*` means a COMMENT type, not a `TaskType`.** Passing `BUG` there is exit 6.
 - **`comment-edit` and `comment-remove` take the COMMENT's own id** (returned by `comment-add`), not the task's or sprint's id; task and sprint comment ids are separate sequences.
 - **Always available, never a gate.** Comments are accepted in every status, `COMPLETED` and `CLOSED` included, and no comment ever changes or gates a status — so a late-arriving finding still belongs on the task rather than nowhere.
@@ -557,7 +557,7 @@ rmp task stat <id> TESTING -r <rdm>
 # → delegate validation against the acceptance criteria; record the verification as a TEST comment
 rmp task comment-list <id> -r <rdm>               # READ AGAIN — check the closing bar, draft the summary from it
 #   success: commit the work FIRST, then close with that commit's hash:
-#            rmp task stat <id> COMPLETED -r <rdm> --commit-close <hash> --summary "Concise outcome (≤ 4096 chars)"
+#            rmp task stat <id> COMPLETED -r <rdm> --commit-close <hash> --summary "Concise outcome (≤ 16384 chars)"
 #   failure: rmp task stat <id> DOING -r <rdm> --commit-open <hash>    (loop; record a FINDING saying why)
 ```
 

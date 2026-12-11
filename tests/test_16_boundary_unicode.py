@@ -10,7 +10,7 @@ CHECK(length(<column>) <= N) enforces on the column. Two groups of tests cover
 them, and the distinction matters:
 
   * TestBoundaryUnicode drives each cap with ASCII. Those cases pin the NUMBER
-    (255, 4096, 2048) and nothing about the unit, because for ASCII the byte
+    (255, 16384, 2048) and nothing about the unit, because for ASCII the byte
     count and the character count are the same. They passed unchanged while the
     application counted bytes and refused a 102-character CJK title.
   * TestLengthCapsCountCharacters drives every cap in four scripts of one, two,
@@ -237,9 +237,9 @@ class TestBoundaryUnicode:
         assert exit_code != 0, "Title of 256 characters should be rejected"
 
     def test_functional_requirements_at_exact_max_length_accepted(self):
-        """Functional requirements at exactly 4096 ASCII characters must be accepted."""
+        """Functional requirements at exactly 16384 ASCII characters must be accepted."""
         roadmap = self.test.create_roadmap()
-        exact_fr = "f" * 4096
+        exact_fr = "f" * 16384
         task_id = self.test.create_task(
             roadmap,
             title="Verify functional requirements max-length boundary",
@@ -249,30 +249,30 @@ class TestBoundaryUnicode:
         )
         result = self.test.run_cmd_json(["task", "get", "-r", roadmap, str(task_id)])
         stored_fr = result[0]["functional_requirements"]
-        assert len(stored_fr) == 4096, (
-            f"Stored FR length {len(stored_fr)} does not match expected 4096"
+        assert len(stored_fr) == 16384, (
+            f"Stored FR length {len(stored_fr)} does not match expected 16384"
         )
 
     def test_functional_requirements_one_beyond_max_rejected(self):
-        """Functional requirements at 4097 ASCII characters (max+1) must be rejected."""
+        """Functional requirements at 16385 ASCII characters (max+1) must be rejected."""
         roadmap = self.test.create_roadmap()
-        over_fr = "f" * 4097
+        over_fr = "f" * 16385
         exit_code, _, _ = self.test.run_cmd(
             [
                 "task", "create", "-r", roadmap,
                 "-t", "Verify functional requirements over-max rejection",
                 "-fr", over_fr,
-                "-tr", "The create path enforces the 4096-character requirement cap",
+                "-tr", "The create path enforces the 16384-character requirement cap",
                 "-ac", "Error returned and no task created",
             ],
             check=False,
         )
-        assert exit_code != 0, "Functional requirements of 4097 characters should be rejected"
+        assert exit_code != 0, "Functional requirements of 16385 characters should be rejected"
 
     def test_technical_requirements_at_exact_max_length_accepted(self):
-        """Technical requirements at exactly 4096 ASCII characters must be accepted."""
+        """Technical requirements at exactly 16384 ASCII characters must be accepted."""
         roadmap = self.test.create_roadmap()
-        exact_tr = "t" * 4096
+        exact_tr = "t" * 16384
         task_id = self.test.create_task(
             roadmap,
             title="Verify technical requirements max-length boundary",
@@ -282,14 +282,14 @@ class TestBoundaryUnicode:
         )
         result = self.test.run_cmd_json(["task", "get", "-r", roadmap, str(task_id)])
         stored_tr = result[0]["technical_requirements"]
-        assert len(stored_tr) == 4096, (
-            f"Stored TR length {len(stored_tr)} does not match expected 4096"
+        assert len(stored_tr) == 16384, (
+            f"Stored TR length {len(stored_tr)} does not match expected 16384"
         )
 
     def test_acceptance_criteria_at_exact_max_length_accepted(self):
-        """Acceptance criteria at exactly 4096 ASCII characters must be accepted."""
+        """Acceptance criteria at exactly 16384 ASCII characters must be accepted."""
         roadmap = self.test.create_roadmap()
-        exact_ac = "c" * 4096
+        exact_ac = "c" * 16384
         task_id = self.test.create_task(
             roadmap,
             title="Verify acceptance criteria max-length boundary",
@@ -299,57 +299,57 @@ class TestBoundaryUnicode:
         )
         result = self.test.run_cmd_json(["task", "get", "-r", roadmap, str(task_id)])
         stored_ac = result[0]["acceptance_criteria"]
-        assert len(stored_ac) == 4096, (
-            f"Stored AC length {len(stored_ac)} does not match expected 4096"
+        assert len(stored_ac) == 16384, (
+            f"Stored AC length {len(stored_ac)} does not match expected 16384"
         )
 
     def test_technical_requirements_one_beyond_max_rejected(self):
-        """Technical requirements at 4097 ASCII characters (max+1) must be rejected."""
+        """Technical requirements at 16385 ASCII characters (max+1) must be rejected."""
         roadmap = self.test.create_roadmap()
-        over_tr = "t" * 4097
+        over_tr = "t" * 16385
         exit_code, _, stderr = self.test.run_cmd(
             [
                 "task", "create", "-r", roadmap,
                 "-t", "Verify technical requirements over-max rejection",
-                "-fr", "Validation should enforce the 4096-character limit",
+                "-fr", "Validation should enforce the 16384-character limit",
                 "-tr", over_tr,
                 "-ac", "Error returned and no task created",
             ],
             check=False,
         )
         assert exit_code == 6, (
-            f"TR of 4097 characters must exit 6 (validation); got {exit_code}, stderr={stderr}"
+            f"TR of 16385 characters must exit 6 (validation); got {exit_code}, stderr={stderr}"
         )
-        # stderr should reference the field or 4096 limit
-        assert "technical" in stderr.lower() or "4096" in stderr, (
+        # stderr should reference the field or 16384 limit
+        assert "technical" in stderr.lower() or "16384" in stderr, (
             f"stderr must reference the field or its limit; got {stderr!r}"
         )
 
     def test_acceptance_criteria_one_beyond_max_rejected(self):
-        """Acceptance criteria at 4097 ASCII characters (max+1) must be rejected."""
+        """Acceptance criteria at 16385 ASCII characters (max+1) must be rejected."""
         roadmap = self.test.create_roadmap()
-        over_ac = "c" * 4097
+        over_ac = "c" * 16385
         exit_code, _, stderr = self.test.run_cmd(
             [
                 "task", "create", "-r", roadmap,
                 "-t", "Verify acceptance criteria over-max rejection",
-                "-fr", "Validation should enforce the 4096-character limit",
+                "-fr", "Validation should enforce the 16384-character limit",
                 "-tr", "AC oversize boundary test",
                 "-ac", over_ac,
             ],
             check=False,
         )
         assert exit_code == 6, (
-            f"AC of 4097 characters must exit 6 (validation); got {exit_code}, stderr={stderr}"
+            f"AC of 16385 characters must exit 6 (validation); got {exit_code}, stderr={stderr}"
         )
-        assert "acceptance" in stderr.lower() or "4096" in stderr, (
+        assert "acceptance" in stderr.lower() or "16384" in stderr, (
             f"stderr must reference the field or its limit; got {stderr!r}"
         )
 
-    def test_fr_tr_ac_at_4095_accepted(self):
-        """Each text field at 4095 ASCII characters (one below max) must be accepted."""
+    def test_fr_tr_ac_at_16383_accepted(self):
+        """Each text field at 16383 ASCII characters (one below max) must be accepted."""
         roadmap = self.test.create_roadmap()
-        under = "x" * 4095
+        under = "x" * 16383
         task_id = self.test.create_task(
             roadmap,
             title="Below-max boundary sanity check across all text fields",
@@ -358,9 +358,9 @@ class TestBoundaryUnicode:
             acceptance_criteria=under,
         )
         result = self.test.run_cmd_json(["task", "get", "-r", roadmap, str(task_id)])[0]
-        assert len(result["functional_requirements"]) == 4095
-        assert len(result["technical_requirements"]) == 4095
-        assert len(result["acceptance_criteria"]) == 4095
+        assert len(result["functional_requirements"]) == 16383
+        assert len(result["technical_requirements"]) == 16383
+        assert len(result["acceptance_criteria"]) == 16383
 
     def test_fr_oversize_via_edit_rejected(self):
         """`task edit` must reject an oversized functional_requirements update too,
@@ -373,22 +373,22 @@ class TestBoundaryUnicode:
             technical_requirements="small TR",
             acceptance_criteria="small AC",
         )
-        over_fr = "f" * 4097
+        over_fr = "f" * 16385
         exit_code, _, stderr = self.test.run_cmd(
             ["task", "edit", "-r", roadmap, str(task_id), "-fr", over_fr],
             check=False,
         )
         assert exit_code == 6, (
-            f"edit with FR>4096 must exit 6; got {exit_code}, stderr={stderr}"
+            f"edit with FR>16384 must exit 6; got {exit_code}, stderr={stderr}"
         )
 
     def test_completion_summary_at_exact_max_accepted(self):
-        """completion_summary at exactly 4096 ASCII characters must be accepted on COMPLETED transition."""
+        """completion_summary at exactly 16384 ASCII characters must be accepted on COMPLETED transition."""
         roadmap = self.test.create_roadmap()
         task_id = self.test.create_task(
             roadmap,
             title="Boundary check for completion_summary max length",
-            functional_requirements="The summary field has its own 4096-character ceiling",
+            functional_requirements="The summary field has its own 16384-character ceiling",
             technical_requirements="The set-status path accepts --summary at the limit",
             acceptance_criteria="Stored completion_summary length matches input verbatim",
         )
@@ -397,14 +397,14 @@ class TestBoundaryUnicode:
         self.test.run_cmd(["task", "stat", "-r", roadmap, str(task_id), "DOING", "--commit-open", "6c8064a"])
         self.test.run_cmd(["task", "stat", "-r", roadmap, str(task_id), "TESTING"])
 
-        exact_summary = "s" * 4096
+        exact_summary = "s" * 16384
         self.test.run_cmd([
             "task", "stat", "-r", roadmap, str(task_id), "COMPLETED", "--commit-close", "4c4ccea",
             "--summary", exact_summary,
         ])
         stored = self.test.run_cmd_json(["task", "get", "-r", roadmap, str(task_id)])[0]
         assert stored["completion_summary"] is not None
-        assert len(stored["completion_summary"]) == 4096
+        assert len(stored["completion_summary"]) == 16384
 
     # ==================== Unicode round-trips ====================
 
@@ -919,9 +919,9 @@ class TestLengthCapsCountCharacters:
     # from the binary because a test that took the number from the thing under
     # test could not detect the number changing.
     TITLE_MAX = 255
-    REQUIREMENT_MAX = 4096
+    REQUIREMENT_MAX = 16384
     SPRINT_DESCRIPTION_MAX = 2048
-    COMMENT_BODY_MAX = 4096
+    COMMENT_BODY_MAX = 16384
 
     # One seed per script, mirroring internal/testenv/lengthprobes.go so the Go
     # suite and this one exercise the same boundary. Each seed is free of
@@ -1092,7 +1092,7 @@ class TestLengthCapsCountCharacters:
                 roadmap,
                 title=f"Close the reconciliation run for the {script} ledger",
                 functional_requirements="The completion summary records what was reconciled",
-                technical_requirements="The summary is capped at 4096 characters",
+                technical_requirements="The summary is capped at 16384 characters",
                 acceptance_criteria="A summary at the maximum is stored verbatim",
             )
             sprint_id = self.test.create_sprint(

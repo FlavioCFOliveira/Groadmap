@@ -64,7 +64,7 @@ Status workflow (per SPEC/STATE_MACHINE.md):
       target status, and its absence on its own target status is rejected (exit 6) too.
     - A commit hash is 7 to 64 hexadecimal characters, any letter case, stored lowercase.
       You supply it: rmp runs no git command and reads no repository.
-    - On COMPLETED transition you may attach a free-form summary with --summary / -s (max 4096 chars).
+    - On COMPLETED transition you may attach a free-form summary with --summary / -s (max 16384 chars).
     - 'task reopen' clears started_at, tested_at, closed_at, completion_summary and
       commit_close; commit_open is preserved.
 
@@ -106,11 +106,11 @@ Options (list — all filters compose with AND):
 Options (create / edit):
   -t,  --title <text>               Task title (max 255 chars)
   -fr, --functional-requirements <text>
-                                    Functional requirements — Why? (max 4096 chars)
+                                    Functional requirements — Why? (max 16384 chars)
   -tr, --technical-requirements <text>
-                                    Technical requirements — How? (max 4096 chars)
+                                    Technical requirements — How? (max 16384 chars)
   -ac, --acceptance-criteria <text>
-                                    Acceptance criteria — How to verify? (max 4096 chars)
+                                    Acceptance criteria — How to verify? (max 16384 chars)
   -y,  --type <type>                Task type (default: TASK)
   -p,  --priority <n>               Initial/new priority (0-9, default 0)
        --severity <n>               Initial/new severity (0-9, default 0)
@@ -123,14 +123,14 @@ Options (stat):
   -cc, --commit-close <hash>        Git commit the work is concluded at (7-64 hex chars,
                                     stored lowercase). REQUIRED when the target status
                                     is COMPLETED; rejected for any other target status.
-  -s,  --summary <text>             Completion summary (max 4096 chars; only valid when
+  -s,  --summary <text>             Completion summary (max 16384 chars; only valid when
                                     target status is COMPLETED)
 
 Options (comment-add / comment-list / comment-edit):
   -y, --type <TYPE>                 Comment type (see the comment-type list above).
                                     REQUIRED on comment-add, optional filter on
                                     comment-list, optional new value on comment-edit.
-  -b, --body <text>                 Comment text (max 4096 chars). On comment-add and
+  -b, --body <text>                 Comment text (max 16384 chars). On comment-add and
                                     comment-edit the body may instead arrive on standard
                                     input, under a bounded read, when absent —
                                     on comment-edit only if --type is absent too. A

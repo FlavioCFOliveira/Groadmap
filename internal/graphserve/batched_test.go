@@ -7,9 +7,9 @@
 // internal/graphclient pins the classification of a batched statement against a
 // scripted server, because only a scripted server can promise the exact code and
 // message. What a script cannot establish is that the REAL engine gives a
-// batched statement that code, forwards the committed count for a lost conflict
-// and withholds it otherwise, and leaves the committed batches in the store
-// exactly once. This file assembles a real server from the same build the
+// batched statement that code, forwards the committed count for every cause —
+// an internal cause replaced by the generic text included — and leaves the
+// committed batches in the store exactly once. This file assembles a real server from the same build the
 // production startup sequence uses, as concurrency_test.go does, and asks it.
 //
 // # How the conflict is made deterministic
@@ -185,18 +185,22 @@ func equalInts(a, b []int64) bool {
 
 // TestServer_ABatchedStatementWhoseBatchFailsIsPartiallyCommittedAndNotRetried
 // is criterion 103: a batch that divides by zero stops the statement after three
-// committed batches. The engine's server does not forward its description for
-// that cause, so the count is unknown, and the three batches are in the store
-// exactly once — which is what establishes that nothing retried the statement.
+// committed batches. The engine's server forwards its description for every
+// cause, so the count — three — is reported, followed by the cause; and the
+// three batches are in the store exactly once, which is what establishes that
+// nothing retried the statement.
 func TestServer_ABatchedStatementWhoseBatchFailsIsPartiallyCommittedAndNotRetried(t *testing.T) {
 	socket, _ := startGatedServer(t, nil)
 
 	failure := batchedFailure(t, socket,
 		"UNWIND [1, 2, 3, 0, 5] AS i CALL { WITH i CREATE (:Probe {v: 10 / i}) } IN TRANSACTIONS OF 1 ROWS")
-	if failure.Committed != -1 {
-		t.Errorf("committed = %d, want -1 (unknown): the engine's server replaces its description of "+
-			"this cause with the generic text, so no number was transmitted; diagnostic %q",
+	if failure.Committed != 3 {
+		t.Errorf("committed = %d, want 3: the engine's server forwards its description for every "+
+			"cause, and three batches committed before the fourth divided by zero; diagnostic %q",
 			failure.Committed, failure.Diagnostic)
+	}
+	if !strings.Contains(failure.Diagnostic, "failed in batch 4, which was rolled back") {
+		t.Errorf("diagnostic %q does not name the fourth batch as the one that failed", failure.Diagnostic)
 	}
 
 	if got, want := probeValues(t, socket, "Probe"), []int64{3, 5, 10}; !equalInts(got, want) {

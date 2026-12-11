@@ -175,7 +175,7 @@ The `_metadata` table records the active schema version. Migration steps and the
 
 ### Current Schema Version
 
-`SchemaVersion = "1.17.0"` (defined in `internal/db/schema.go`).
+`SchemaVersion = "1.18.0"` (defined in `internal/db/schema.go`).
 
 ### Database Schema Newer Than the Binary
 
@@ -564,7 +564,7 @@ that already exists. The migration is therefore two guarded `ALTER TABLE` statem
 and a set of `UPDATE` statements — no replacement table, no row copy, no drop, and no
 rename. The rebuild procedure that altering an existing column's constraint would
 require is deliberately not used here (see
-`DATABASE.md § Migration Idempotency (ALTER TABLE ADD COLUMN)`).
+`DATABASE.md § Table Rebuild Procedure`).
 
 Both `ADD COLUMN` steps are guarded by the column-existence check specified in
 `DATABASE.md § Migration Idempotency (ALTER TABLE ADD COLUMN)`, so re-running the
@@ -1231,6 +1231,167 @@ no-op, because the drop is guarded by `IF EXISTS`.
 5. After the migration, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'` returns `0`: the migration installs no trigger.
 6. Opening the migrated database a second time applies no migration step, changes no row and no index, and raises no error.
 7. If any step fails, `_metadata.schema_version` remains `1.16.0` and the index set is the one the database held before the migration.
+
+### Migration 1.17.0 → 1.18.0
+
+Raises the maximum length of six free-text columns from 4096 to 16384 characters:
+`tasks.functional_requirements`, `tasks.technical_requirements`,
+`tasks.acceptance_criteria`, `tasks.completion_summary`, `task_comments.body`, and
+`sprint_comments.body` (`DATABASE.md § Field Length Validation`). A fresh database
+created at 1.18.0 receives the new `CHECK` constraints directly from
+`DATABASE.md § DDL - Table Creation`. The migration brings every existing database to
+the same definitions.
+
+SQLite cannot alter an existing column's `CHECK` constraint, so the migration
+rebuilds the three tables `tasks`, `task_comments`, and `sprint_comments` by the
+procedure of `DATABASE.md § Table Rebuild Procedure`, which is canonical for every
+step below. The procedure runs on one dedicated connection with foreign-key
+enforcement switched off for the migration's duration only
+(`IMPLEMENTATION.md § Where Each PRAGMA Is Applied`). With enforcement on, dropping
+`tasks` would cascade into `sprint_tasks`, `task_dependencies`, and
+`task_comments` and delete their rows.
+
+The migration changes no value. Every row of every table survives with every value
+and id it held, each rebuilt table keeps its `AUTOINCREMENT` counter exactly, and
+every index and foreign key the fresh schema declares exists afterwards. The column
+order of each rebuilt table becomes the order of its fresh definition, which a
+migrated `tasks` table did not always have. Nothing depends on that order
+(`Migration 1.11.0 to 1.12.0`). The migration adds no table, column, or trigger. The
+schema uses no triggers (`DATABASE.md § Business Rules Are Enforced by Application
+Code`), so there is none to preserve.
+
+The statements below are frozen at the 1.18.0 definitions. A later change to
+`DATABASE.md § DDL - Table Creation` adds a migration of its own and does not
+edit these.
+
+```sql
+-- Steps 1 and 2, on the dedicated connection and outside any transaction.
+PRAGMA foreign_keys = OFF;
+PRAGMA foreign_keys;  -- must return 0, otherwise stop and fail with nothing changed
+
+-- Step 3. Begin the migration's one transaction (BEGIN IMMEDIATE).
+
+-- Steps 4 to 9 for tasks.
+CREATE TABLE tasks_new (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL CHECK(length(title) <= 255),
+    status TEXT NOT NULL DEFAULT 'BACKLOG' CHECK(status IN ('BACKLOG', 'SPRINT', 'DOING', 'TESTING', 'COMPLETED')),
+    type TEXT NOT NULL DEFAULT 'TASK' CHECK(type IN ('USER_STORY', 'TASK', 'BUG', 'SUB_TASK', 'EPIC', 'REFACTOR', 'CHORE', 'SPIKE', 'DESIGN_UX', 'IMPROVEMENT')),
+    functional_requirements TEXT NOT NULL CHECK(length(functional_requirements) <= 16384),
+    technical_requirements TEXT NOT NULL CHECK(length(technical_requirements) <= 16384),
+    acceptance_criteria TEXT NOT NULL CHECK(length(acceptance_criteria) <= 16384),
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    tested_at TEXT,
+    closed_at TEXT,
+    completion_summary TEXT CHECK(completion_summary IS NULL OR length(completion_summary) <= 16384),
+    commit_open TEXT CHECK(commit_open IS NULL OR (length(commit_open) BETWEEN 7 AND 64 AND commit_open NOT GLOB '*[^0-9a-f]*')),
+    commit_close TEXT CHECK(commit_close IS NULL OR (length(commit_close) BETWEEN 7 AND 64 AND commit_close NOT GLOB '*[^0-9a-f]*')),
+    parent_task_id INTEGER REFERENCES tasks(id),  -- the final name, never tasks_new
+    priority INTEGER NOT NULL DEFAULT 0 CHECK(priority >= 0 AND priority <= 9),
+    severity INTEGER NOT NULL DEFAULT 0 CHECK(severity >= 0 AND severity <= 9)
+);
+
+INSERT INTO tasks_new (id, title, status, type, functional_requirements, technical_requirements,
+    acceptance_criteria, created_at, started_at, tested_at, closed_at, completion_summary,
+    commit_open, commit_close, parent_task_id, priority, severity)
+SELECT id, title, status, type, functional_requirements, technical_requirements,
+    acceptance_criteria, created_at, started_at, tested_at, closed_at, completion_summary,
+    commit_open, commit_close, parent_task_id, priority, severity
+FROM tasks;
+
+DELETE FROM sqlite_sequence WHERE name = 'tasks_new';
+INSERT INTO sqlite_sequence (name, seq) SELECT 'tasks_new', seq FROM sqlite_sequence WHERE name = 'tasks';
+
+DROP TABLE tasks;
+ALTER TABLE tasks_new RENAME TO tasks;
+
+CREATE INDEX idx_tasks_created_at ON tasks(created_at);
+CREATE INDEX idx_tasks_status_priority ON tasks(status, priority DESC, created_at ASC);
+CREATE INDEX idx_tasks_type ON tasks(type, priority DESC, created_at ASC);
+CREATE INDEX idx_tasks_priority_created ON tasks(priority DESC, created_at ASC);
+CREATE INDEX idx_tasks_severity_priority ON tasks(severity DESC, priority DESC, created_at ASC);
+CREATE INDEX idx_tasks_parent_task_id ON tasks(parent_task_id);
+
+-- Steps 4 to 9 for task_comments.
+CREATE TABLE task_comments_new (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL,
+    type TEXT NOT NULL CHECK(type IN ('FINDING', 'HYPOTHESIS', 'TEST', 'DECISION', 'PROGRESS', 'UPDATE', 'NOTE')),
+    body TEXT NOT NULL CHECK(length(body) <= 16384),
+    created_at TEXT NOT NULL,
+    updated_at TEXT,
+    FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+);
+
+INSERT INTO task_comments_new (id, task_id, type, body, created_at, updated_at)
+SELECT id, task_id, type, body, created_at, updated_at FROM task_comments;
+
+DELETE FROM sqlite_sequence WHERE name = 'task_comments_new';
+INSERT INTO sqlite_sequence (name, seq) SELECT 'task_comments_new', seq FROM sqlite_sequence WHERE name = 'task_comments';
+
+DROP TABLE task_comments;
+ALTER TABLE task_comments_new RENAME TO task_comments;
+
+CREATE INDEX idx_task_comments_task_created ON task_comments(task_id, created_at ASC);
+
+-- Steps 4 to 9 for sprint_comments.
+CREATE TABLE sprint_comments_new (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sprint_id INTEGER NOT NULL,
+    type TEXT NOT NULL CHECK(type IN ('FINDING', 'DECISION', 'PROGRESS', 'UPDATE')),
+    body TEXT NOT NULL CHECK(length(body) <= 16384),
+    created_at TEXT NOT NULL,
+    updated_at TEXT,
+    FOREIGN KEY (sprint_id) REFERENCES sprints(id) ON DELETE CASCADE
+);
+
+INSERT INTO sprint_comments_new (id, sprint_id, type, body, created_at, updated_at)
+SELECT id, sprint_id, type, body, created_at, updated_at FROM sprint_comments;
+
+DELETE FROM sqlite_sequence WHERE name = 'sprint_comments_new';
+INSERT INTO sqlite_sequence (name, seq) SELECT 'sprint_comments_new', seq FROM sqlite_sequence WHERE name = 'sprint_comments';
+
+DROP TABLE sprint_comments;
+ALTER TABLE sprint_comments_new RENAME TO sprint_comments;
+
+CREATE INDEX idx_sprint_comments_sprint_created ON sprint_comments(sprint_id, created_at ASC);
+
+-- Step 10. Must return no row; any row rolls the transaction back and fails the migration.
+PRAGMA foreign_key_check;
+
+-- Update schema version
+UPDATE _metadata SET value = '1.18.0' WHERE key = 'schema_version';
+
+-- Step 11. COMMIT.
+
+-- Step 12, on every path that issued step 2, before the connection is released.
+PRAGMA foreign_keys = ON;
+PRAGMA foreign_keys;  -- must return 1, otherwise close and discard the connection
+```
+
+The migration runs in one transaction, like every migration. A failure at any
+step inside it rolls every step back and leaves `_metadata.schema_version` at
+`1.17.0`, with all three tables, their rows, indexes, and counters as they were.
+Foreign-key enforcement is restored on that path too. Re-applying the migration is a
+no-op in effect: rebuilding a table that already has the 1.18.0 definition yields
+the same rows, ids, counters, definitions, and indexes.
+
+#### Acceptance criteria
+
+1. A database created at any earlier schema version, once migrated, and a fresh database created at 1.18.0 both report `1.18.0` from `SELECT value FROM _metadata WHERE key = 'schema_version'`.
+2. For `tasks`, `task_comments`, and `sprint_comments`, `PRAGMA table_xinfo` on the migrated database reports the same columns, in the same order, with the same type, `notnull`, `dflt_value`, and `pk`, as on the fresh database, and `PRAGMA foreign_key_list` reports the same foreign keys.
+3. On the migrated database, for each of the six columns the migration widens, a value of exactly 16384 characters is accepted by a direct `INSERT` or `UPDATE` and a value of 16385 characters is refused with a `CHECK` constraint failure. The other constraints of the three tables are unchanged: for example, a `tasks.title` of 256 characters and a task comment of type `FINDINGS` are still refused.
+4. The migration leaves the row count of every table unchanged, including `tasks`, `sprint_tasks`, `task_dependencies`, `task_comments`, `sprint_comments`, `sprints`, and `audit`, and leaves every row unchanged, with every id and every value as before.
+5. For each of `tasks`, `task_comments`, and `sprint_comments`, `SELECT seq FROM sqlite_sequence WHERE name = '<table>'` returns after the migration exactly the value it returned before, including on a fixture whose rows with the highest ids were deleted before the migration. A table that had no `sqlite_sequence` row has none after it, and the `sqlite_sequence` rows of every other table are unchanged. The first row inserted into each rebuilt table after the migration receives the id `seq + 1`.
+6. After the migration, `PRAGMA foreign_key_check` returns no row and `PRAGMA integrity_check` returns the single row `ok`.
+7. After the migration, the foreign keys act on the rebuilt tables. Deleting a task deletes its `sprint_tasks`, `task_dependencies`, and `task_comments` rows; deleting a sprint deletes its `sprint_comments` rows; and inserting a `task_comments` row whose `task_id` names no task is refused.
+8. For every table, `PRAGMA index_list` on the migrated database reports exactly the set of indexes it reports on the fresh database, and `PRAGMA index_xinfo` reports the same columns, order, and direction for each of them.
+9. After the migration, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'` returns `0`, and `SELECT COUNT(*) FROM sqlite_master WHERE name LIKE '%\_new' ESCAPE '\'` returns `0`.
+10. After the migration, whether it succeeded or failed, `PRAGMA foreign_keys` returns `1` on every connection the application then uses, including the connection that ran the migration if it was returned to the pool.
+11. If any step fails, including a step-10 check that finds a row on a fixture holding a foreign-key violation written before the migration, `_metadata.schema_version` remains `1.17.0`, and the three tables, their rows, indexes, and `sqlite_sequence` values are the ones the database held before the migration.
+12. Opening the migrated database a second time applies no migration step, changes no row and no index, and raises no error.
+13. On a 1.17.0 fixture holding exactly two foreign-key violations written before the migration, the invocation exits `1`, writes nothing to stdout, and its stderr line ends with the `<detail>` that `DATABASE.md § The Rebuild Sequence`, step 10, specifies: `foreign key check found 2 violation(s); first: table <child-table> rowid <rowid> references <parent-table>`, where the three values are those of the first row `PRAGMA foreign_key_check` returns on a copy of the fixture. Running the same invocation again against the unchanged fixture writes the same line.
 
 ## Release Process
 

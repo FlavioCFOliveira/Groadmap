@@ -824,7 +824,7 @@ Adds one comment to a sprint's progression log. The comment is stored with its t
 |------------|------------|------|-----------|
 | `-r` | `--roadmap` | string | Roadmap name (required) |
 | `-y` | `--type` | enum | Comment type (required, no default); one of the four sprint comment types |
-| `-b` | `--body` | string | Comment text, max 4096 chars. When the flag is absent, the body is read from standard input (see below) |
+| `-b` | `--body` | string | Comment text, max 16384 chars. When the flag is absent, the body is read from standard input (see below) |
 
 **Body from standard input:** when `--body` is absent, the whole of standard input is read to EOF and used as the body. On `comment-add` no other change is ever possible, so an absent `--body` always means "read standard input". Leading and trailing whitespace is trimmed before validation and before storage; interior line breaks are preserved, so a multi-line body survives intact. Two cases fail with exit code 2: standard input that is empty, whitespace only, or not connected when the body must come from it; and a `--body` whose value is empty, whitespace only, or missing (no following token, or the following token is itself a flag) — the command does not fall back to standard input in that case.
 
@@ -844,7 +844,7 @@ rmp sprint comment-add -r project1 3 --type PROGRESS < progress.txt
 {"id": 4}
 ```
 
-An absent `--type` is rejected (exit 2); a value outside the four sprint comment types is rejected (exit 6), and that includes the task-only values `HYPOTHESIS`, `TEST`, and `NOTE`. A body longer than 4096 characters, or one containing control characters, is rejected (exit 6). An unknown sprint id is rejected (exit 4).
+An absent `--type` is rejected (exit 2); a value outside the four sprint comment types is rejected (exit 6), and that includes the task-only values `HYPOTHESIS`, `TEST`, and `NOTE`. A body longer than 16384 characters, or one containing control characters, is rejected (exit 6). An unknown sprint id is rejected (exit 4).
 
 ---
 
@@ -912,7 +912,7 @@ Changes the type and/or the body of one existing sprint comment, identified by t
 |------------|------------|------|-----------|
 | `-r` | `--roadmap` | string | Roadmap name (required) |
 | `-y` | `--type` | enum | New comment type; one of the four sprint comment types |
-| `-b` | `--body` | string | New comment text, max 4096 chars. Read from standard input when this flag is absent **and** `--type` is absent too (see below) |
+| `-b` | `--body` | string | New comment text, max 16384 chars. Read from standard input when this flag is absent **and** `--type` is absent too (see below) |
 
 **Body from standard input:** standard input is the new body only when neither `--type` nor `--body` is given. When `--type` is present and `--body` is absent, the body is left unchanged, and what happens to standard input depends on what it is:
 
@@ -1018,7 +1018,7 @@ PENDING → OPEN → CLOSED
 | `max-tasks` | No | 1-10000 | Capacity cap on active tasks; cannot be removed once set |
 | `order` | No | positive integer (`> 0`), unique | Execution order across the roadmap; auto-assigned when omitted; immutable once the sprint is CLOSED |
 | `type` (comment) | Yes (on `comment-add`) | one of 4 comment types | Comment classification; no default |
-| `body` | Yes (on `comment-add`) | 4096 chars | Comment text; supplied through `--body` or on standard input |
+| `body` | Yes (on `comment-add`) | 16384 chars | Comment text; supplied through `--body` or on standard input |
 
 ### Sprint Status Values
 
@@ -1060,7 +1060,7 @@ All commands follow these conventions:
 | 3 | No roadmap selected (`-r` missing) |
 | 4 | Roadmap not found (including a `~/.roadmaps/<name>` that is a regular file or a directory without `project.db`), or sprint or comment not found |
 | 5 | `--order` value already used by another sprint (`create` / `update`) |
-| 6 | Validation error: bad enum; `--max-tasks` outside 1-10000; an addition that would exceed the sprint's cap; a named task that is `COMPLETED` on `add-tasks`, `move-tasks` or `remove-tasks`; a named task that is not a member of the sprint it is taken out of or ordered within; `remove` of a sprint that holds a `COMPLETED` task; adding to or moving into or out of a CLOSED sprint; closing while SPRINT/DOING/TESTING tasks remain without `--force`; opening while another sprint is OPEN; changing `--order` on a CLOSED sprint; a comment type outside the four sprint values; a comment body over 4096 characters or containing control characters; a `-r`/`--roadmap` name refused by the existing-roadmap name rule (empty, hidden, or holding a path separator, a control character, or invalid UTF-8) |
+| 6 | Validation error: bad enum; `--max-tasks` outside 1-10000; an addition that would exceed the sprint's cap; a named task that is `COMPLETED` on `add-tasks`, `move-tasks` or `remove-tasks`; a named task that is not a member of the sprint it is taken out of or ordered within; `remove` of a sprint that holds a `COMPLETED` task; adding to or moving into or out of a CLOSED sprint; closing while SPRINT/DOING/TESTING tasks remain without `--force`; opening while another sprint is OPEN; changing `--order` on a CLOSED sprint; a comment type outside the four sprint values; a comment body over 16384 characters or containing control characters; a `-r`/`--roadmap` name refused by the existing-roadmap name rule (empty, hidden, or holding a path separator, a control character, or invalid UTF-8) |
 | 127 | Unknown subcommand |
 
 The comment subcommands split the two failure kinds along a consistent line. A missing or unusable **body** is a misuse error (exit 2), because the command was invoked without the input it needs; an **oversized or control-character** body is a validation error (exit 6), because the input arrived and was rejected on its content.

@@ -291,7 +291,7 @@ rmp task stat -r <name> <id> COMPLETED -cc 2578d18 --summary "Implemented OAuth2
 - `--commit-close` (short `-cc`) is **mandatory** on the transition into
   `COMPLETED`, and records the commit the work is concluded at. Same format
   rules as `--commit-open`.
-- `--summary` is optional (max 4096 chars) and only valid on the `TESTING → COMPLETED` transition.
+- `--summary` is optional (max 16384 chars) and only valid on the `TESTING → COMPLETED` transition.
 - `closed_at` is set automatically.
 - Each commit flag is rejected (exit 6) on any target status other than its own:
   `--commit-open` only on `DOING`, `--commit-close` only on `COMPLETED`.

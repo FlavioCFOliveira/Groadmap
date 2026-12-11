@@ -42,7 +42,15 @@ const (
 func TestServedGraphError_TheBatchedLinesAreTheClientsOwn(t *testing.T) {
 	const conflictDiagnostic = "cypher: CALL { … } IN TRANSACTIONS failed in batch 3, which was rolled " +
 		"back; 2 earlier batch(es) remain committed: mvcc: serialization conflict in node properties"
-	const genericDiagnostic = "An internal error occurred. See server logs for details (session: 2fe0eed8e9a883ec)."
+	// internalCauseDiagnostic is what the engine's server forwards for a cause
+	// internal to the engine: its description, then the generic text naming a
+	// session in place of the cause. withoutDescriptionDiagnostic carries no
+	// description in the form the client reads — an engine that reworded or
+	// withheld it — and is the case the unknown-count line exists for.
+	const internalCauseDiagnostic = "cypher: CALL { … } IN TRANSACTIONS failed in batch 4, which was rolled " +
+		"back; 3 earlier batch(es) remain committed: An internal error occurred. See server logs for " +
+		"details (session: 2fe0eed8e9a883ec)."
+	const withoutDescriptionDiagnostic = "An internal error occurred. See server logs for details (session: 2fe0eed8e9a883ec)."
 
 	cases := []struct {
 		name       string
@@ -51,7 +59,8 @@ func TestServedGraphError_TheBatchedLinesAreTheClientsOwn(t *testing.T) {
 		want       string
 	}{
 		{"the engine states the count", 2, conflictDiagnostic, webBatchedCountHead + "2" + webBatchedCountTail + conflictDiagnostic},
-		{"the engine does not state the count", -1, genericDiagnostic, webBatchedUnknownHead + genericDiagnostic},
+		{"an internal cause after the count", 3, internalCauseDiagnostic, webBatchedCountHead + "3" + webBatchedCountTail + internalCauseDiagnostic},
+		{"the diagnostic does not state the count", -1, withoutDescriptionDiagnostic, webBatchedUnknownHead + withoutDescriptionDiagnostic},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -79,9 +88,11 @@ func TestServedGraphError_TheBatchedLinesAreTheClientsOwn(t *testing.T) {
 
 // TestHandleGraphData_ABatchedStatementIsAnsweredWithWhatRemainsCommitted is the
 // first half of criterion 306 against a real server: the statement divides by
-// zero in its fourth batch, the endpoint answers 400 with the unknown-count line,
-// and a read-back finds the three committed batches exactly once — which
-// establishes that the endpoint did not re-send the statement.
+// zero in its fourth batch, the endpoint answers 400 with the line stating that
+// three batches remain committed — the engine's server forwards its description
+// for every cause — and a read-back finds the three
+// committed batches exactly once, which establishes that the endpoint did not
+// re-send the statement.
 func TestHandleGraphData_ABatchedStatementIsAnsweredWithWhatRemainsCommitted(t *testing.T) {
 	t.Setenv("HOME", shortHome(t))
 	name := seedRoadmap(t, "release-train")
@@ -102,8 +113,13 @@ func TestHandleGraphData_ABatchedStatementIsAnsweredWithWhatRemainsCommitted(t *
 	if kind != string(graphErrExecution) {
 		t.Errorf("kind = %q, want %q", kind, graphErrExecution)
 	}
-	if !strings.HasPrefix(reason, webBatchedUnknownHead) || len(reason) == len(webBatchedUnknownHead) {
-		t.Errorf("error = %q, want the unknown-count batched line followed by the engine's diagnostic", reason)
+	if countHead := webBatchedCountHead + "3" + webBatchedCountTail; !strings.HasPrefix(reason, countHead) ||
+		len(reason) == len(countHead) {
+		t.Errorf("error = %q, want the batched line stating that 3 batches remain committed, followed by "+
+			"the engine's diagnostic", reason)
+	}
+	if strings.HasPrefix(reason, webBatchedUnknownHead) {
+		t.Errorf("error = %q is the unknown-count line; the engine transmitted the count", reason)
 	}
 
 	result := sendOrFail(t, socket, "MATCH (p:Probe) RETURN p.v ORDER BY p.v")

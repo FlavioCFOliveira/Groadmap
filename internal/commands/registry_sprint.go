@@ -1,6 +1,12 @@
 // Package commands — sprint family registry entries.
 package commands
 
+import (
+	"strconv"
+
+	"github.com/FlavioCFOliveira/Groadmap/internal/models"
+)
+
 func buildSprintCommand() Command {
 	return Command{
 		Name:    "sprint",
@@ -970,7 +976,7 @@ func sprintCommentAddSubcommand() Subcommand {
 		Flags: []Flag{
 			sharedRoadmapFlag(),
 			commentTypeFlag("SprintCommentType", "REQUIRED. Comment type. "+sprintCommentTypeDescription, true),
-			commentBodyFlag("Comment text, max 4096 characters. When the flag is absent the body is read from standard input under a bounded read; supplying neither is an error (exit code 2)."),
+			commentBodyFlag("Comment text, max " + strconv.Itoa(models.MaxCommentBody) + " characters. When the flag is absent the body is read from standard input under a bounded read; supplying neither is an error (exit code 2)."),
 			helpFlag(),
 		},
 		Output:      SuccessOutput{Kind: "object", Schema: `{"id": <int>} — the id of the created comment.`, Example: `{"id":4}`},
@@ -998,7 +1004,7 @@ func sprintCommentAddSubcommand() Subcommand {
 			),
 			ec(6,
 				"--type carries a value that is not a member of SprintCommentType; the task-only values HYPOTHESIS, TEST and NOTE are refused here.",
-				"The body exceeds 4096 characters, is not valid UTF-8, or carries a control character.",
+				"The body exceeds "+strconv.Itoa(models.MaxCommentBody)+" characters, is not valid UTF-8, or carries a control character.",
 			),
 		},
 		Examples: []Example{
@@ -1088,7 +1094,7 @@ func sprintCommentEditSubcommand() Subcommand {
 		Flags: []Flag{
 			sharedRoadmapFlag(),
 			commentTypeFlag("SprintCommentType", "New comment type. "+sprintCommentTypeDescription, false),
-			commentBodyFlag("New comment text, max 4096 characters. When --body is absent AND --type is absent, the new body is read from standard input under a bounded read; when --type is present and --body is absent, the body is left unchanged: a terminal on standard input is not read, so a type-only edit typed at a terminal never waits for input, and a standard input that carries data is refused with exit code 2 rather than ignored."),
+			commentBodyFlag("New comment text, max " + strconv.Itoa(models.MaxCommentBody) + " characters. When --body is absent AND --type is absent, the new body is read from standard input under a bounded read; when --type is present and --body is absent, the body is left unchanged: a terminal on standard input is not read, so a type-only edit typed at a terminal never waits for input, and a standard input that carries data is refused with exit code 2 rather than ignored."),
 			helpFlag(),
 		},
 		Output:      SuccessOutput{Kind: "empty"},
@@ -1117,7 +1123,7 @@ func sprintCommentEditSubcommand() Subcommand {
 			),
 			ec(6,
 				"--type carries a value that is not a member of SprintCommentType.",
-				"The new body exceeds 4096 characters, is not valid UTF-8, or carries a control character.",
+				"The new body exceeds "+strconv.Itoa(models.MaxCommentBody)+" characters, is not valid UTF-8, or carries a control character.",
 			),
 		},
 		Examples: []Example{

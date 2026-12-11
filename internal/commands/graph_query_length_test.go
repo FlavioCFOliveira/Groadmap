@@ -127,7 +127,7 @@ func TestReadQueryFlagEnforcesTheMaximum(t *testing.T) {
 }
 
 // TestTheMaximumCountsBytesNotCharacters is the unit gate. The comment body's
-// cap counts 4096 CHARACTERS; this one counts 1048576 BYTES, and the difference
+// cap counts 16384 CHARACTERS; this one counts 1048576 BYTES, and the difference
 // is deliberate: a body is stored text whose length its author reads back, while
 // a query is an instruction that is executed and discarded, whose maximum exists
 // against memory. A multi-byte query proves which unit is in force, because the

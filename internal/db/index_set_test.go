@@ -349,8 +349,8 @@ func TestMigrateV1_14_0_toV1_15_0(t *testing.T) {
 		t.Fatalf("reading the schema version: %v", err)
 	}
 	// The migration set runs through 1.15.0 and on to the current version.
-	if version != "1.17.0" {
-		t.Fatalf("schema_version = %q after the migration, want 1.17.0", version)
+	if version != "1.18.0" {
+		t.Fatalf("schema_version = %q after the migration, want 1.18.0", version)
 	}
 
 	// Criterion 1: the same index set, columns and directions as a fresh database.
@@ -378,7 +378,7 @@ func TestMigrateV1_14_0_toV1_15_0(t *testing.T) {
 
 	// Criterion 3: no row changed, apart from the version the migration records.
 	rowsAfter := tableContents(t, database)
-	if strings.Replace(rowsBefore, "1.14.0", "1.17.0", 1) != rowsAfter {
+	if strings.Replace(rowsBefore, "1.14.0", SchemaVersion, 1) != rowsAfter {
 		t.Errorf("the migration changed rows other than schema_version.\nbefore:\n%s\nafter:\n%s", rowsBefore, rowsAfter)
 	}
 

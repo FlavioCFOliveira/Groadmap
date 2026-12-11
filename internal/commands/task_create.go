@@ -16,9 +16,9 @@ import (
 //
 // Required flags:
 //   - -t, --title: Task title/summary (required, max 255 chars)
-//   - -fr, --functional-requirements: Functional requirements - "Why?" (required, max 4096 chars)
-//   - -tr, --technical-requirements: Technical requirements - "How?" (required, max 4096 chars)
-//   - -ac, --acceptance-criteria: Acceptance criteria - "How to verify?" (required, max 4096 chars)
+//   - -fr, --functional-requirements: Functional requirements - "Why?" (required, max 16384 chars)
+//   - -tr, --technical-requirements: Technical requirements - "How?" (required, max 16384 chars)
+//   - -ac, --acceptance-criteria: Acceptance criteria - "How to verify?" (required, max 16384 chars)
 //
 // Optional flags:
 //   - -p, --priority: Task priority 0-9 (default: 0)

@@ -66,9 +66,9 @@ var taskEditFieldOperations = map[string]models.AuditOperation{
 // Optional flags (supplying none changes nothing, and is accepted only when the
 // task exists):
 //   - -t, --title: New task title (max 255 chars)
-//   - -fr, --functional-requirements: New functional requirements (max 4096 chars)
-//   - -tr, --technical-requirements: New technical requirements (max 4096 chars)
-//   - -ac, --acceptance-criteria: New acceptance criteria (max 4096 chars)
+//   - -fr, --functional-requirements: New functional requirements (max 16384 chars)
+//   - -tr, --technical-requirements: New technical requirements (max 16384 chars)
+//   - -ac, --acceptance-criteria: New acceptance criteria (max 16384 chars)
 //   - -p, --priority: New priority 0-9
 //   - --severity: New severity 0-9
 //   - -r, --roadmap: Roadmap name (uses current if not specified)

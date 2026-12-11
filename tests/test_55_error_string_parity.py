@@ -1684,10 +1684,10 @@ TAIL_EXEMPT_KEYS = {
     ),
     "Error: graph engine error: graph batched write stopped before completing and was not retried; some batches may have been committed before the failure, and their number is unknown. Read the graph back before running the statement again: <engine diagnostic>": (
         "<engine diagnostic>",
-        "COMMANDS.md § Client Error Cases: the same hybrid line for a cause whose "
-        "description the engine's server replaces with a generic text naming "
-        "only a server session. The head is asserted exactly; the tail is that "
-        "generic text, which names a session identifier no test can predict."
+        "COMMANDS.md § Client Error Cases: the same hybrid line, the fallback "
+        "for a diagnostic that carries no description in the form the client "
+        "reads. The head is asserted exactly; the tail is the diagnostic the "
+        "server sent, here the engine's generic text naming a server session."
     ),
     "Error: graph engine error: graph result has a single row larger than the client accepts in one message; nothing was printed, and any change the statement made was committed. Narrow the RETURN to fewer or smaller values: <protocol diagnostic>": (
         "<protocol diagnostic>",
@@ -2114,15 +2114,15 @@ class TestErrorStringParity:
         self.check("Error: validation error: functional_requirements cannot be empty", args, 6,
                     note="fr empty once trimmed")
 
-        # #8/#31: functional_requirements exceeds 4096 (generic <field> template
+        # #8/#31: functional_requirements exceeds 16384 (generic <field> template
         # and its concrete instance share this one invocation).
-        long_fr = "f" * 4097
+        long_fr = "f" * 16385
         args = ["task", "create", "-r", r, "-t", "Harden payment webhook signature verification",
                 "-fr", long_fr, "-tr", self.TR, "-ac", self.AC]
-        self.check("Error: field exceeds maximum size: <field> exceeds maximum length of 4096 characters",
+        self.check("Error: field exceeds maximum size: <field> exceeds maximum length of 16384 characters",
                     args, 6, subs={"<field>": "functional_requirements"}, note="fr too long (generic)")
         self.check(
-            "Error: field exceeds maximum size: functional_requirements exceeds maximum length of 4096 characters",
+            "Error: field exceeds maximum size: functional_requirements exceeds maximum length of 16384 characters",
             args, 6, note="fr too long (concrete)",
         )
 
@@ -2138,12 +2138,12 @@ class TestErrorStringParity:
         self.check("Error: validation error: technical_requirements cannot be empty", args, 6,
                     note="tr empty once trimmed")
 
-        # #34: technical_requirements exceeds 4096.
-        long_tr = "t" * 4097
+        # #34: technical_requirements exceeds 16384.
+        long_tr = "t" * 16385
         args = ["task", "create", "-r", r, "-t", "Harden payment webhook signature verification",
                 "-fr", self.FR, "-tr", long_tr, "-ac", self.AC]
         self.check(
-            "Error: field exceeds maximum size: technical_requirements exceeds maximum length of 4096 characters",
+            "Error: field exceeds maximum size: technical_requirements exceeds maximum length of 16384 characters",
             args, 6, note="tr too long",
         )
 
@@ -2159,12 +2159,12 @@ class TestErrorStringParity:
         self.check("Error: validation error: acceptance_criteria cannot be empty", args, 6,
                     note="ac empty once trimmed")
 
-        # #37: acceptance_criteria exceeds 4096.
-        long_ac = "c" * 4097
+        # #37: acceptance_criteria exceeds 16384.
+        long_ac = "c" * 16385
         args = ["task", "create", "-r", r, "-t", "Harden payment webhook signature verification",
                 "-fr", self.FR, "-tr", self.TR, "-ac", long_ac]
         self.check(
-            "Error: field exceeds maximum size: acceptance_criteria exceeds maximum length of 4096 characters",
+            "Error: field exceeds maximum size: acceptance_criteria exceeds maximum length of 16384 characters",
             args, 6, note="ac too long",
         )
 
@@ -2518,15 +2518,15 @@ class TestErrorStringParity:
             ["task", "stat", "-r", r, str(backlog_id), "COMPLETED", "--commit-close"], 2,
             note="task stat commit-close with no value",
         )
-        # #10: --summary exceeds 4096 characters. Reachable with the target
+        # #10: --summary exceeds 16384 characters. Reachable with the target
         # task still in BACKLOG: step 3 (summary length/encoding/control)
         # runs before step 5 (existence) and step 6 (transition legality),
         # so an otherwise-illegal BACKLOG -> COMPLETED jump with a valid
         # --commit-close still reaches the length check first.
         self.check(
-            "Error: field exceeds maximum size: completion_summary exceeds maximum length of 4096 characters",
+            "Error: field exceeds maximum size: completion_summary exceeds maximum length of 16384 characters",
             ["task", "stat", "-r", r, str(backlog_id), "COMPLETED", "--commit-close", COMMIT_CLOSE_HASH,
-             "--summary", "s" * 4097], 6, note="task stat summary too long",
+             "--summary", "s" * 16385], 6, note="task stat summary too long",
         )
 
     # ------------------------------------------------------------------
@@ -2941,10 +2941,10 @@ class TestErrorStringParity:
             ["task", "comment-add", "-r", r, str(task_id), "--type", "NOTE", "--body", ""],
             2, note="task comment-add empty body flag",
         )
-        # #11: comment body exceeds 4096 characters.
+        # #11: comment body exceeds 16384 characters.
         self.check(
-            "Error: field exceeds maximum size: body exceeds maximum length of 4096 characters",
-            ["task", "comment-add", "-r", r, str(task_id), "--type", "NOTE", "--body", "b" * 4097],
+            "Error: field exceeds maximum size: body exceeds maximum length of 16384 characters",
+            ["task", "comment-add", "-r", r, str(task_id), "--type", "NOTE", "--body", "b" * 16385],
             6, note="task comment-add body too long",
         )
         # #70: comment body is not valid UTF-8.
@@ -5208,33 +5208,42 @@ class TestErrorStringParity:
         """The two batched-statement lines (GRAPH.md "Error Handling and Exit
         Codes", rule 13; criteria 103 and 104), each driven by its condition.
 
-        The unknown-count line is reached against a real server: a batched
-        statement whose fourth batch divides by zero stops after three batches
-        committed, and the engine's server replaces its description of that
-        cause with the generic text, so no number is transmitted. A read-back
-        finds the three batches exactly once, which is what establishes that
-        the statement was not retried.
+        The count line is reached against a real server (criterion 103): a
+        batched statement whose fourth batch divides by zero stops after three
+        batches committed. The engine's server forwards its description for
+        every cause, so N is 3, and the cause follows it. A read-back finds the
+        three batches exactly once, which is what establishes that the
+        statement was not retried.
 
-        The count line is reached against the scripted listener, answering the
-        RUN with the code and the description the engine's server gives a
-        batched statement whose third batch lost a serialisation conflict --
-        measured against a real engine in internal/graphserve
+        The count line is reached a second time against the scripted listener,
+        answering the RUN with the code and the description the engine's
+        server gives a batched statement whose third batch lost a serialisation
+        conflict -- measured against a real engine in internal/graphserve
         (TestServer_ABatchedStatementWhoseBatchLosesAConflictReportsTheCount),
         whose fixture holds the third batch open while a concurrent writer
         commits. The listener counts the RUNs, so a retry would be observed.
+
+        The unknown-count line, the fallback for a diagnostic that carries no
+        description in the form the client reads, is reached against the same
+        listener answering the batched code with the generic text alone, which
+        is what an engine that withheld the description would send.
         """
         r = self.roadmap
         self.test.start_graph_server(r)
+        counted_line = ("Error: graph engine error: graph batched write stopped before completing and was "
+                        "not retried; N batch(es) committed before the failure remain committed. Read the "
+                        "graph back before running the statement again: <engine diagnostic>")
         unknown = ("Error: graph engine error: graph batched write stopped before completing and "
                    "was not retried; some batches may have been committed before the failure, and "
                    "their number is unknown. Read the graph back before running the statement "
                    "again: <engine diagnostic>")
         self.check_head(
-            unknown,
+            counted_line,
             ["graph", "client", "-r", r, "--query",
              "UNWIND [1, 2, 3, 0, 5] AS i CALL { WITH i CREATE (:Probe {v: 10 / i}) } "
              "IN TRANSACTIONS OF 1 ROWS"], 1,
-            ("(session: ",), note="a batch that divides by zero", timeout=60)
+            ("failed in batch 4, which was rolled back; 3 earlier batch(es) remain committed: ",),
+            subs={"N": "3"}, note="a batch that divides by zero", timeout=60)
         rc, out, err = self.test.run_cli(
             ["graph", "client", "-r", r, "--query", "MATCH (p:Probe) RETURN p.v ORDER BY p.v"],
             timeout=60)
@@ -5255,9 +5264,7 @@ class TestErrorStringParity:
             failure_message=diagnostic,
         ) as server:
             self.check_head(
-                "Error: graph engine error: graph batched write stopped before completing and was "
-                "not retried; N batch(es) committed before the failure remain committed. Read the "
-                "graph back before running the statement again: <engine diagnostic>",
+                counted_line,
                 ["graph", "client", "-r", counted, "--query",
                  "UNWIND [1, 2, 3] AS i CALL { WITH i MATCH (h:Release {key: 'train'}) "
                  "SET h.v = i CREATE (:Probe {v: i}) } IN TRANSACTIONS OF 1 ROWS"], 1,
@@ -5266,6 +5273,23 @@ class TestErrorStringParity:
         assert server.runs == 1, (
             f"the listener saw {server.runs} RUN message(s); a batched statement that stopped is "
             f"never retried, because its committed batches would be applied a second time")
+
+        withheld = self._another_roadmap("withheld")
+        withheld_socket = str(self.test.home_dir / ".roadmaps" / withheld / "graph.sock")
+        generic = "An internal error occurred. See server logs for details (session: 6c1f0a9d4e2b7385)."
+        with ConflictingBoltServer(
+            withheld_socket,
+            failure_code="Neo.DatabaseError.Statement.ExecutionFailed",
+            failure_message=generic,
+        ) as server:
+            self.check_head(
+                unknown,
+                ["graph", "client", "-r", withheld, "--query",
+                 "UNWIND [1, 2, 3] AS i CALL { WITH i CREATE (:Probe {v: i}) } IN TRANSACTIONS OF 1 ROWS"],
+                1, (generic,), note="a diagnostic without the engine's description", timeout=60)
+        assert server.runs == 1, (
+            f"the listener saw {server.runs} RUN message(s); a batched statement that stopped is "
+            f"never retried, whatever its diagnostic says")
 
     def _streaming_socket(self, label):
         roadmap = self._another_roadmap(label)

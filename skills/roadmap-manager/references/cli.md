@@ -1,4 +1,4 @@
-# `rmp` CLI — full reference (binary v1.22.0)
+# `rmp` CLI — full reference (binary v1.23.0)
 
 Load this file when invoking a command not covered by the cheat-sheet in `SKILL.md`, or when you need exact flag semantics. The binary's own `rmp --ai-help` emits the canonical machine-readable JSON contract — prefer it whenever in doubt about a flag, an enum, or an exit code.
 
@@ -68,7 +68,7 @@ rmp roadmap create <name>                     # {"name": "<name>"}        exit 5
 rmp roadmap remove <name>                     # empty (exit 0)            exit 4 if missing — DESTRUCTIVE, confirm first
 ```
 
-Names match `^[a-z0-9_-]+$`, ≤ 50 chars, and are not a reserved Windows device name such as `con` or `com1` (violation → exit 6). Each roadmap lives in `~/.roadmaps/<name>/` (dir mode 0700) with the SQLite database at `~/.roadmaps/<name>/project.db` (mode 0600). `roadmap remove` deletes the whole directory recursively, WAL sidecars and the knowledge graph included.
+Two rules judge a name. **`roadmap create`** requires `^[a-z0-9_-]+$`, ≤ 50 chars, no leading hyphen, and not a reserved name such as `con` or `com1` (violation → exit 6). **Every other use** — `-r`, `roadmap remove`, and `roadmap list`, which lists names exactly as the directories hold them — takes the exact name of an existing roadmap directory, byte for byte and letter case significant, with no character set or length limit: a name that is `.`, `..`, begins with `.`, or holds `/`, `\`, NUL, a control character or invalid UTF-8 → exit 6; no directory of exactly that name → exit 4. Each roadmap lives in `~/.roadmaps/<name>/` (dir mode 0700) with the SQLite database at `~/.roadmaps/<name>/project.db` (mode 0600). `roadmap remove` deletes the whole directory recursively, WAL sidecars and the knowledge graph included.
 
 **A roadmap whose knowledge-graph server is running is not removed:** `roadmap remove` refuses with exit 6 and removes nothing. The server belongs to `knowledge-authority`; ask the user to stop it first.
 
@@ -113,9 +113,9 @@ There is **no `sprint next`** (exit 127) — the OPEN-sprint "what next" query i
 ```bash
 rmp task create -r <rdm> \
   -t   "Title"                                \  # max 255
-  -fr  "Why?  Functional requirements"        \  # max 4096  (for a BUG: include reproduction steps here)
-  -tr  "How?  Technical requirements"         \  # max 4096
-  -ac  "How to verify?  Acceptance criteria"  \  # max 4096
+  -fr  "Why?  Functional requirements"        \  # max 16384  (for a BUG: include reproduction steps here)
+  -tr  "How?  Technical requirements"         \  # max 16384
+  -ac  "How to verify?  Acceptance criteria"  \  # max 16384
   [-y  USER_STORY|TASK|BUG|SUB_TASK|EPIC|REFACTOR|CHORE|SPIKE|DESIGN_UX|IMPROVEMENT] \  # default TASK
   [-p 0-9] [--severity 0-9]                    \  # each default 0
   [--parent <parent-id>]                          # create only — attaches as a subtask
@@ -141,7 +141,7 @@ Each supplied field writes its own audit row (`TASK_TITLE_CHANGE`, `TASK_PRIORIT
 ```bash
 rmp task stat <ids> DOING     -r <rdm> --commit-open  <hash>   # -co; MANDATORY here, rejected elsewhere (from SPRINT, or from TESTING for rework)
 rmp task stat <ids> TESTING   -r <rdm>                         # neither commit flag accepted
-rmp task stat <ids> COMPLETED -r <rdm> --commit-close <hash> [-s "..."]   # -cc MANDATORY; -s optional, max 4096
+rmp task stat <ids> COMPLETED -r <rdm> --commit-close <hash> [-s "..."]   # -cc MANDATORY; -s optional, max 16384
 rmp task reopen <ids> -r <rdm>                # DOING/TESTING/COMPLETED → SPRINT in its own sprint; clears started_at/tested_at/closed_at/summary/commit_close
 rmp task prio <ids> <0-9> -r <rdm>            # set priority for one or many
 rmp task sev  <ids> <0-9> -r <rdm>            # set severity for one or many
@@ -199,7 +199,7 @@ Semantics that matter:
 - **`-y`/`--type` here means a COMMENT type**, not the `TaskType` the same spelling carries on `task list/create/edit`. Passing `BUG` → exit 6.
 - **`HYPOTHESIS`, `TEST` and `NOTE` are task-only.** On a sprint comment → exit 6. A sprint comment records how the *sprint* went, not the diary of one task.
 - **`--type` is required on `comment-add`**, optional as a filter on `comment-list`, and optional on `comment-edit`.
-- **`--body` falls back to stdin.** Omit it and the body is read from standard input under a bounded read (max 4096 chars). Neither source → exit 2. On `comment-edit`, stdin is the new body only when **both** `--type` and `--body` are absent. A type-only edit never reads a terminal, but it reads a piped or redirected stdin to check that it is empty: data there is refused (exit 2), and a pipe that never closes keeps it waiting — give it `</dev/null` in scripts.
+- **`--body` falls back to stdin.** Omit it and the body is read from standard input under a bounded read (max 16384 chars). Neither source → exit 2. On `comment-edit`, stdin is the new body only when **both** `--type` and `--body` are absent. A type-only edit never reads a terminal, but it reads a piped or redirected stdin to check that it is empty: data there is refused (exit 2), and a pipe that never closes keeps it waiting — give it `</dev/null` in scripts.
 - **`comment-edit` requires a type or a body** — from `--type`, `--body`, or stdin. With neither flag and empty stdin it fails with exit 2; unlike `task edit`, it does not succeed as a no-op. With neither flag it **waits on stdin**, so never run it bare from a terminal.
 - **The positional id on `comment-edit`/`comment-remove` is the COMMENT's own id**, returned by `comment-add`, not the parent task's or sprint's id. Task and sprint comment ids are separate sequences.
 - **`comment-remove` accepts exactly one id** — no CSV.

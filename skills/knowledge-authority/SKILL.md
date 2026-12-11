@@ -3,7 +3,7 @@ name: knowledge-authority
 model: inherit
 description: Empirical authority and single source of truth about THIS project's code content, backed by the per-roadmap knowledge graph (`rmp graph`, Cypher over a Label-Property Graph served by a Bolt server) and the project's `./knowledge-model.md`. This is the FIRST place to look for any factual question about the codebase — which file or function implements a feature, which packages/types/functions/tests/dependencies/specs exist, what a component complies with, how the architecture fits together, or the scope and impact of a change — even when the answer looks one `grep` away; consult the graph before reading files. Also use it to sync, refresh, or audit the graph after a commit, on request, or whenever the project files change, and to maintain `./knowledge-model.md` — the label/predicate dictionary, the model's constraints, and its index recommendations, and nothing else — in conformance with the live graph; this file is written exclusively by this skill. Trigger cues: "knowledge authority", "KA", "KG", "knowledge graph", "grafo de conhecimento", "where is X implemented", "what depends on Y", "which tests cover Z", "sync/refresh/audit the graph". Do NOT use for roadmap/sprint/backlog/task-status work (that is the `roadmap-manager` skill); for writing or implementing code; for git operations; or for general programming, Cypher, or graph-algorithm questions unrelated to this repository's content.
 metadata:
-  rmp-version: "1.22.0"
+  rmp-version: "1.23.0"
 ---
 
 # Knowledge Authority
@@ -23,10 +23,11 @@ This skill is **transversal**: it is installed at the user-profile level because
 it serves every project, not one. On each invocation it operates on the *current*
 project's graph and model.
 
-> **Contract baseline: rmp 1.22.0, graph engine GoGraph v0.18.0.** The graph
-> command was rebuilt as a server/client pair in the 1.17 line. Released 1.22.0
-> binaries are built against GoGraph v0.17.2; builds from later sources are built
-> against v0.18.0, which widens the schema and Cypher surface described here.
+> **Contract baseline: rmp 1.23.0, graph engine GoGraph v0.19.0.** The graph
+> command was rebuilt as a server/client pair in the 1.17 line. Released 1.23.0
+> binaries are built against GoGraph v0.19.0, and released 1.19.0 to 1.22.0
+> binaries against GoGraph v0.17.2; no released binary is built against v0.18.0.
+> v0.18.0 and v0.19.0 widen the schema and Cypher surface described here.
 > `go version -m "$(command -v rmp)" | grep GoGraph` names the engine a binary is
 > built against. If `rmp --version` reports older, or a behaviour here disagrees
 > with the binary, **the binary wins** — run `rmp --ai-help` and correct this
@@ -133,7 +134,7 @@ socket  = ~/.roadmaps/myproject/graph.sock
 
 | Key | Meaning |
 |---|---|
-| `roadmap` | The rmp roadmap holding this project's graph. Passed as `-r`. Must match `^[a-z0-9_-]+$`, ≤ 50 chars. |
+| `roadmap` | The rmp roadmap holding this project's graph. Passed as `-r`: the exact name of an existing roadmap directory under `~/.roadmaps/`, byte for byte and letter case significant; no character set or length limit applies. |
 | `socket` | The Unix domain socket path. **`serve` binds it and `client` connects to it — both ends read the same key**, which is the point: a server and client that resolve different paths cannot see each other. `~` expands to `$HOME`. |
 
 **Legacy form — still supported and still in use.** A `.rmp` containing no `=` at
@@ -316,8 +317,9 @@ statement alone:
 - **rmp releases up to and including 1.18.0** are built against GoGraph v0.15.0
   or earlier. Hazards 2, 3 and 4 below are real on them: a write lands on the
   wrong relationship or nowhere, or a read-back misleads.
-- **rmp 1.19.0, 1.20.0, 1.21.0 and 1.22.0**, all built against GoGraph v0.17.2, and **any build
-  against GoGraph v0.16.0 or later** — v0.18.0 included — direct every relationship write to the
+- **rmp 1.19.0, 1.20.0, 1.21.0 and 1.22.0**, all built against GoGraph v0.17.2,
+  **rmp 1.23.0**, built against GoGraph v0.19.0, and **any build against GoGraph
+  v0.16.0 or later** — v0.18.0 included — direct every relationship write to the
   relationship the statement bound. Hazard 1 remains; hazards 2, 3 and 4 do not
   occur.
 - **Telling them apart:** `go version -m "$(command -v rmp)" | grep GoGraph`
@@ -325,14 +327,18 @@ statement alone:
   or later build holds `wal.control` (`references/cli.md` § Storage & side
   effects), and an older build refuses such a directory. A store a v0.18.0 build
   has served is refused by every earlier build as well, with the misleading
-  `wal: control file is corrupt`. When the engine is unknown, use the forms
+  `wal: control file is corrupt`. A store a v0.19.0 build has written to and
+  checkpointed is refused by a v0.18.0 build, with the equally misleading
+  `edgehandles.bin corrupted: unsupported version 5`, although nothing is
+  damaged; a store a v0.19.0 build has only read still opens on v0.18.0. Both
+  changes are one-way. When the engine is unknown, use the forms
   marked **safe on both engines** — they are correct either way.
 
 The results below were measured against a throwaway roadmap on rmp 1.19.0,
 built against GoGraph v0.17.2; hazards 1, 2 and 3 were re-measured, unchanged,
-against GoGraph v0.18.0. The older engine's results stated beside them come
-from earlier measurements on rmp 1.18.0 and older builds, and were not
-re-measured.
+against GoGraph v0.18.0 and again against v0.19.0, where the read-backs of
+hazard 4 also agreed. The older engine's results stated beside them come from earlier
+measurements on rmp 1.18.0 and older builds, and were not re-measured.
 
 ### 1. `MERGE` over a pattern duplicates a relationship's endpoints (both engines)
 
@@ -467,7 +473,7 @@ and does not advance its stamp.
 ## Schema doctrine — constraints and indexes
 
 The engine supports real schema DDL, and `./knowledge-model.md` is where this
-skill records it. The limits, measured against GoGraph v0.18.0
+skill records it. The limits, measured against GoGraph v0.19.0
 (`references/cli.md` has the full matrix):
 
 - **Constraints: `IS UNIQUE`, `IS NOT NULL` and `IS :: <TYPE>` (also written
@@ -481,7 +487,8 @@ skill records it. The limits, measured against GoGraph v0.18.0
   for equality only), and `bsi` (integer node properties; equality and range).
   A property index may be on a node label or on a relationship type;
   `CREATE LOOKUP INDEX FOR ()-[r]-() ON EACH type(r)` indexes relationships by
-  type. `TEXT`/`RANGE`/`POINT`/`FULLTEXT` forms, a node `LOOKUP` index and a
+  type (the planner uses it for a relationship match that filters on a
+  property, not for a bare one). `TEXT`/`RANGE`/`POINT`/`FULLTEXT` forms, a node `LOOKUP` index and a
   relationship `bsi` index are rejected (exit 1).
 
 **Recommend an index from the query shapes this skill actually issues** — the
@@ -561,8 +568,9 @@ Maintain the graph proactively. The update triggers are:
    form. Missing `-r` is exit 3; an unknown roadmap is exit 4.
 10. **Answer from the graph first.** If you read a file to answer, you owe the
     graph an update — that is not optional.
-11. **`CALL { … } IN TRANSACTIONS` is not atomic** (GoGraph v0.18.0). Each
+11. **`CALL { … } IN TRANSACTIONS` is not atomic** (GoGraph v0.19.0). Each
     batch commits on its own; a failed batch stops the statement, the batches
     before it stay committed, and nothing is retried. The `Error:` line says
-    `graph batched write stopped before completing and was not retried`. Read
-    the graph back before re-running it.
+    `graph batched write stopped before completing and was not retried` and
+    states how many batches remain committed. Read the graph back before
+    re-running it.

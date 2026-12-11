@@ -62,9 +62,9 @@ Aliases: new.
 Required:
   -r, --roadmap <name>            Target roadmap
   -t, --title <text>              Task title (max 255 chars; whitespace trimmed)
-  -fr, --functional-requirements <text>  Why? (max 4096 chars)
-  -tr, --technical-requirements <text>   How? (max 4096 chars)
-  -ac, --acceptance-criteria <text>      How to verify? (max 4096 chars)
+  -fr, --functional-requirements <text>  Why? (max 16384 chars)
+  -tr, --technical-requirements <text>   How? (max 16384 chars)
+  -ac, --acceptance-criteria <text>      How to verify? (max 16384 chars)
 
 Optional:
   -y, --type <type>               Default: TASK. Valid: USER_STORY, TASK, BUG,
@@ -173,9 +173,9 @@ Required:
 
 Optional:
   -t, --title <text>              Max 255 chars (whitespace trimmed)
-  -fr, --functional-requirements <text>   Max 4096 chars
-  -tr, --technical-requirements <text>    Max 4096 chars
-  -ac, --acceptance-criteria <text>       Max 4096 chars
+  -fr, --functional-requirements <text>   Max 16384 chars
+  -tr, --technical-requirements <text>    Max 16384 chars
+  -ac, --acceptance-criteria <text>       Max 16384 chars
   -y, --type <type>               See 'rmp task create --help' for valid values
   -p, --priority <n>              0-9
   --severity <n>                  0-9
@@ -281,9 +281,9 @@ Optional:
                                   hexadecimal characters, stored lowercase.
                                   Required when <new-status> is COMPLETED;
                                   rejected for every other target status.
-  -s,  --summary <text>           Completion summary (max 4096 chars). Accepted
-                                  only when <new-status> is COMPLETED, and
-                                  optional there.
+  -s,  --summary <text>           Completion summary (max 16384 chars).
+                                  Accepted only when <new-status> is
+                                  COMPLETED, and optional there.
 
 Output: empty (exit 0 on success).
 
@@ -515,7 +515,7 @@ Valid comment types (for -y, --type on the comment-* subcommands):
   unrelated, so a TaskType value such as BUG is rejected with exit code 6.
 
 Optional:
-  -b, --body <text>               Comment text, max 4096 characters. When this
+  -b, --body <text>               Comment text, max 16384 characters. When this
                                   flag is absent the body is read from standard
                                   input under a bounded read (a heredoc, a pipe
                                   or a file redirect); supplying neither the flag
@@ -618,7 +618,7 @@ Valid comment types (for -y, --type on the comment-* subcommands):
 
 Optional:
   -y, --type <TYPE>               New comment type; one of the values above
-  -b, --body <text>               New comment text, max 4096 characters. When
+  -b, --body <text>               New comment text, max 16384 characters. When
                                   --body is absent AND --type is absent, the
                                   new body is read from standard input,
                                   so 'comment-edit <comment-id> < revised.txt'

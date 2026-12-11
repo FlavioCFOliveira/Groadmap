@@ -358,12 +358,12 @@ func (h *hostileReader) Read(p []byte) (int, error) {
 //
 // Regression test for the unbounded io.ReadAll on the standard-input body path,
 // which buffered the entire stream (measured: 512 MiB of input produced 1.27 GB
-// of peak RSS) before applying the 4096-character cap.
+// of peak RSS) before applying the character cap.
 func TestReadCommentBodyIsBounded(t *testing.T) {
 	t.Parallel()
 
-	const offered = 64 << 20 // 64 MiB, ~16000x the largest acceptable body
-	const bound = 1 << 20    // generous ceiling: the scanner needs ~32 KiB
+	const offered = 64 << 20 // 64 MiB, 4096x the largest acceptable ASCII body
+	const bound = 1 << 20    // generous ceiling: the largest acceptable body is 64 KiB (16384 four-byte characters)
 
 	for _, tc := range []struct {
 		name string

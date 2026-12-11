@@ -259,7 +259,7 @@ Refinement signals — the first seven are the Writing rules in `SKILL.md` appli
 
 | Signal | What it looks like | Fix |
 |---|---|---|
-| **Verbose** | padded prose, restated title, hedging, background the reader has; a field near its 4096 cap | rewrite plainly, keeping every pertinent fact; if the facts alone *need* the length, the task is too big → workflow 8 |
+| **Verbose** | padded prose, restated title, hedging, background the reader has; a field near its 16384 cap | rewrite plainly, keeping every pertinent fact; if the facts alone *need* the length, the task is too big → workflow 8 |
 | **Too thin** | a field so terse that a fact the work needs is missing — no file, constraint, decision, or done-condition | add the missing fact; ask the user for any fact not on record — do not invent it |
 | **Not formatted** | wall of plain text with no emphasis; identifiers and paths unmarked | `**bold**` the decisive fact, `` `code` `` the identifiers, `*` bullets for enumerations |
 | **Markdown in the title** | `` `pkg` **breaks** on … `` | strip to plain text — titles render inside tables |
