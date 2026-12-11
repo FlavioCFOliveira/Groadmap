@@ -48,7 +48,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from tests.base_test import GroadmapTestBase, _StreamDrain
 
 
-RESERVED_HELP_LINE = 'Error: validation error: "help": roadmap name is a reserved system name'
+# The selector refuses no reserved name (SPEC/COMMANDS.md § Existing Roadmap Name
+# Resolution; SPEC/HELP.md § Help tokens): with no roadmap named help, `-r help`
+# is a roadmap that does not exist.
+HELP_NOT_FOUND_LINE = 'Error: resource not found: roadmap "help"'
 
 
 class HelpTokenBase:
@@ -141,12 +144,22 @@ class TestHelpTokenAsAFlagValue(HelpTokenBase):
         sprint = self.must_json(["sprint", "get", "-r", r, str(created["id"])])
         assert sprint["description"] == "help", f"stored description {sprint['description']!r}"
 
-    def test_the_selector_value_help_is_a_reserved_roadmap_name(self):
-        for args in (["task", "list", "-r", "help"], ["stats", "-r", "help"],
-                     ["task", "get", "-r", "help", "1"]):
+    def test_the_selector_value_help_names_the_roadmap_called_help(self):
+        cases = (["task", "list", "-r", "help"], ["stats", "-r", "help"],
+                 ["task", "get", "-r", "help", "1"])
+        for args in cases:
             code, out, err = self.rmp(args)
-            assert (code, self.first_line(err), out) == (6, RESERVED_HELP_LINE, ""), (
+            assert (code, self.first_line(err), out) == (4, HELP_NOT_FOUND_LINE, ""), (
                 f"rmp {' '.join(args)}: exit={code} stdout={out[:120]!r} stderr={err!r}")
+
+        # A roadmap directory named help, made outside the CLI, is selected.
+        source = self.ledger()
+        os.rename(self.test.roadmaps_dir / source, self.test.roadmaps_dir / "help")
+        for args in cases:
+            code, out, err = self.rmp(args)
+            assert code == 0 and out.strip().startswith(("[", "{")), (
+                f"rmp {' '.join(args)} with a roadmap named help: exit={code} "
+                f"stdout={out[:120]!r} stderr={err!r}")
 
     def test_an_enum_value_help_is_refused_as_that_enum(self):
         r = self.ledger()

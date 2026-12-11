@@ -255,14 +255,17 @@ rmp backlog show-next 10 -r <rdm>                   # top candidates for the nex
 rmp task get <id> -r <rdm>                          # inspect a suspect task's fields
 ```
 
-Refinement signals — the first four are the Writing rules in `SKILL.md` applied as a checklist:
+Refinement signals — the first seven are the Writing rules in `SKILL.md` applied as a checklist:
 
 | Signal | What it looks like | Fix |
 |---|---|---|
-| **Not short** | padded prose, restated title, hedging, background the reader has; a field near its 4096 cap | rewrite tight; if it *needs* the length, the task is too big → workflow 8 |
+| **Verbose** | padded prose, restated title, hedging, background the reader has; a field near its 4096 cap | rewrite plainly, keeping every pertinent fact; if the facts alone *need* the length, the task is too big → workflow 8 |
+| **Too thin** | a field so terse that a fact the work needs is missing — no file, constraint, decision, or done-condition | add the missing fact; ask the user for any fact not on record — do not invent it |
 | **Not formatted** | wall of plain text with no emphasis; identifiers and paths unmarked | `**bold**` the decisive fact, `` `code` `` the identifiers, `*` bullets for enumerations |
 | **Markdown in the title** | `` `pkg` **breaks** on … `` | strip to plain text — titles render inside tables |
+| **Title size** | a task title of one word, or of more than six; a title that does not reveal the goal ("Graph changes") | rewrite in 2–6 words naming the action and its object (`Fix sprint reorder crash`) |
 | **Open scope** | "etc.", "and so on", "improve X generally", "review the module", "as needed"; `-ac` reading "works correctly" | name the exact surface; make `-ac` a command or an observable state; state what is out of scope |
+| **Not self-contained** | "as discussed", "see above", "the usual fix"; no files, specification section, or approach named; undefined project terms; a prerequisite left implicit | write the missing why/where/how/out-of-scope/dependency facts into the fields (`SKILL.md` Writing rules § 4); ask the user for any fact not on record — do not invent it |
 | **No reproduction** | a `BUG` whose `-fr` has no steps, environment, or observed-vs-expected | add them to `-fr`, or ask the user — do not invent them |
 | **Too large / EPIC** | several independent needs in one task | decompose (workflow 8); propose the split before editing |
 

@@ -85,9 +85,9 @@ transactions, or locks. The graph layer is specified in `GRAPH.md`.
 4. Each roadmap has its own **home directory** at `~/.roadmaps/<name>/`. The directory name is the roadmap name. This directory is the container for every file the `rmp` application uses for that roadmap.
 5. Each roadmap home directory is created if absent, is owned by the user only, and uses the same `0700` permissions as the data directory; its permissions are verified on access.
 6. The roadmap's SQLite database lives inside the roadmap home directory at `~/.roadmaps/<name>/project.db` with `0600` permissions, applied and verified every time `rmp` opens the database and not only when it creates it (see `ARCHITECTURE.md § Open-Time Permission Enforcement`). Its SQLite sidecars (`project.db-wal`, `project.db-shm`) live alongside it.
-7. A roadmap home directory holds the SQLite database and its sidecars, and, once the knowledge graph is used, the `graph/` subdirectory. While a dedicated graph server is running for the roadmap it also holds that server's socket, `graph.sock` (see rule 11). It can also hold `graph-backup-<T>/` directories, mode `0700` with every file in them `0600`: `rmp graph serve` copies the graph store there before the engine converts a store in the single-file write-ahead-log format, and removes the copy once the conversion has succeeded, so one remains only after a conversion or an open that failed, or a removal that failed or never ran. `<T>` is the UTC instant of the copy in the form `YYYYMMDDTHHMMSSZ`, and a backup is not part of the store (see `GRAPH.md § Graph Store Format Migration`). The directory is the designated location for per-roadmap artefacts; additional file types may be added without changing this layout.
+7. A roadmap home directory holds the SQLite database and its sidecars, and, once the knowledge graph is used, the `graph/` subdirectory. While a dedicated graph server is running for the roadmap it also holds that server's socket, `graph.sock` (see rule 11). It can also hold `graph-backup-<T>/` directories, mode `0700` with every file in them `0600`: `rmp graph serve` copies the graph store there before the engine converts a store in an earlier on-disk format, and removes the copy once the conversion has succeeded, so one remains only after a conversion or an open that failed, or a removal that failed or never ran. `<T>` is the UTC instant of the copy in the form `YYYYMMDDTHHMMSSZ`, and a backup is not part of the store (see `GRAPH.md § Graph Store Format Migration`). The directory is the designated location for per-roadmap artefacts; additional file types may be added without changing this layout.
 8. The knowledge graph for a roadmap is stored in the subdirectory `~/.roadmaps/<name>/graph/` (mode `0700`; every directory below it is `0700` and every file below it `0600`, see `GRAPH.md § Persistence Layout`, rule 4), created by `rmp graph serve` when it starts for a roadmap that has none, and by nothing else (see `GRAPH.md § Server Startup`, step 1). It is a directory because the GoGraph backing store persists through an on-disk snapshot plus a write-ahead log; after the first fold of the write-ahead log, the directory also contains a `snapshot/` subdirectory (see `GRAPH.md § Synchronous Checkpoint on Write`). The directory also holds `write.lock`, the advisory lock file Groadmap itself maintains to serialise access to the store (see `GRAPH.md § Concurrency and Recovery`). Apart from that lock file, the internal layout is owned by GoGraph and is opaque to Groadmap. The graph store is the canonical subject of `GRAPH.md`; see `GRAPH.md § Persistence Layout`.
-9. Roadmap enumeration considers the immediate **subdirectories** of `~/.roadmaps/` (one directory per roadmap), not files at the top level. A roadmap is identified by the presence of `project.db`; neither the optional `graph/` subdirectory nor the optional `graph.sock` socket constitutes a roadmap on its own. Enumeration considers only a subdirectory whose name satisfies every rule of `COMMANDS.md § Roadmap Name Validation`; a subdirectory whose name breaks any of them is not a roadmap, whether or not it holds a `project.db`, and enumeration skips it silently, without a warning, without reading it, and without changing it. `rmp roadmap list` and the roadmap index of `rmp web` enumerate under this one rule (`COMMANDS.md § List Roadmaps`, `WEB.md § Roadmap Index Page`).
+9. Roadmap enumeration considers the immediate **subdirectories** of `~/.roadmaps/` (one directory per roadmap), not files at the top level. A roadmap is identified by the presence of `project.db`; neither the optional `graph/` subdirectory nor the optional `graph.sock` socket constitutes a roadmap on its own. A roadmap is a subdirectory, listed as a directory and not as a symbolic link, whose name is not a form `COMMANDS.md § Existing Roadmap Name Resolution` refuses and which holds an entry named `project.db` that is not a directory; its name is the name exactly as the listing returns it, whatever characters it holds and whether or not `roadmap create` would accept it, and no directory is renamed. Every other entry — a top-level file, a subdirectory holding no `project.db`, and a subdirectory whose name is a refused form, whether or not it holds a `project.db` — is not a roadmap, and enumeration skips it silently, without a warning, without reading it, and without changing it. The selection of one existing roadmap by name applies the same rule to one name: the name selects a roadmap only when it equals, byte for byte and letter case significant, a name this enumeration yields (`COMMANDS.md § Existing Roadmap Name Resolution`). `rmp roadmap list`, the roadmap index and the roadmap switcher of `rmp web`, and the startup schema migration of `rmp web` enumerate under this one rule (`COMMANDS.md § List Roadmaps`, `WEB.md § Roadmap Index Page`, `WEB.md § Startup Schema Migration`).
 10. **No symbolic links for the data directory or a roadmap home directory.** Neither the data directory `~/.roadmaps/` nor any roadmap home directory `~/.roadmaps/<name>/` may be a symbolic link. When creating, opening, or migrating a roadmap directory, `rmp` MUST refuse to follow a symbolic link: if `~/.roadmaps/` is a symlink, or if the resolved `~/.roadmaps/<name>/` path is a symlink (rather than a real directory), the operation fails with an error (`utils.ErrDatabase`, exit code 1) instead of following the link. This prevents an attacker from redirecting `project.db` writes outside the data directory and prevents `rmp` from applying its `0700`/`0600` permission changes to a directory or file outside `~/.roadmaps/` reached through a link (CWE-59, link following). The startup layout-migration sweep applies the same rule: a `.db`-named top-level symbolic link is never a migration candidate and is left untouched (see `ARCHITECTURE.md § Filesystem Layout Migration`, Edge Cases).
     **The rule extends to the database file and its companions.** Neither `~/.roadmaps/<name>/project.db` nor any of its SQLite companions — `project.db-wal`, `project.db-shm`, and the rollback journal `project.db-journal` — may be a symbolic link. Before it reads the mode of any of these files, changes it, or establishes a database connection, every command that creates or opens a roadmap database, the read-only open path included, examines each of the four names without following a link. When any of them is a symbolic link, dangling or not, the command fails with `utils.ErrDatabase`, exit code `1`, and this line, `<path>` being the absolute path of the link:
 
@@ -105,8 +105,8 @@ Groadmap implements several security layers to protect user data and ensure syst
 ### 1. Data Isolation and Privacy
 - **Restricted Permissions**: The data directory `~/.roadmaps` and every per-roadmap home directory `~/.roadmaps/<name>/` are created with `0700` permissions, and individual `project.db` files are created with `0600` permissions **from the outset** (the file is created with mode `0600`, not created under the process umask and chmod-ed afterwards, so there is no window in which the database is more permissive than `0600`). The SQLite sidecars `project.db-wal` and `project.db-shm` are held to the same `0600` permissions as `project.db`, because they can hold the same data pages. These permissions are not a creation-time convention that later runs inherit: `0700` on the two directories and `0600` on `project.db` are re-applied and re-verified **every time `rmp` opens a roadmap database**, and after every layout migration. A `project.db` that cannot be brought to `0600` fails the command. The complete rule — the order of operations, the failure mode, the treatment of the sidecars, and the read-only open path — is `ARCHITECTURE.md § Open-Time Permission Enforcement`, which is the canonical statement of the permission model for the roadmap database.
 - **Filesystem Safety — No Symlink Following (CWE-59)**: Neither `~/.roadmaps/` nor any roadmap home directory `~/.roadmaps/<name>/` may be a symbolic link, and neither may `project.db` or any of its companions `project.db-wal`, `project.db-shm` and `project.db-journal`. When creating, opening, or migrating a roadmap directory or a roadmap database, `rmp` MUST refuse to follow a symbolic link and fail with an error rather than following it. This prevents redirection of `project.db` writes to a path outside the data directory and prevents `rmp`'s `0700`/`0600` permission changes from being applied to an external directory or file reached through a link. The rule is stated in `ARCHITECTURE.md § Directory Structure`, location rule 10, and the layout-migration sweep enforces the same rule for `.db`-named top-level symlinks (see `ARCHITECTURE.md § Filesystem Layout Migration`, Edge Cases).
-- **Input Validation**: Roadmap names are strictly validated using the regex `^[a-z0-9_-]+$` with a maximum length of **50 characters** to prevent path traversal attacks and ensure filesystem compatibility. This validation MUST be applied as a central gate for all commands that accept a roadmap name (via `-r` or `--roadmap`).
-- **Length Validation Error**: When a roadmap name exceeds 50 characters, the error message is: "Error: Roadmap name must not exceed 50 characters (got N)"
+- **Input Validation**: Every roadmap name is judged by a central gate before any filesystem path is built from it, and two rules apply. A name a new roadmap is created with must match the regex `^[a-z0-9_-]+$` and hold at most **50 characters** (`COMMANDS.md § Roadmap Name Validation`). A name that selects an existing roadmap — the `-r` / `--roadmap` value, the `<name>` of `roadmap remove`, and the `{name}` segment of a web route — is refused when it is empty, holds `/`, `\` or NUL, is `.` or `..`, begins with `.`, holds a control character, or is not valid UTF-8, and otherwise selects a roadmap only when it equals, byte for byte, the name of a roadmap directory the listing of `~/.roadmaps/` returns (`COMMANDS.md § Existing Roadmap Name Resolution`). Either rule leaves no name that can reach a path outside `~/.roadmaps/<name>/`: no accepted name holds a separator or is a relative path component, and a selecting name is never one the data directory does not already hold.
+- **Length Validation Error**: When a name given to `roadmap create` exceeds 50 characters, the error message is: "Error: Roadmap name must not exceed 50 characters (got N)"
 
 #### Open-Time Permission Enforcement
 
@@ -583,9 +583,11 @@ version is written. The risk analysis and required mitigations are in
   each element once, dropping an edge whose endpoint was not collected, and
   decomposing a path into the elements it contains rather than publishing a path
   object at all.
-- Validates roadmap names taken from the URL path against the central
-  roadmap-name rules before using them to resolve any filesystem path, so a
-  crafted path cannot traverse outside `~/.roadmaps/` (see Security Guarantees).
+- Validates roadmap names taken from the URL path, once the router has
+  percent-decoded them, against `COMMANDS.md § Existing Roadmap Name Resolution`
+  before using them to resolve any filesystem path, so a crafted path cannot
+  traverse outside `~/.roadmaps/` (see Security Guarantees), and percent-encodes a
+  roadmap name as one path segment wherever it writes one into a URL.
 - The behaviour is specified in `WEB.md`; the CLI contract is in
   `COMMANDS.md § Web Interface`; the graph data JSON shape is in
   `DATA_FORMATS.md § Graph View Data`; the embedded-asset bundling is in
@@ -595,9 +597,9 @@ version is written. The risk analysis and required mitigations are in
 ### 8. internal/graphstore/ and the graph store's lifecycle
 
 - Owns the lifecycle of a roadmap's GoGraph store, and only that: taking the
-  directory's exclusive advisory lock, backing up a store still in the
-  single-file write-ahead-log format before it is opened, opening the store
-  through recovery, opening
+  directory's exclusive advisory lock, backing up a store still in an earlier
+  on-disk format before it is opened, opening the store through recovery, which
+  converts such a store before it returns, opening
   the write-ahead-log writer, wrapping both in the transactional store,
   constructing the Cypher engine over it, taking the synchronous checkpoint, and
   releasing everything in the one safe order. The behaviour is specified in
@@ -881,7 +883,7 @@ The canonical set of sentinel errors is defined exclusively in `internal/utils/e
 | `utils.ErrNoRoadmap` | 3 | No roadmap selected and none provided via `-r` |
 | `utils.ErrDatabase` | 1 | A failure of a roadmap's SQLite database: its content, its schema, a statement against it, or the `project.db` file itself |
 | `utils.ErrIO` | 1 | A stream, socket, file, or directory the CLI reads or writes that is not a roadmap's database |
-| `utils.ErrGraphEngine` | 1 | A statement reached the graph engine and did not complete there |
+| `utils.ErrGraphEngine` | 1 | A statement reached the graph engine and did not complete there, or returned a result larger than the client receives |
 | `utils.ErrGraphStore` | 1 | The roadmap's graph store, its directory, or its exclusive access lock |
 | `utils.ErrGraphServer` | 1 | The graph server, its socket, or the connection to it |
 | `utils.ErrValidation` | 6 | Value out of allowed range or invalid enum value |
@@ -917,9 +919,15 @@ do not settle on their own, so the specification fixes them here.
    carries exactly one of them:
 
    - `utils.ErrGraphEngine` — the statement reached the graph engine and did not
-     complete there. The engine refused it, the statement time budget cut it, or
-     every attempt of its retry policy lost a serialisation conflict. What the
-     reader must act on is the statement: correct it, narrow it, or run it again.
+     complete there, or completed with a result larger than the client receives.
+     The engine refused it, the statement time budget cut it, every attempt of
+     its retry policy lost a serialisation conflict, every attempt met a snapshot
+     the engine revoked under concurrent writes, the result it returned
+     exceeded the received result ceiling, or a single row of that result was
+     larger than the client accepts in one message
+     (`GRAPH.md § Received Result Ceiling`).
+     What the reader must act on is the statement: correct it, narrow it, or run
+     it again.
    - `utils.ErrGraphStore` — the roadmap's graph store, the directory it lives
      in, or the exclusive advisory lock over it. The store could not be opened,
      recovered, read or written; or the lock could not be taken within the
@@ -1050,8 +1058,8 @@ Each layer of the stack has a designated wrapping responsibility:
 | `internal/web/` | A listener that cannot be bound, or that stops accepting once the server is serving | `utils.ErrIO` |
 | `internal/commands/`, `internal/models/` | A failed read of standard input | `utils.ErrIO` |
 | `internal/graphstore/`, `internal/graphlock/` | Any graph store, graph directory or store-lock failure | `utils.ErrGraphStore` |
-| `internal/graphserve/`, `internal/graphclient/` | Any graph server, socket or connection failure | `utils.ErrGraphServer` |
-| `internal/commands/` | A statement the graph engine refused, cut, or lost to a conflict | `utils.ErrGraphEngine` |
+| `internal/graphserve/`, `internal/graphclient/` | Any graph server, socket or connection failure, except the two closes the client makes itself — on the received result ceiling and on a single message larger than it accepts — which carry `utils.ErrGraphEngine` (`GRAPH.md § Received Result Ceiling`; `GRAPH.md § Error Handling and Exit Codes`, rules 14 and 15) | `utils.ErrGraphServer` |
+| `internal/commands/` | A statement the graph engine refused, cut, lost to a conflict, or whose snapshot it revoked, or whose result exceeded the received result ceiling or carried a single row larger than the client accepts in one message | `utils.ErrGraphEngine` |
 | `internal/commands/` | Field length exceeded | `utils.ErrFieldTooLarge` |
 | `internal/commands/` | Missing required flag | `utils.ErrRequired` |
 | `internal/commands/` | Invalid flag value / enum | `utils.ErrValidation` or `utils.ErrInvalidInput` |
@@ -1160,13 +1168,13 @@ These two subcommands are the whole of the `graph` command, so this section is t
 | Exit Code | Sentinel | Cause |
 |-----------|----------|-------|
 | `0` | — | The server started, served, and was stopped by `SIGINT` or `SIGTERM`. The drain completed or its bound expired; in both cases every acknowledged commit is durable. |
-| `1` | `utils.ErrGraphStore` | The store could not be opened or recovered; or its recovery returned no error but did not replay the log cleanly, so the write-ahead log was left unchanged and the store was not served; or, found in the single-file write-ahead-log format, it could not be backed up before its conversion, and was neither opened nor converted; or its exclusive advisory lock could not be taken within the bounded wait, which is what refuses a second server against the same roadmap. |
+| `1` | `utils.ErrGraphStore` | The store could not be opened or recovered; or its recovery returned no error but did not replay the log cleanly, so the write-ahead log was left unchanged and the store was not served; or, found in an earlier on-disk format, it could not be backed up before its conversion, and was neither opened nor converted; or its exclusive advisory lock could not be taken within the bounded wait, which is what refuses a second server against the same roadmap. |
 | `1` | `utils.ErrGraphServer` | The resolved socket path is longer than the platform allows, whether it was derived from the roadmap or supplied through `--socket`; or the socket could not be bound; or a live server already answers on the resolved socket; or, while serving, a statement was refused with the engine's fail-stop error, and the server shut down without a shutdown checkpoint. |
 | `2` | `utils.ErrInvalidInput` | An unknown flag, or a positional argument: the subcommand accepts none. |
 | `2` | `utils.ErrRequired` | `--socket` was supplied with an empty value. |
 | `3` | `utils.ErrNoRoadmap` | No roadmap selected and none provided via `-r`. |
 | `4` | `utils.ErrNotFound` | The selected roadmap does not exist. |
-| `6` | `utils.ErrValidation` | The roadmap name given to `-r` / `--roadmap` breaks a rule of `COMMANDS.md § Roadmap Name Validation`. |
+| `6` | `utils.ErrValidation` | The roadmap name given to `-r` / `--roadmap` is a form `COMMANDS.md § Existing Roadmap Name Resolution` refuses. |
 
 `rmp graph client`:
 
@@ -1174,12 +1182,12 @@ These two subcommands are the whole of the `graph` command, so this section is t
 |-----------|----------|-------|
 | `0` | — | The statement was sent to a server, ran, and its result was written to stdout. |
 | `1` | `utils.ErrGraphServer` | The resolved socket path is longer than the platform allows, so no server can be listening there; or no server is listening for the roadmap; or a server could not be reached through the socket; or the connection was lost, or went unanswered, after the statement was sent; or a value the server returned could not be mapped onto the published result shape. |
-| `1` | `utils.ErrGraphEngine` | The statement failed to parse or execute in the engine; or it exhausted the statement time budget; or every attempt of its retry policy lost a serialisation conflict. |
+| `1` | `utils.ErrGraphEngine` | The statement failed to parse or execute in the engine; or it exhausted the statement time budget; or every attempt of its retry policy lost a serialisation conflict; or every attempt of its retry policy met a revoked snapshot; or it committed in batches and stopped before completing, with the batches committed before the failure remaining committed; or the result it returned exceeded the 256 MiB received result ceiling, so nothing was printed; or a single row of the result it returned was larger than the client accepts in one message, so nothing was printed. |
 | `2` | `utils.ErrRequired` | No statement supplied, or `--socket` supplied with an empty value. |
 | `2` | `utils.ErrInvalidInput` | An unknown flag, or a positional argument: the subcommand accepts none. |
 | `3` | `utils.ErrNoRoadmap` | No roadmap selected and none provided via `-r`. |
 | `4` | `utils.ErrNotFound` | The selected roadmap does not exist. |
-| `6` | `utils.ErrValidation` | The roadmap name given to `-r` / `--roadmap` breaks a rule of `COMMANDS.md § Roadmap Name Validation`. |
+| `6` | `utils.ErrValidation` | The roadmap name given to `-r` / `--roadmap` is a form `COMMANDS.md § Existing Roadmap Name Resolution` refuses. |
 | `6` | `utils.ErrValidation` | The statement is longer than the maximum query length. |
 
 Two remarks, because each is a place a reader could reasonably expect a different code:

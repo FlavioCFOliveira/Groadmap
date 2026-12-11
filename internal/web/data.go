@@ -50,7 +50,9 @@ var allowedGraphLimits = map[int]struct{}{
 // Endpoint, node-limit injection). The check runs on the literal-masked query
 // (maskLiterals), so a LIMIT keyword that appears only inside a string literal,
 // comment, or backtick identifier does not count as an existing LIMIT and does
-// not suppress injection.
+// not suppress injection. It runs on the TOP LEVEL of that text only
+// (topLevelOnly), so a LIMIT inside the body of a subquery — which bounds that
+// body's rows and not the statement's result — does not suppress it either.
 var reTopLevelLimit = regexp.MustCompile(`(?i)\bLIMIT\b`)
 
 // reTopLevelReturn detects the RETURN that makes a statement LIMITABLE. It is
@@ -88,12 +90,13 @@ var reTopLevelLimit = regexp.MustCompile(`(?i)\bLIMIT\b`)
 //
 // It runs on the masked normalization (maskLiterals), so a RETURN keyword that
 // appears only inside a string literal, a comment, or a backtick identifier does
-// not make a non-projecting statement look limitable. It is a
+// not make a non-projecting statement look limitable; and on the top level of
+// that text only (topLevelOnly), so a RETURN inside the body of a subquery —
+// which projects that body's rows into the enclosing statement and is not the
+// statement's projection — does not make one look limitable either. It is a
 // presence check rather than a full parse, and it errs towards judging a
-// statement limitable: a statement wrongly judged limitable keeps the node cap
-// it would otherwise escape, and fails in the parser only if it also turns out
-// to carry no top-level projection — the exotic case being a RETURN buried in a
-// subquery.
+// statement limitable: erring the other way would silently withdraw the cap
+// from ordinary queries.
 var reTopLevelReturn = regexp.MustCompile(`(?i)\bRETURN\b`)
 
 // reIntrospect recognises the one form that admits no LIMIT clause even when it
@@ -248,10 +251,10 @@ func asGraphUnavailable(err error) (*graphUnavailableError, bool) {
 // Acceptance Criteria 8/12/38).
 type sprintsData struct {
 	Name            string
-	Chrome          chrome
 	SprintsUpcoming []sprintView
 	SprintsCurrent  []sprintView
 	SprintsClosed   []sprintView
+	Chrome          chrome
 }
 
 // taskView pairs one task with its comment count. It is the context the card of
@@ -297,9 +300,9 @@ const auditPageSize = 100
 // ellipsis).
 type auditData struct {
 	Name       string
-	Chrome     chrome
 	Entries    []models.AuditEntry
 	PageItems  []pageItem
+	Chrome     chrome
 	Page       int
 	TotalPages int
 	PrevPage   int
@@ -783,12 +786,21 @@ type sprintSource interface {
 	taskCommentCounter
 }
 
+// listRoadmaps is the roadmap discovery loadRoadmapNames reads through:
+// utils.ListRoadmaps in production. Tests replace it to make the list read fail
+// on a roadmap-scoped page while that roadmap's existence check still succeeds,
+// a combination no file mode produces for the superuser; the package runs no
+// test with t.Parallel, so the swap is unsynchronised.
+var listRoadmaps = utils.ListRoadmaps
+
 // loadRoadmapNames returns the names of all roadmaps under ~/.roadmaps/,
 // using the same discovery rule the CLI uses (immediate subdirectories with
 // a project.db). An empty result is not an error: the index renders an
-// empty state.
+// empty state, and the roadmap switcher a "No roadmaps" line. The roadmap
+// index and the roadmap switcher of every page read it once per request
+// (SPEC/WEB.md § UI Framework, rule 19).
 func loadRoadmapNames() ([]string, error) {
-	return utils.ListRoadmaps()
+	return listRoadmaps()
 }
 
 // loadSprints reads a roadmap's sprints read-only for the sprints landing page.
@@ -892,11 +904,11 @@ func attachCommentCounts(ctx context.Context, r taskCommentCounter, sprintID int
 	return nil
 }
 
-// taskPageSource is the complete read surface of the Roadmap Task Page: the task,
-// that task's comments in full, the grouped sprint resolution over the set that
-// holds the one task id, and — only when that resolution finds a sprint — the
-// sprint itself and its member tasks in sprint_tasks position order (SPEC/WEB.md
-// § Roadmap Task Page, Read cost).
+// taskPageSource is the complete read surface of the Roadmap Task Page: the task;
+// that task's comments in full; the grouped sprint resolution over the set that
+// holds the one task id; only when that resolution finds a sprint, the sprint
+// itself and its member tasks in sprint_tasks position order; and the one fixed
+// read of the task's related tasks (SPEC/WEB.md § Roadmap Task Page, Read cost).
 //
 // The comment read is the SINGLE-parent listing, deliberately: the page renders
 // exactly one task, so there is no set of ids to group over. It is the only path
@@ -908,6 +920,7 @@ type taskPageSource interface {
 	GetTask(ctx context.Context, id int) (*models.Task, error)
 	ListTaskComments(ctx context.Context, taskID int, commentType *models.CommentType) ([]models.TaskComment, error)
 	GetSprint(ctx context.Context, id int) (*models.Sprint, error)
+	ListRelatedTasks(ctx context.Context, taskID int) ([]db.RelatedTask, error)
 	taskSprintReader
 	sprintTaskSource
 }
@@ -918,13 +931,27 @@ type taskPageSource interface {
 //
 // Sprint is nil exactly when the task belongs to no sprint, which is what selects
 // the backlog form of the Sprint card; membership, not status, decides it.
+//
+// Relationships holds the non-empty blocks of the Relationships card, in the
+// order Blocks, Depends, Sub-tasks; it is empty exactly when the task has no
+// related task, which is what selects the card's No related tasks line.
 type taskPageData struct {
-	Sprint   *taskSprintContext
-	Name     string
-	Chrome   chrome
-	Fields   []taskFieldCard
-	Comments []models.TaskComment
-	Task     models.Task
+	Sprint        *taskSprintContext
+	Name          string
+	Chrome        chrome
+	Fields        []taskFieldCard
+	Comments      []models.TaskComment
+	Relationships []taskRelationBlock
+	Task          models.Task
+}
+
+// taskRelationBlock is one block of the task page's Relationships card: its label
+// and the related tasks it lists, in the block's row order. Tasks is never empty:
+// a block that lists no task is not formed, so it leaves no element in the card
+// (SPEC/WEB.md § Roadmap Task Page, Relationships card).
+type taskRelationBlock struct {
+	Label string
+	Tasks []db.RelatedTask
 }
 
 // taskSprintContext is what the Sprint card of the task page shows about the
@@ -955,6 +982,14 @@ type taskFieldCard struct {
 // task itself was found, so the answer is a 500 and never the task page's 404.
 var errTaskSprintInconsistent = errors.New("the sprint of the task changed during the read")
 
+// errTaskRelationsInconsistent reports that an id of the task's depends_on or
+// blocks field was not among the related tasks read after it, which only a write
+// racing the page's reads produces: both columns of task_dependencies carry a
+// foreign key to tasks(id) with ON DELETE CASCADE (SPEC/DATABASE.md § List the
+// Related Tasks of One Task). Like errTaskSprintInconsistent it does not wrap
+// utils.ErrNotFound, so the answer is a 500 and never the task page's 404.
+var errTaskRelationsInconsistent = errors.New("the related tasks of the task changed during the read")
+
 // loadTask reads one task of a roadmap read-only for the Roadmap Task Page. It
 // opens the roadmap database, reads, and releases the handle; no row is written
 // and no audit entry is produced (SPEC/WEB.md § Tasks and Sprints from SQLite).
@@ -984,11 +1019,14 @@ func loadTask(ctx context.Context, name string, id int) (taskPageData, error) {
 //  3. the sprint the task belongs to, through the grouped resolution over the set
 //     holding the one task id;
 //  4. only when a sprint was found, that sprint and its member tasks in
-//     sprint_tasks position order.
+//     sprint_tasks position order;
+//  5. the related tasks of the Relationships card, through the one fixed
+//     statement, issued whatever the task's relationships.
 //
-// That is at most five reads, and three for a task in no sprint, whatever the
-// number of comments or of member tasks. The position and the progress are
-// computed in memory over the member tasks already read.
+// That is at most six reads, and four for a task in no sprint, whatever the
+// number of comments, of member tasks, or of related tasks. The position and the
+// progress are computed in memory over the member tasks already read, and the
+// three relationship blocks over the related tasks already read.
 func readTask(ctx context.Context, src taskPageSource, name string, id int) (taskPageData, error) {
 	task, err := src.GetTask(ctx, id)
 	if err != nil {
@@ -1013,18 +1051,89 @@ func readTask(ctx context.Context, src taskPageSource, name string, id int) (tas
 		}
 	}
 
+	related, err := src.ListRelatedTasks(ctx, id)
+	if err != nil {
+		return taskPageData{}, err
+	}
+	relationships, err := newTaskRelationBlocks(task, related)
+	if err != nil {
+		return taskPageData{}, err
+	}
+
 	fields, err := newTaskFieldCards(task)
 	if err != nil {
 		return taskPageData{}, err
 	}
 
 	return taskPageData{
-		Name:     name,
-		Task:     *task,
-		Comments: comments,
-		Sprint:   sprintContext,
-		Fields:   fields,
+		Name:          name,
+		Task:          *task,
+		Comments:      comments,
+		Sprint:        sprintContext,
+		Fields:        fields,
+		Relationships: relationships,
 	}, nil
+}
+
+// newTaskRelationBlocks forms the blocks of the Relationships card in memory from the one related-tasks read (SPEC/WEB.md § Roadmap Task Page,
+// Relationships card; SPEC/DATABASE.md § List the Related Tasks of One Task):
+//
+//   - Blocks: the tasks of the task's blocks field, in the order the field lists
+//     them;
+//   - Depends: the tasks of the task's depends_on field, in the order the field
+//     lists them;
+//   - Sub-tasks: the related rows whose parent is the task, in the read's id
+//     ascending order, so a subtask of a subtask, never returned, is never listed.
+//
+// A related task belongs to every block it qualifies for. Only the blocks that
+// list at least one task are returned, in the order above, so a task with no
+// related task yields none. An id of either field with no related row is
+// reported as errTaskRelationsInconsistent.
+func newTaskRelationBlocks(task *models.Task, related []db.RelatedTask) ([]taskRelationBlock, error) {
+	byID := make(map[int]int, len(related))
+	var subtasks []db.RelatedTask
+	for i := range related {
+		byID[related[i].ID] = i
+		if p := related[i].ParentTaskID; p != nil && *p == task.ID {
+			subtasks = append(subtasks, related[i])
+		}
+	}
+
+	pick := func(field string, ids []int) ([]db.RelatedTask, error) {
+		if len(ids) == 0 {
+			return nil, nil
+		}
+		tasks := make([]db.RelatedTask, len(ids))
+		for i, id := range ids {
+			at, ok := byID[id]
+			if !ok {
+				return nil, fmt.Errorf("%w: task %d of the %s field of task %d was not read", errTaskRelationsInconsistent, id, field, task.ID)
+			}
+			tasks[i] = related[at]
+		}
+		return tasks, nil
+	}
+
+	blocks, err := pick("blocks", task.Blocks)
+	if err != nil {
+		return nil, err
+	}
+	depends, err := pick("depends_on", task.DependsOn)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]taskRelationBlock, 0, 3)
+	for _, b := range [...]taskRelationBlock{
+		{Label: "Blocks", Tasks: blocks},
+		{Label: "Depends", Tasks: depends},
+		{Label: "Sub-tasks", Tasks: subtasks},
+	} {
+		if len(b.Tasks) > 0 {
+			out = append(out, b)
+		}
+	}
+	return out, nil
 }
 
 // readTaskSprintContext reads the sprint a task belongs to and its member tasks,
@@ -1574,7 +1683,9 @@ func refusePlanPrefix(statement string) error {
 // (maskLiterals), so a LIMIT, SHOW, CALL, or RETURN keyword that appears only
 // inside a string literal, a comment, or a backtick identifier does not affect
 // the decision, and both forms of Suppression 2 are anchored to the
-// start of the statement. A suppressed query is not bounded by the node limit;
+// start of the statement. A LIMIT or a RETURN decides either suppression only at
+// the statement's top level, outside the body of every subquery (topLevelOnly):
+// a subquery body never decides. A suppressed query is not bounded by the node limit;
 // it remains bounded by the per-request query time budget, which applies to
 // every query the endpoint executes (SPEC/WEB.md § Graph Query Time Budget).
 //
@@ -1589,21 +1700,63 @@ func refusePlanPrefix(statement string) error {
 // whitespace, so every query that worked before is unaffected.
 func applyGraphLimit(query string, limit int) string {
 	masked := maskLiterals(query)
+	top := topLevelOnly(masked)
 
 	// Suppression 1: the caller wrote their own top-level LIMIT.
-	if reTopLevelLimit.MatchString(masked) {
+	if reTopLevelLimit.MatchString(top) {
 		return query
 	}
 	// Suppression 2: a statement form that cannot carry a LIMIT clause.
-	if !admitsLimitClause(masked) {
+	if !admitsLimitClause(masked, top) {
 		return query
 	}
 	return query + "\nLIMIT " + strconv.Itoa(limit)
 }
 
+// topLevelOnly returns masked with every byte that lies inside a brace pair
+// replaced by a space, braces included, so that what remains is the statement's
+// TOP LEVEL: the text outside the body of every subquery (SPEC/WEB.md § Graph
+// Data Endpoint, "The decision reads the top level only"). masked MUST be
+// maskLiterals(query), so a brace inside a string literal, a comment or a
+// backtick-quoted identifier has already been masked and is not counted.
+//
+// Every subquery form the engine accepts — CALL { ... }, with or without
+// IN TRANSACTIONS, and the EXISTS { ... }, COUNT { ... } and COLLECT { ... }
+// expressions — delimits its body with braces, so a keyword is at the top level
+// exactly when every opening brace before it has been closed before it. The
+// other constructs Cypher writes with braces — a map literal, an inline property
+// map, a map projection, a quantifier, an OPTIONS map — carry no clause, so
+// blanking their contents never moves a clause keyword in or out of the top
+// level.
+//
+// It parses nothing and refuses nothing. A closing brace with no opening one is
+// left at depth zero rather than driving the depth negative, and an opening
+// brace that is never closed blanks the rest of the statement; both are
+// statements the engine's parser refuses whatever is appended to them. The
+// replacement is byte for byte, so the result has the input's length and every
+// multi-byte character outside a body is kept intact.
+func topLevelOnly(masked string) string {
+	out := []byte(masked)
+	depth := 0
+	for i, c := range out {
+		switch {
+		case c == '{':
+			depth++
+			out[i] = ' '
+		case c == '}' && depth > 0:
+			depth--
+			out[i] = ' '
+		case depth > 0:
+			out[i] = ' '
+		}
+	}
+	return string(out)
+}
+
 // admitsLimitClause reports whether a statement is a form that can carry a
-// top-level LIMIT clause. masked MUST be maskLiterals(query); it is
-// passed in rather than recomputed because the caller already holds it.
+// top-level LIMIT clause. masked MUST be maskLiterals(query) and top MUST be
+// topLevelOnly(masked); both are passed in rather than recomputed because the
+// caller already holds them.
 //
 // This is a SYNTAX question — "can this statement carry a LIMIT?" — and it is
 // one of the two questions this endpoint asks about a statement; the other,
@@ -1621,7 +1774,9 @@ func applyGraphLimit(query string, limit int) string {
 //     covers the standalone procedure call the specification enumerates, and it
 //     covers the write with no RETURN — a CREATE, a SET, a DETACH DELETE, a
 //     schema DDL statement — which the endpoint could not execute at all while
-//     it injected into one. See reTopLevelReturn for the grammar this rests on
+//     it injected into one. A RETURN inside the body of a subquery is not the
+//     statement's projection and does not count, so it is read on top, the
+//     statement's top level. See reTopLevelReturn for the grammar this rests on
 //     and for why suppressing such a statement costs nothing.
 //
 //  2. A schema-introspection command — the SHOW INDEXES / SHOW INDEX /
@@ -1631,6 +1786,9 @@ func applyGraphLimit(query string, limit int) string {
 //     injectable and rule 1 alone would not catch it. Recognition is
 //     reIntrospect's and is exactly this class and nothing wider: every other
 //     SHOW (SHOW DATABASES, SHOW FUNCTIONS, SHOW PROCEDURES, ...) is outside it.
+//     It is anchored to the start of the statement and read on masked, which
+//     agrees with top there: a statement that opens with SHOW opens outside
+//     every brace.
 //
 // Each matcher is applied to the masked text AND to its upper-cased copy, which
 // is the transformation the engine itself falls back to when a non-ASCII byte
@@ -1640,15 +1798,14 @@ func applyGraphLimit(query string, limit int) string {
 // consequence of missing it is no longer a security one — nothing is refused
 // here — but it would be an injection into a statement that cannot carry the
 // clause, which is the outcome this function exists to prevent.
-func admitsLimitClause(masked string) bool {
-	upper := strings.ToUpper(masked)
-	matches := func(re *regexp.Regexp) bool {
-		return re.MatchString(masked) || re.MatchString(upper)
+func admitsLimitClause(masked, top string) bool {
+	matches := func(re *regexp.Regexp, text string) bool {
+		return re.MatchString(text) || re.MatchString(strings.ToUpper(text))
 	}
-	if !matches(reTopLevelReturn) {
+	if !matches(reTopLevelReturn, top) {
 		return false
 	}
-	return !matches(reIntrospect)
+	return !matches(reIntrospect, masked)
 }
 
 // loadGraphView sends the caller's statement to the roadmap's graph server and
@@ -1985,13 +2142,118 @@ func servedGraphError(ctx context.Context, socket string, err error) error {
 				"every attempt within the "+backoff.Total().String()+" retry budget; nothing was "+
 				"written. The statement is valid — run it again, and spread concurrent writes "+
 				"across distinct nodes.")
+	case graphclient.FailureRevoked:
+		// A read-only statement whose snapshot the server revoked on every
+		// attempt, because concurrent writes outpaced it. It arrives under the
+		// conflict's code, and the client this endpoint shares with the CLI told
+		// the two apart by the message; the `error` is the line of the condition
+		// the last attempt met, exactly as the CLI's is (SPEC/WEB.md § Query-Bar
+		// Error Handling, rule 14).
+		//
+		// It is a 400 with the execution kind for rule 11's reasons: the server
+		// was reached, ran the statement, and went on serving. Its `error` is
+		// `rmp`'s own revoked-snapshot line rather than the engine's diagnostic,
+		// because the only diagnostic the engine's server forwards for it is a
+		// generic message naming a server session (rule 7), and it is not the
+		// contention line, whose remedy of spreading writes does not apply to a
+		// statement that wrote nothing. The statement is NOT re-sent outside the
+		// retry policy.
+		return newGraphQueryError(graphErrExecution,
+			"query failed to execute: graph read snapshot revoked: concurrent writes outpaced the "+
+				"read and its snapshot was revoked on every attempt within the "+
+				backoff.Total().String()+" retry budget; nothing was written. The statement is "+
+				"valid — run it again, narrow the read, or run it when writes are quieter.")
 	case graphclient.FailureBudget:
 		// The budget line, produced by the one function that owns it, so the two
 		// paths report an exhausted budget in the same words.
 		return graphExecutionError(graphlock.StatementBudget, context.DeadlineExceeded)
+	case graphclient.FailureBatched:
+		// A batched statement that stopped before completing: its committed
+		// batches remain committed, so the page's user must learn that the graph
+		// shown may no longer be the graph stored, which an engine diagnostic
+		// naming only a server session would not tell them. The `error` is the
+		// batched-statement line `rmp` prints for the same condition, selected
+		// between its two forms exactly as the client selects, because it is the
+		// same client's reading of the same failure (SPEC/WEB.md § Query-Bar
+		// Error Handling, rule 13). It is an execution failure, 400, like every
+		// failure that surfaced once the statement was running (rule 6).
+		//
+		// It is NOT re-sent, under the retry policy or otherwise: a re-send would
+		// apply the committed batches a second time. The client never retries
+		// this code, and this function returns rather than re-sending.
+		return newGraphQueryError(graphErrExecution, "query failed to execute: "+
+			graphBatchedWriteLine(sendErr.Committed, sendErr.Diagnostic))
+	case graphclient.FailureResultCeiling:
+		// The result exceeded the received result ceiling of the client this
+		// endpoint shares with the CLI, which stopped receiving it and returned
+		// nothing of it, so no node and no edge is rendered: a partial graph
+		// would be presented as the answer to the statement, which it is not.
+		// It is an execution failure, 400, like every failure that surfaced once
+		// the statement was running (rule 6), and its `error` is the ceiling line
+		// the CLI prints for the same condition (SPEC/WEB.md § Query-Bar Error
+		// Handling, rule 15).
+		//
+		// It is NOT re-sent: the same statement over the same graph returns the
+		// same result. The client never retries it, and this function returns
+		// rather than re-sending.
+		return newGraphQueryError(graphErrExecution, "query failed to execute: "+graphResultCeilingLine())
+	case graphclient.FailureMessageTooLarge:
+		// A message of the answer — one row, in practice — that the protocol
+		// library of the client this endpoint shares with the CLI refused for
+		// its size. The client closed the connection and returned nothing of
+		// the result, so no node and no edge is rendered, for the ceiling's
+		// reason. It is an execution failure, 400 (rule 6), and its `error` is
+		// the single-row line the CLI prints for the same condition, ending with
+		// the library's own error text. It is not the lost-connection text: the
+		// client closed the connection itself and the outcome is known
+		// (SPEC/WEB.md § Query-Bar Error Handling, rule 16).
+		//
+		// It is NOT re-sent: the client never retries it, and this function
+		// returns rather than re-sending.
+		return newGraphQueryError(graphErrExecution, "query failed to execute: "+
+			graphSingleRowTooLargeLine(sendErr.Diagnostic))
 	default:
 		return newGraphQueryError(graphErrExecution, "query failed to execute: "+sendErr.Diagnostic)
 	}
+}
+
+// graphBatchedWriteLine is the batched-statement line of SPEC/COMMANDS.md
+// § Client Error Cases after its `Error: graph engine error: ` head, in the form
+// committed selects: the number of batches the engine's diagnostic states remain
+// committed, or a negative value when it does not state one. The CLI words the
+// same two lines in internal/commands (graphBatchedWrite), which this package
+// cannot import; the two are held to the same text by their tests.
+func graphBatchedWriteLine(committed int64, diagnostic string) string {
+	if committed < 0 {
+		return "graph batched write stopped before completing and was not retried; some batches " +
+			"may have been committed before the failure, and their number is unknown. Read the " +
+			"graph back before running the statement again: " + diagnostic
+	}
+	return "graph batched write stopped before completing and was not retried; " +
+		strconv.FormatInt(committed, 10) + " batch(es) committed before the failure remain " +
+		"committed. Read the graph back before running the statement again: " + diagnostic
+}
+
+// graphResultCeilingLine is the ceiling line of SPEC/COMMANDS.md § Client Error
+// Cases after its `Error: graph engine error: ` head, its figure rendered from
+// graphclient.ReceivedResultCeiling, the one declaration the client reads. The
+// CLI words the same line in internal/commands (graphResultCeiling), which this
+// package cannot import; the two are held to the same text by their tests.
+func graphResultCeilingLine() string {
+	return "graph result exceeded the " + graphclient.ReceivedResultCeilingFigure() + " received result " +
+		"ceiling; nothing was printed, and any change the statement made was committed. Add a LIMIT, " +
+		"or narrow the RETURN to fewer or smaller values."
+}
+
+// graphSingleRowTooLargeLine is the single-row line of SPEC/COMMANDS.md § Client
+// Error Cases after its `Error: graph engine error: ` head, ending with
+// diagnostic, the protocol library's own error text. The CLI words the same line
+// in internal/commands (graphSingleRowTooLarge), which this package cannot
+// import; the two are held to the same text by their tests.
+func graphSingleRowTooLargeLine(diagnostic string) string {
+	return "graph result has a single row larger than the client accepts in one message; nothing " +
+		"was printed, and any change the statement made was committed. Narrow the RETURN to fewer or " +
+		"smaller values: " + diagnostic
 }
 
 // graphExecutionError words a statement the time budget cut as the single

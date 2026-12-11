@@ -128,16 +128,14 @@ func TestEnumRejectionsPreserveExitCode(t *testing.T) {
 	}
 }
 
-// roadmapNameRejection is one roadmap name utils.ValidateRoadmapName refuses,
-// together with the sentinel naming WHICH of its rules the name broke.
+// roadmapNameRejection is one roadmap name the open rule refuses
+// (SPEC/COMMANDS.md § Existing Roadmap Name Resolution, condition 1), together
+// with the sentinel naming the form.
 //
-// The four names cover the two shapes the refusal takes, because the fix for
-// #325 had to be right for both: "CON" and "-mobile-release" are built with
-// fmt.Errorf and so render the classification, while "UPPERCASE" and the
-// over-long name are utils.MessageError values whose Error() is the SPEC-pinned
-// sentence alone, with no classification in it at all. A wrap that restates the
-// classification doubles the prefix on the first pair and INVENTS one on the
-// second, so a table covering only the first pair would miss half the defect.
+// Every refused form other than the empty name is a utils.MessageError whose
+// Error() is the SPEC-pinned sentence alone, with no classification in it at
+// all. A wrap that restates the classification INVENTS a prefix on it, which is
+// the #325 defect these tests guard against.
 type roadmapNameRejection struct {
 	name         string
 	roadmap      string
@@ -146,13 +144,17 @@ type roadmapNameRejection struct {
 
 // roadmapNameRejectionCases is the shared table. The empty name is not listed:
 // `-r ""` is refused earlier, by requireRoadmap, as utils.ErrNoRoadmap (exit 3),
-// so it never reaches utils.GetRoadmapDir on any family.
+// so it never reaches utils.GetRoadmapDir on any family. A name the creation
+// rule alone refuses, such as "CON" or "UPPERCASE", is not listed either: the
+// open rule accepts it, and it selects the roadmap of that exact name.
 func roadmapNameRejectionCases() []roadmapNameRejection {
 	return []roadmapNameRejection{
-		{"reserved device name", "CON", utils.ErrRoadmapNameReserved},
-		{"leading hyphen", "-mobile-release", utils.ErrRoadmapNameStartsWithHyphen},
-		{"characters outside the regex", "UPPERCASE", utils.ErrInvalidRoadmapName},
-		{"longer than the maximum", strings.Repeat("a", utils.MaxRoadmapNameLength+1), utils.ErrRoadmapNameTooLong},
+		{"hidden name", ".archive", utils.ErrRoadmapNameRefusedForm},
+		{"parent directory", "..", utils.ErrRoadmapNameRefusedForm},
+		{"path separator", "payments/q4", utils.ErrRoadmapNameRefusedForm},
+		{"backslash", `payments\q4`, utils.ErrRoadmapNameRefusedForm},
+		{"control character", "payments\x07q4", utils.ErrRoadmapNameRefusedForm},
+		{"invalid UTF-8", "payments\xffq4", utils.ErrRoadmapNameRefusedForm},
 	}
 }
 
@@ -191,14 +193,13 @@ func roadmapNameEntryPoints() []roadmapEntryPoint {
 // TestGraphStoreRejectionCarriesRoadmapNameSentinel covers the site the sweep
 // for #290 found outside the enum table. resolveGraphDir validates the roadmap
 // name through utils.GetRoadmapDir, whose refusals carry a specific sentinel
-// (reserved name, leading hyphen, bad characters, too long) on top of
-// utils.ErrValidation. That site flattened the chain with %v, which discards the
+// (the empty name, or another refused form) on top of utils.ErrValidation. That site flattened the chain with %v, which discards the
 // specific sentinel in exactly the way %s does.
 //
 // This is the assertion the fix for #325 had to keep true while removing the
 // wrap that carried it: returning the inner error unchanged must leave BOTH
-// sentinels reachable, since both were applied by utils.ValidateRoadmapName with
-// %w in the first place.
+// sentinels reachable, since both were applied by
+// utils.ValidateExistingRoadmapName in the first place.
 func TestGraphStoreRejectionCarriesRoadmapNameSentinel(t *testing.T) {
 	for _, tc := range roadmapNameRejectionCases() {
 		t.Run(tc.name, func(t *testing.T) {

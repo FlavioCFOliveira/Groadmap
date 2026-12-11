@@ -17,6 +17,10 @@
 //     name matches the directory and whose description is non-empty, a
 //     non-empty file set, and an invocation of `rmp skills install` written
 //     with canonical names in each SKILL.md.
+//   - § Location and Identity item 4, for the part a scanner can see: no file
+//     of either skill refers to a path that exists only in this repository
+//     (SPEC/, DOCS/, cmd/rmp). An installed skill is copied out of the
+//     repository, so such a reference names a file its reader does not have.
 //   - § Version Declaration: exactly one `  rmp-version: "X.Y.Z"` line, inside
 //     the frontmatter's `metadata:` map, equal to the binary version.
 //   - § Rules 1 to 4: every in-scope subcommand invoked with canonical names,
@@ -673,6 +677,14 @@ func checkOneSkill(skillsDir string, sc skillScope, cli *skillCLI, binaryVersion
 		}
 	}
 
+	for i := range files {
+		for _, ref := range skillRepositoryReferences(files[i].content) {
+			report(sc.name, "Location and Identity item 4",
+				"%q at %s:%d refers to a file of this repository, which an installed skill does not ship with",
+				ref.text, files[i].rel, ref.line)
+		}
+	}
+
 	if !installInSkillMD && hasSkillMD(files, sc.name) {
 		report(sc.name, "Location and Identity item 6",
 			"SKILL.md contains no invocation of rmp %s %s written with canonical names", skillInstallCommand, skillInstallSubcommand)
@@ -708,6 +720,82 @@ func checkOneSkill(skillsDir string, sc skillScope, cli *skillCLI, binaryVersion
 			}
 		}
 	}
+}
+
+// skillRepositoryPrefixes are the paths SPEC/SKILLS.md § Location and Identity
+// item 4 forbids a skill to depend on: "No file of either skill ... depends on a
+// file of this repository." Each names a directory that exists only here — the
+// specification, the user documentation and the binary's own source — so a
+// reference to it is a reference to this repository, whatever project the
+// skill is installed in. The generic Go layout (internal/, cmd/<other>) is
+// deliberately absent: the skills use it in illustrative examples such as
+// cmd/worker/process.go, and this repository's internal package names (db,
+// models, utils, web) are common enough to collide with an illustration.
+var skillRepositoryPrefixes = [...]string{"SPEC/", "DOCS/", "cmd/rmp"}
+
+// skillRepositoryReference is one forbidden reference: the path as written and
+// the 1-based line it is on.
+type skillRepositoryReference struct {
+	text string
+	line int
+}
+
+// skillRepositoryReferences returns every reference in content to a path
+// skillRepositoryPrefixes names. A prefix counts only where it begins a path: it
+// is not preceded by a letter, a digit, '_', '-', '.' or '/', so
+// example.com/x/SPEC/ or MYSPEC/ is not a reference, and cmd/rmp counts only
+// when the name it ends in stops there, so cmd/rmpx and cmd/rmp.go are not
+// references while cmd/rmp/main.go and a sentence ending in cmd/rmp. are. The
+// whole text is scanned, prose included: a citation in prose sends the reader
+// to the missing file exactly as a code span does.
+func skillRepositoryReferences(content string) []skillRepositoryReference {
+	var refs []skillRepositoryReference
+	for n, line := range strings.Split(content, "\n") {
+		for _, prefix := range skillRepositoryPrefixes {
+			for from := 0; ; {
+				i := strings.Index(line[from:], prefix)
+				if i < 0 {
+					break
+				}
+				start, end := from+i, from+i+len(prefix)
+				from = end
+				if start > 0 && isSkillPathRune(line[start-1]) {
+					continue
+				}
+				if !strings.HasSuffix(prefix, "/") && continuesSkillName(line, end) {
+					continue
+				}
+				stop := end
+				for stop < len(line) && !strings.ContainsRune(" \t`'\"()[]<>,;", rune(line[stop])) {
+					stop++
+				}
+				text := strings.TrimRight(line[start:stop], ".:")
+				refs = append(refs, skillRepositoryReference{text: text, line: n + 1})
+			}
+		}
+	}
+	return refs
+}
+
+// continuesSkillName reports whether the name ending just before line[i] goes
+// on: a letter, a digit, '_' or '-' follows, or a '.' that is itself followed
+// by one of those.
+func continuesSkillName(line string, i int) bool {
+	if i >= len(line) {
+		return false
+	}
+	isName := func(b byte) bool { return isSkillPathRune(b) && b != '.' && b != '/' }
+	if line[i] == '.' {
+		return i+1 < len(line) && isName(line[i+1])
+	}
+	return isName(line[i])
+}
+
+// isSkillPathRune reports whether b can continue a path token: an ASCII letter
+// or digit, '_', '-', '.' or '/'.
+func isSkillPathRune(b byte) bool {
+	return b == '_' || b == '-' || b == '.' || b == '/' ||
+		(b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
 
 // hasSkillMD reports whether the file set holds the skill's SKILL.md; a missing

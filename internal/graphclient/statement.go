@@ -46,6 +46,9 @@ import (
 	"math"
 	"net"
 	"os"
+	"regexp"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -54,12 +57,16 @@ import (
 	"github.com/FlavioCFOliveira/GoGraph/cypher/exec"
 	"github.com/FlavioCFOliveira/GoGraph/cypher/expr"
 	"github.com/FlavioCFOliveira/Groadmap/internal/backoff"
+	"github.com/FlavioCFOliveira/Groadmap/internal/graphjson"
 	"github.com/FlavioCFOliveira/Groadmap/internal/graphlock"
 )
 
-// conflictCode is the engine's code for a retriable serialisation conflict:
+// outdatedCode is the engine's code for the two retriable conditions a server
+// reports for a statement that committed nothing: a serialisation conflict —
 // two write transactions overlapped and the loser's snapshot no longer covered
-// what it tried to change (SPEC/GRAPH.md § Concurrency Inside the Server, rule 3).
+// what it tried to change — and a snapshot the engine revoked because
+// concurrent writes pushed the versions it retained past the MVCC retention
+// budget (SPEC/GRAPH.md § Concurrency Inside the Server, rule 3).
 //
 // It is matched as a STRING because that is the only form it arrives in: the
 // failure crosses the protocol as a code and a message, and the typed error the
@@ -68,7 +75,24 @@ import (
 // there over the plausible-looking Neo.TransientError.Transaction.Terminated
 // precisely because the latter is silently demoted out of the transient family by
 // the reference driver.
-const conflictCode = "Neo.TransientError.Transaction.Outdated"
+const outdatedCode = "Neo.TransientError.Transaction.Outdated"
+
+// conflictMarker is the text that separates the two conditions outdatedCode
+// carries. The engine's server forwards its own description of a lost
+// serialisation conflict, which contains this text, and replaces its description
+// of a revoked snapshot with its generic internal-error message, which names a
+// server session and nothing else (bolt/server/session.go, sanitiseErr).
+//
+// It is the one place a Groadmap surface reads the engine's message to classify
+// a failure, and only because the code cannot decide it (SPEC/GRAPH.md
+// § Concurrency Inside the Server, rule 4). The match is a substring match, so a
+// conflict description the server wraps in a longer message is still a
+// conflict. Every other message under outdatedCode is a revoked snapshot, and
+// that default is the safe direction: an engine that reworded its conflict text
+// would have its conflicts reported as revoked snapshots, both of whose lines
+// say that nothing was written and that the statement may be run again, and a
+// test against the real engine (internal/graphserve) fails on the rewording.
+const conflictMarker = "mvcc: serialization conflict"
 
 // timeoutCode is the engine's code for a statement its own deadline cut. The
 // server bounds every statement at the statement budget
@@ -91,6 +115,43 @@ const (
 	overLongFieldCode = "Neo.ClientError.Data.DataUnsupportedByStoreFormat"
 )
 
+// batchedCode is the engine's code for a statement that commits in batches —
+// `CALL { ... } IN TRANSACTIONS` — and stopped before completing. Each batch
+// commits as a transaction of its own, so the batches before the failing one
+// remain committed (SPEC/GRAPH.md § Error Handling and Exit Codes, rule 13).
+//
+// The engine's server classifies this condition AHEAD of its cause
+// (bolt/server/errors.go, FailureCode): a batch that loses a serialisation
+// conflict, exhausts the statement budget or writes a field too long for a
+// durable format arrives under this code and under none of theirs. It is never
+// the conflict code, so the retry policy never engages, and nothing here may
+// retry it on any other ground: a retry would apply the committed batches a
+// second time.
+//
+// It is the whole of the recognition. The diagnostic's text decides only which
+// of the two published lines is written, never whether this class is selected.
+const batchedCode = "Neo.DatabaseError.Statement.ExecutionFailed"
+
+// committedBatchesPattern reads the number of batches that remain committed out
+// of the engine's own description of a batched statement that stopped
+// (GoGraph cypher/in_transactions.go, InTransactionsError.Error):
+//
+//	cypher: CALL { … } IN TRANSACTIONS failed in batch 3, which was rolled back; 2 earlier batch(es) remain committed: <cause>
+//	cypher: CALL { … } IN TRANSACTIONS failed after the last batch; 4 earlier batch(es) remain committed: <cause>
+//
+// The engine's server forwards that description for some causes only, a lost
+// serialisation conflict among them, and the generic text naming a session for
+// the others (bolt/server/session.go, sanitiseErr). The pattern is written
+// against the whole of the engine's fixed wording up to the number, so a
+// reworded description withholds the number — the unknown-count line is written
+// instead — and can never make the client report a wrong one
+// (SPEC/GRAPH.md § Error Handling and Exit Codes, rule 13). The leftmost match
+// is the engine's own prefix: the cause, which may carry text a caller wrote,
+// follows it.
+var committedBatchesPattern = regexp.MustCompile(
+	`CALL \{ … \} IN TRANSACTIONS failed (?:after the last batch|in batch [0-9]+, which was rolled back); ` +
+		`([0-9]+) earlier batch\(es\) remain committed: `)
+
 // userAgent identifies this client in the HELLO metadata. The server logs it and
 // nothing branches on it.
 const userAgent = "rmp-graph-client/1.0"
@@ -100,6 +161,41 @@ const userAgent = "rmp-graph-client/1.0"
 // access control (SPEC/GRAPH.md § Socket Path and Permissions) — and "none" is
 // the scheme name that says so.
 const authScheme = "none"
+
+// ReceivedResultCeiling is the most record bytes the client receives for one
+// statement: 268,435,456 bytes, 256 MiB (SPEC/GRAPH.md § Received Result
+// Ceiling, rule 2).
+//
+// It is the ONE declaration of the value. The client reads it, and both
+// published lines that report a result over it — the CLI's and the web graph
+// data endpoint's — render their figure from it through
+// [ReceivedResultCeilingFigure], so the value and the lines cannot disagree. It
+// is fixed: no flag, environment variable or request parameter changes it.
+const ReceivedResultCeiling int64 = 256 << 20
+
+// pullBatchSize is the number of rows one PULL asks for (SPEC/GRAPH.md
+// § Received Result Ceiling, rule 1). It decides how many records one round
+// trip carries and nothing about the ceiling, which is counted per record. The
+// client never sends a PULL whose n is -1: an unbounded PULL is what let a read
+// stream its whole result into this process.
+const pullBatchSize int64 = 1000
+
+// ReceivedResultCeilingFigure renders [ReceivedResultCeiling] as the published
+// lines write it: "256 MiB". A ceiling that is not a whole number of mebibytes
+// renders in bytes, so the figure is exact for whatever value is declared.
+func ReceivedResultCeilingFigure() string {
+	return ceilingFigure(ReceivedResultCeiling)
+}
+
+// ceilingFigure renders a byte count as a whole number of mebibytes when it is
+// one, and as a number of bytes otherwise.
+func ceilingFigure(n int64) string {
+	const mebibyte = 1 << 20
+	if n > 0 && n%mebibyte == 0 {
+		return strconv.FormatInt(n/mebibyte, 10) + " MiB"
+	}
+	return strconv.FormatInt(n, 10) + " bytes"
+}
 
 // Failure classifies why a statement did not produce a result, so that each
 // surface can report the outcome in its own terms without re-deciding what
@@ -168,12 +264,67 @@ const (
 	// (SPEC/GRAPH.md § Field Length Limits, rules 2, 3 and 13).
 	FailureFieldTooLong
 
+	// FailureBatched is a statement that commits in batches —
+	// `CALL { ... } IN TRANSACTIONS` — and stopped before completing,
+	// recognised by the one failure code the engine's server gives that
+	// condition. The batches committed before the failure REMAIN committed, so
+	// it is the one failure after which the graph is not as the statement found
+	// it, and it is never retried (SPEC/GRAPH.md § Error Handling and Exit
+	// Codes, rule 13). [SendError.Committed] carries the number of committed
+	// batches when the engine's diagnostic states it, and is -1 when it does
+	// not.
+	FailureBatched
+
 	// FailureMapping is a value the server returned that cannot be represented in
 	// the published result shape. It fails the statement rather than substituting
 	// a placeholder, so that a caller never reads a result that is quietly not
 	// the one the graph holds (SPEC/DATA_FORMATS.md § Graph Client Result,
 	// rule 3).
 	FailureMapping
+
+	// FailureRevoked is a read-only statement whose snapshot the engine revoked
+	// on the last attempt the retry policy allowed: concurrent writes pushed the
+	// versions the snapshot retained past the engine's MVCC retention budget.
+	// Nothing was written — the statement wrote nothing, and a revoked statement
+	// returns no row — and a retry takes a fresh snapshot, so it is retried under
+	// the same policy as FailureConflict.
+	//
+	// It arrives under the conflict's code and is told apart from it by the
+	// message alone (conflictMarker). It is kept apart from FailureConflict
+	// because the conflict's remedy — spread concurrent writes across distinct
+	// nodes — is no remedy for a statement that wrote nothing, and
+	// SPEC/COMMANDS.md publishes a line of its own for it (SPEC/GRAPH.md
+	// § Concurrency Inside the Server, rules 3, 4 and 9).
+	FailureRevoked
+
+	// FailureResultCeiling is a result whose record bytes exceeded
+	// [ReceivedResultCeiling]. The client stopped receiving it at the first
+	// record that took the count above the ceiling, dropped that record
+	// unmapped, and closed the connection without sending anything more; no
+	// part of the result is returned. It is never retried: the same statement
+	// over the same graph returns the same result. A statement that writes has
+	// committed before its first row is returned, so its changes stand
+	// (SPEC/GRAPH.md § Received Result Ceiling, rules 4 to 7).
+	FailureResultCeiling
+
+	// FailureMessageTooLarge is a message of the statement's answer — in
+	// practice one row of its result — that the protocol library the client
+	// reads with refused: its chunk reader's limit on one reassembled message
+	// (proto.ErrMessageTooLarge) or its decoder's budget for the decoded
+	// collections of one message (packstream.ErrDecodedMemoryExceeded). It is
+	// recognised by matching the library's error against those two sentinels
+	// with errors.Is, and never by its text.
+	//
+	// The outcome is the ceiling's in everything but its line: the client closes
+	// the connection and sends nothing more, no part of the result is returned,
+	// it is never retried, and a statement that writes has committed before its
+	// first row is returned, so its changes stand. It is NOT FailureLost: the
+	// client closed the connection itself, the server was healthy, and the
+	// outcome is known. Cause carries the library's error, and Diagnostic its
+	// text, which the published lines end with because it states which limit
+	// was met and by how much (SPEC/GRAPH.md § Received Result Ceiling, rule 4;
+	// § Error Handling and Exit Codes, rule 15).
+	FailureMessageTooLarge
 )
 
 // SendError is a classified failure of [Send].
@@ -188,8 +339,14 @@ type SendError struct {
 	Socket     string
 	Code       string
 	Diagnostic string
-	Kind       Failure
-	retriable  bool
+	// Committed is, for FailureBatched, the number of batches that remain
+	// committed as the engine's diagnostic states it, and -1 when the
+	// diagnostic does not state it. It is never inferred: a number the engine
+	// did not report is not one this field may carry. It is 0 and meaningless
+	// for every other kind.
+	Committed int64
+	Kind      Failure
+	retriable bool
 }
 
 // Error renders the failure for a diagnostic. It is deliberately NOT one of the
@@ -209,8 +366,16 @@ func (e *SendError) Error() string {
 		return "statement cut by the server's time budget: " + e.Diagnostic
 	case FailureFieldTooLong:
 		return "field too long for the store's durable format: " + e.Code + ": " + e.Diagnostic
+	case FailureBatched:
+		return "batched statement stopped before completing: " + e.Code + ": " + e.Diagnostic
 	case FailureMapping:
 		return "cannot represent a value the server returned: " + e.Diagnostic
+	case FailureRevoked:
+		return "read snapshot revoked on every attempt: " + e.Code + ": " + e.Diagnostic
+	case FailureResultCeiling:
+		return "result exceeded the " + ReceivedResultCeilingFigure() + " received result ceiling"
+	case FailureMessageTooLarge:
+		return "a single message of the answer exceeded the client's per-message limit: " + e.Diagnostic
 	default:
 		return "graph server reported " + e.Code + ": " + e.Diagnostic
 	}
@@ -312,7 +477,10 @@ type Result struct {
 // a defect where the store reported ordinary concurrency, so the statement is
 // re-sent under the project's single retry policy. Re-sending is safe because the
 // losing transaction committed nothing (rule 5), and it is bounded by the policy
-// and by the deadline above, whichever ends first.
+// and by the deadline above, whichever ends first. A read-only statement whose
+// snapshot the engine revoked under concurrent writes arrives under the same code
+// and is re-sent under the same policy, for a plainer reason: it wrote nothing,
+// and the retry takes a fresh snapshot (rules 3 and 4).
 //
 // # Which of the policy's two shapes, and why it is not the ladder
 //
@@ -339,7 +507,24 @@ type Result struct {
 // line names a fixed duration rather than the elapsed time, so what a caller
 // reads is unaffected; what it costs is that much extra waiting on an invocation
 // that was going to fail.
+//
+// # The ceiling on what is received
+//
+// The result is pulled in batches of pullBatchSize rows, and at most
+// [ReceivedResultCeiling] bytes of records are received for the statement. A
+// result over the ceiling fails with FailureResultCeiling and is never returned
+// in part (SPEC/GRAPH.md § Received Result Ceiling). A single message the
+// protocol library refuses for its size fails with FailureMessageTooLarge, on
+// the same terms (rule 4).
 func Send(ctx context.Context, socketPath, statement string) (*Result, error) {
+	return send(ctx, socketPath, statement, ReceivedResultCeiling)
+}
+
+// send is [Send] with the received result ceiling as a parameter. Send passes
+// [ReceivedResultCeiling], the one declaration; the parameter exists so that the
+// boundary the ceiling draws can be exercised at a small value without
+// allocating the production ceiling's worth of records in a unit test.
+func send(ctx context.Context, socketPath, statement string, ceiling int64) (*Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, graphlock.WaitBudget())
 	defer cancel()
 
@@ -354,7 +539,7 @@ func Send(ctx context.Context, socketPath, statement string) (*Result, error) {
 	}
 
 	return backoff.RetryJitteredWithin(bound, func() (*Result, error) {
-		return sendOnce(ctx, socketPath, statement)
+		return sendOnce(ctx, socketPath, statement, ceiling)
 	}, isRetriable)
 }
 
@@ -369,8 +554,10 @@ func timeUntilDeadline(ctx context.Context) time.Duration {
 	return time.Until(deadline)
 }
 
-// isRetriable reports whether err is the one failure the policy re-sends: a
-// serialisation conflict the server detected.
+// isRetriable reports whether err is the one failure code the policy re-sends:
+// the code a server gives a serialisation conflict and a revoked snapshot alike.
+// Neither committed anything, and a retry of either runs against a fresh
+// snapshot (SPEC/GRAPH.md § Concurrency Inside the Server, rules 4 and 5).
 //
 // Nothing else is retried, and the omissions are deliberate. A statement the
 // engine refused fails the same way every time. A connection lost after the
@@ -388,7 +575,11 @@ func isRetriable(err error) bool {
 // a server that could not be reached and nothing has run; after it, the statement
 // is in flight and its outcome is unknown, which is a different failure with a
 // different line and a different rule about falling back.
-func sendOnce(ctx context.Context, socketPath, statement string) (*Result, error) {
+//
+// Each attempt counts the record bytes it receives from zero, because each runs
+// on a session of its own: the rows an abandoned attempt received are dropped
+// with it (SPEC/GRAPH.md § Received Result Ceiling, rule 3).
+func sendOnce(ctx context.Context, socketPath, statement string, ceiling int64) (*Result, error) {
 	if err := ctx.Err(); err != nil {
 		// The deadline expired while the retry policy was sleeping. Attempting
 		// the connection would only produce the same verdict a moment later.
@@ -432,7 +623,7 @@ func sendOnce(ctx context.Context, socketPath, statement string) (*Result, error
 	})
 	defer stopWatching()
 
-	result, err := runExchange(ctx, conn, socketPath, statement)
+	result, err := runExchange(ctx, conn, socketPath, statement, ceiling)
 	if err != nil && cancelled.Load() {
 		return nil, cancelledFailure(err, ctx.Err())
 	}
@@ -441,12 +632,13 @@ func sendOnce(ctx context.Context, socketPath, statement string) (*Result, error
 
 // runExchange runs one connection's Bolt exchange: handshake, authentication, and
 // the statement.
-func runExchange(ctx context.Context, conn net.Conn, socketPath, statement string) (*Result, error) {
+func runExchange(ctx context.Context, conn net.Conn, socketPath, statement string, ceiling int64) (*Result, error) {
 	s := &session{
-		socket: socketPath,
-		conn:   conn,
-		reader: proto.NewChunkedReader(conn),
-		writer: proto.NewChunkedWriter(conn),
+		socket:  socketPath,
+		conn:    conn,
+		reader:  proto.NewChunkedReader(conn),
+		writer:  proto.NewChunkedWriter(conn),
+		ceiling: ceiling,
 	}
 
 	version, err := handshake(ctx, conn)
@@ -488,6 +680,12 @@ type session struct {
 	reader *proto.ChunkedReader
 	writer *proto.ChunkedWriter
 	socket string
+
+	// ceiling is the most record bytes this attempt receives, and received the
+	// record bytes it has received so far (SPEC/GRAPH.md § Received Result
+	// Ceiling, rules 2 to 4).
+	ceiling  int64
+	received int64
 
 	// sent records that the statement has crossed the wire, which is what
 	// separates a server that could not be reached from a statement whose outcome
@@ -558,7 +756,9 @@ func (s *session) exchangeSuccess(request any) error {
 	}
 }
 
-// run sends the statement and streams its whole result back.
+// run sends the statement and streams its result back, a batch of
+// pullBatchSize rows per PULL, for as long as the record bytes stay within the
+// session's ceiling (SPEC/GRAPH.md § Received Result Ceiling).
 //
 // The statement executes at RUN and not at PULL, measured on rmp task #367: an
 // aggregating statement returned its RUN success only after its full budget had
@@ -588,11 +788,13 @@ func (s *session) run(ctx context.Context, statement string) (*Result, error) {
 
 	result := &Result{Columns: columnsOf(success.Metadata), Rows: [][]expr.Value{}}
 
-	if err := s.write(&proto.Pull{N: -1, QID: -1}); err != nil {
+	// The result is pulled a batch of pullBatchSize rows at a time, and never
+	// with n = -1 (SPEC/GRAPH.md § Received Result Ceiling, rule 1).
+	if err := s.write(&proto.Pull{N: pullBatchSize, QID: -1}); err != nil {
 		return nil, err
 	}
 	for {
-		response, err := s.read()
+		response, err := s.readStreamed()
 		if err != nil {
 			return nil, err
 		}
@@ -604,6 +806,15 @@ func (s *session) run(ctx context.Context, statement string) (*Result, error) {
 			}
 			result.Rows = append(result.Rows, row)
 		case *proto.Success:
+			if hasMore(m.Metadata) {
+				// The SUCCESS that ends a batch with more to come carries
+				// nothing the result needs: the notifications, the plan and the
+				// counters travel in the SUCCESS that ends the stream.
+				if err := s.write(&proto.Pull{N: pullBatchSize, QID: -1}); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			result.Notifications = notificationsOf(m.Metadata)
 			// The plan travels in the SUCCESS that terminates the stream, beside
 			// the notifications, because it is complete only once the statement
@@ -639,9 +850,9 @@ func (s *session) mapRow(data []packstream.Value) ([]expr.Value, error) {
 // responseFailure classifies a server response that is not the one the exchange
 // expected.
 //
-// A FAILURE carries the server's own code, which is what separates the three
-// outcomes a caller reports differently: the budget, a retriable conflict, and
-// everything else. An IGNORED or an unexpected message type is neither the
+// A FAILURE carries the server's own code, which is what separates the outcomes
+// a caller reports differently: the budget, the retriable code of a conflict or
+// a revoked snapshot — split by its message — and everything else. An IGNORED or an unexpected message type is neither the
 // statement's failure nor the connection's, so it is reported as the connection
 // having become unusable, which is what it is.
 func (s *session) responseFailure(ctx context.Context, response any) error {
@@ -663,15 +874,30 @@ func (s *session) responseFailure(ctx context.Context, response any) error {
 			Kind: FailureBudget, Socket: s.socket,
 			Code: failure.Code, Diagnostic: failure.Message,
 		}
-	case conflictCode:
+	case outdatedCode:
 		return &SendError{
-			Kind: FailureConflict, Socket: s.socket,
+			// The code carries two conditions and the message decides which, on
+			// THIS attempt. The policy returns the last attempt's error, so an
+			// exhausted run reports the condition its last attempt met, whatever
+			// the earlier ones met (SPEC/GRAPH.md § Concurrency Inside the
+			// Server, rule 4).
+			Kind: outdatedKind(failure.Message), Socket: s.socket,
 			Code: failure.Code, Diagnostic: failure.Message,
-			// Retried while the policy and the deadline allow it. Once neither
-			// does, this same value reaches the caller as the contention it is,
-			// under a kind and a published line of its own
-			// (SPEC/GRAPH.md § Server Resolution, rule 8).
+			// Retried while the policy and the deadline allow it, whichever
+			// condition it is. Once neither does, this same value reaches the
+			// caller as the condition it is, under a kind and a published line
+			// of its own (SPEC/GRAPH.md § Server Resolution, rule 8).
 			retriable: ctx.Err() == nil,
+		}
+	case batchedCode:
+		// A batched statement that stopped. Not retriable on any ground: the
+		// batches before the failing one are committed, and a re-send would
+		// apply them again. The count is read from the diagnostic and from
+		// nothing else (SPEC/GRAPH.md § Error Handling and Exit Codes, rule 13).
+		return &SendError{
+			Kind: FailureBatched, Socket: s.socket,
+			Code: failure.Code, Diagnostic: failure.Message,
+			Committed: committedBatches(failure.Message),
 		}
 	case overLongNameCode, overLongFieldCode:
 		// The engine refused the field before the statement changed anything and
@@ -687,6 +913,32 @@ func (s *session) responseFailure(ctx context.Context, response any) error {
 			Code: failure.Code, Diagnostic: failure.Message,
 		}
 	}
+}
+
+// outdatedKind splits a failure under outdatedCode by its message: a message
+// that contains conflictMarker is a serialisation conflict, and every other one
+// is a revoked snapshot (SPEC/GRAPH.md § Concurrency Inside the Server, rule 4).
+func outdatedKind(message string) Failure {
+	if strings.Contains(message, conflictMarker) {
+		return FailureConflict
+	}
+	return FailureRevoked
+}
+
+// committedBatches returns the number of batches the engine's diagnostic states
+// remain committed, or -1 when the diagnostic does not state it in the form
+// committedBatchesPattern reads — including a number too large to hold, which
+// no engine reports and which this function declines to guess at.
+func committedBatches(diagnostic string) int64 {
+	m := committedBatchesPattern.FindStringSubmatch(diagnostic)
+	if m == nil {
+		return -1
+	}
+	n, err := strconv.ParseInt(m[1], 10, 64)
+	if err != nil {
+		return -1
+	}
+	return n
 }
 
 // write frames and sends one request message.
@@ -705,17 +957,108 @@ func (s *session) write(request any) error {
 	return nil
 }
 
+// hasMore reports whether a PULL's SUCCESS says the result has more rows to
+// pull. An absent or non-boolean has_more is a result that is complete.
+func hasMore(metadata map[string]packstream.Value) bool {
+	more, _ := metadata["has_more"].(bool)
+	return more
+}
+
+// readStreamed receives one response message in answer to a PULL, counting the
+// record bytes against the attempt's ceiling.
+//
+// What is counted is the length of each RECORD message as reassembled from its
+// chunks — the PackStream structure, its marker, signature and field list
+// included, the chunk headers and the end-of-message marker excluded — and
+// nothing else (SPEC/GRAPH.md § Received Result Ceiling, rule 3). The structure
+// is recognised by its marker and signature before it is decoded, so the record
+// that takes the count above the ceiling is dropped unread and unmapped: the
+// rows the attempt holds never amount to more than the ceiling (rule 4). A count
+// equal to the ceiling is within it.
+//
+// Returning the failure is all that ends the reception: the session sends
+// nothing more, and sendOnce closes the connection on its way out, with no
+// DISCARD, RESET or GOODBYE (rule 5). The failure is not retriable (rule 6).
+//
+// The three checks one record meets run in a fixed order: the chunk reader's
+// limit on one message while ReadMessage reassembles it, then the count, then
+// the decoder's budget while decode decodes it (rule 8). A record longer than
+// the reader's limit is therefore never counted, and a record that takes the
+// count above the ceiling is never decoded.
+func (s *session) readStreamed() (any, error) {
+	msg, err := s.reader.ReadMessage()
+	if err != nil {
+		return nil, s.readFailure(err)
+	}
+	if isRecordMessage(msg) {
+		s.received += int64(len(msg))
+		if s.received > s.ceiling {
+			return nil, &SendError{Kind: FailureResultCeiling, Socket: s.socket}
+		}
+	}
+	return s.decode(msg)
+}
+
+// recordMarker is the PackStream marker of a structure of one field, which is
+// what a RECORD is: TinyStruct (0xB0) with a field count of 1, its one field the
+// list of values.
+const recordMarker byte = 0xB1
+
+// isRecordMessage reports whether msg is a RECORD message, by the marker and
+// signature that open it. DecodeResponse selects the message type by the same
+// signature, so a message recognised here decodes as a RECORD and as nothing
+// else.
+func isRecordMessage(msg []byte) bool {
+	return len(msg) >= 2 && msg[0] == recordMarker && msg[1] == proto.TagRecord
+}
+
 // read receives one response message.
 func (s *session) read() (any, error) {
 	msg, err := s.reader.ReadMessage()
 	if err != nil {
-		return nil, s.transportFailure(err)
+		return nil, s.readFailure(err)
 	}
+	return s.decode(msg)
+}
+
+// decode decodes one response message the reader reassembled.
+func (s *session) decode(msg []byte) (any, error) {
 	response, err := proto.DecodeResponse(packstream.NewDecoder(bytes.NewReader(msg)))
 	if err != nil {
-		return nil, s.transportFailure(err)
+		return nil, s.readFailure(err)
 	}
 	return response, nil
+}
+
+// readFailure classifies a failure to read or decode a response message.
+//
+// A message of the statement's answer that the protocol library refused for
+// its size — the chunk reader's limit on one message, or the decoder's budget
+// for one message — is FailureMessageTooLarge, matched against the library's
+// two sentinels and never by the error's text. It is checked ahead of the
+// deadline, because the library wraps a drain the deadline interrupted under
+// the same sentinel, and the refusal is what ended the read. Every other
+// failure is classified by transportFailure.
+//
+// Before the statement is sent the refusal stays the unreachable server it
+// always was: no statement had an answer to refuse, and the session never
+// reached the state in which one runs (SPEC/GRAPH.md § Received Result
+// Ceiling, rule 4).
+func (s *session) readFailure(err error) error {
+	if s.sent && messageTooLarge(err) {
+		return &SendError{
+			Kind: FailureMessageTooLarge, Socket: s.socket,
+			Cause: err, Diagnostic: err.Error(),
+		}
+	}
+	return s.transportFailure(err)
+}
+
+// messageTooLarge reports whether err is the protocol library refusing one
+// message for its size: the chunk reader's message-too-large sentinel or the
+// decoder's decoded-memory sentinel.
+func messageTooLarge(err error) bool {
+	return errors.Is(err, proto.ErrMessageTooLarge) || errors.Is(err, packstream.ErrDecodedMemoryExceeded)
 }
 
 // transportFailure classifies an I/O or framing failure by WHEN it happened and
@@ -809,6 +1152,8 @@ const (
 	tagLegacyDateTimeOff   byte = 0x46 // 'F' [local epoch second, nanosecond, zone offset seconds]
 	tagLegacyDateTimeZone  byte = 0x66 // 'f' [local epoch second, nanosecond, zone id]
 	tagDuration            byte = 0x45 // 'E' [months, days, seconds, nanoseconds]
+	tagPoint2D             byte = 0x58 // 'X' [srid, x, y]
+	tagPoint3D             byte = 0x59 // 'Y' [srid, x, y, z]
 )
 
 // errUnrepresentable is the class every failure of the protocol-to-value mapping
@@ -937,6 +1282,8 @@ func toStructValue(s packstream.Struct) (expr.Value, error) {
 		return toZonedDateTimeValue(s, s.Tag == tagLegacyDateTimeZone)
 	case tagDuration:
 		return toDurationValue(s)
+	case tagPoint2D, tagPoint3D:
+		return toPointValue(s)
 	default:
 		return nil, fmt.Errorf("unsupported protocol structure tag 0x%02X: %w", s.Tag, errUnrepresentable)
 	}
@@ -1211,6 +1558,53 @@ func toDurationValue(s packstream.Struct) (expr.DurationValue, error) {
 		return expr.DurationValue{}, err
 	}
 	return expr.DurationValue{Months: months, Days: days, Seconds: seconds, Nanos: nanos}, nil
+}
+
+// toPointValue maps the 'X' (two-dimensional) and 'Y' (three-dimensional)
+// structures onto the engine's point.
+//
+// The engine writes a point as 'Y' exactly when its coordinate reference system
+// is three-dimensional, and as 'X' otherwise (GoGraph bolt/server/session.go),
+// and the published object carries a z member by the same rule
+// (internal/graphjson). A structure whose tag disagrees with its SRID is
+// therefore refused rather than mapped: a 'Y' under a two-dimensional SRID would
+// lose its z, and an 'X' under a three-dimensional one would gain a z the server
+// never sent (SPEC/DATA_FORMATS.md § Graph Client Result, rule 3).
+func toPointValue(s packstream.Struct) (expr.PointValue, error) {
+	srid, err := intField(s, 0)
+	if err != nil {
+		return expr.PointValue{}, err
+	}
+	p := expr.PointValue{SRID: srid}
+	if p.X, err = floatField(s, 1); err != nil {
+		return expr.PointValue{}, err
+	}
+	if p.Y, err = floatField(s, 2); err != nil {
+		return expr.PointValue{}, err
+	}
+	threeD := s.Tag == tagPoint3D
+	if threeD {
+		if p.Z, err = floatField(s, 3); err != nil {
+			return expr.PointValue{}, err
+		}
+	}
+	if graphjson.Is3DPoint(p) != threeD {
+		return expr.PointValue{}, fmt.Errorf("structure 0x%02X carries SRID %d, whose dimension the "+
+			"structure does not have: %w", s.Tag, srid, errUnrepresentable)
+	}
+	return p, nil
+}
+
+// floatField reads field i of s as a floating-point number.
+func floatField(s packstream.Struct, i int) (float64, error) {
+	if i >= len(s.Fields) {
+		return 0, fmt.Errorf("structure 0x%02X carries %d fields, and field %d was required: %w", s.Tag, len(s.Fields), i, errUnrepresentable)
+	}
+	f, ok := s.Fields[i].(float64)
+	if !ok {
+		return 0, fmt.Errorf("field %d of structure 0x%02X is %T rather than a float: %w", i, s.Tag, s.Fields[i], errUnrepresentable)
+	}
+	return f, nil
 }
 
 // intField reads field i of s as an integer.

@@ -1750,6 +1750,139 @@ class TestHotNodeContention(GraphServerTestBase):
         server.stop(signal.SIGINT)
 
 
+# The ceiling line of SPEC/COMMANDS.md "Client Error Cases", which
+# tests/test_55_error_string_parity.py compares against the corpus.
+CEILING_LINE = (
+    "Error: graph engine error: graph result exceeded the 256 MiB received result "
+    "ceiling; nothing was printed, and any change the statement made was committed. "
+    "Add a LIMIT, or narrow the RETURN to fewer or smaller values."
+)
+
+
+class TestReceivedResultCeiling(GraphServerTestBase):
+    """SPEC/GRAPH.md "Received Result Ceiling", against the real engine
+    (acceptance criteria 112 and 115).
+
+    Over a graph of 2000 P nodes, each carrying a key of 200 characters, a
+    Cartesian read crosses the 256 MiB ceiling after a few hundred thousand
+    rows. Which line the client writes is the observable that establishes the
+    bound: the ceiling line is written only when the client stopped receiving
+    at the ceiling, so no resident-memory figure is read (SPEC/BUILD.md "No
+    Benchmarks and No Performance-Measurement Tests").
+    """
+
+    NODES = 2000
+
+    def _served_ceiling_graph(self, name):
+        self.test.create_roadmap(name)
+        self.start_server(name)
+        rc, out, err = self.run_cli(
+            ["graph", "client", "-r", name, "--query",
+             f"UNWIND range(1, {self.NODES}) AS i "
+             "CREATE (:P {k: 'release-train-' + right('0000' + toString(i), 4) + "
+             "'-' + substring(reduce(s = '', x IN range(1, 40) | s + 'abcde'), 0, 181)})"],
+            timeout=60)
+        assert rc == EXIT_OK, f"seeding the {self.NODES} P nodes failed ({rc}): {err}"
+        rc, out, err = self.run_cli(
+            ["graph", "client", "-r", name, "--query",
+             "MATCH (n:P) RETURN count(n), min(size(n.k)), max(size(n.k))"], timeout=60)
+        assert rc == EXIT_OK, f"reading the seed back failed ({rc}): {err}"
+        assert json.loads(out)["rows"] == [[self.NODES, 200, 200]], (
+            f"the seed must be {self.NODES} P nodes with keys of 200 characters: {out}")
+        return name
+
+    def _assert_ceiling_failure(self, label, rc, out, err):
+        first = err.splitlines()[0] if err else ""
+        assert rc == 1, f"{label}: exit code {rc}, want 1 (and not a signal); stderr={err[:500]!r}"
+        assert out == "", f"{label}: stdout holds {len(out)} byte(s), want none"
+        assert first == CEILING_LINE, (
+            f"{label}: stderr's first line is {first!r}, want the ceiling line {CEILING_LINE!r}")
+        for other in ("statement time budget", "did not answer within"):
+            assert other not in err, f"{label}: a line other than the ceiling's was written: {err!r}"
+
+    def test_a_cartesian_read_is_stopped_at_the_ceiling(self):
+        """Criterion 112: the three-way Cartesian read exits 1 with exactly the
+        ceiling line and an empty stdout, and the server goes on serving."""
+        name = self._served_ceiling_graph("ceiling-read")
+        rc, out, err = self.run_cli(
+            ["graph", "client", "-r", name, "--query",
+             "MATCH (a:P), (b:P), (c:P) RETURN a.k, b.k, c.k"], timeout=60)
+        self._assert_ceiling_failure("the Cartesian read", rc, out, err)
+
+        rc, out, err = self.run_cli(
+            ["graph", "client", "-r", name, "--query", "MATCH (n:P) RETURN count(n)"], timeout=60)
+        assert rc == EXIT_OK, f"the following read failed ({rc}): {err}"
+        assert json.loads(out)["rows"] == [[self.NODES]], out
+
+    def test_a_writing_statement_over_the_ceiling_keeps_its_write(self):
+        """Criterion 115: a statement that writes a marker and returns more
+        than the ceiling's worth of rows exits 1 with exactly the ceiling line
+        and an empty stdout, and a read-back in a separate invocation finds the
+        marker once: the write committed before the first row was returned, and
+        the close did not undo it."""
+        name = self._served_ceiling_graph("ceiling-write")
+        rc, out, err = self.run_cli(
+            ["graph", "client", "-r", name, "--query",
+             "CREATE (m:Marker {k: 'over-ceiling'}) WITH m MATCH (a:P), (b:P) "
+             "RETURN a.k, b.k LIMIT 700000"], timeout=60)
+        self._assert_ceiling_failure("the writing statement", rc, out, err)
+        assert "any change the statement made was committed" in err
+
+        rc, out, err = self.run_cli(
+            ["graph", "client", "-r", name, "--query", "MATCH (m:Marker) RETURN count(m)"],
+            timeout=60)
+        assert rc == EXIT_OK, f"the read-back failed ({rc}): {err}"
+        assert json.loads(out)["rows"] == [[1]], (
+            f"the store holds {out}; want exactly one Marker, committed before the first row "
+            f"was returned and not undone by the close")
+
+
+# The fixed part of the single-row line of SPEC/COMMANDS.md "Client Error
+# Cases", which tests/test_55_error_string_parity.py compares against the
+# corpus; the protocol library's own error text follows it.
+SINGLE_ROW_HEAD = (
+    "Error: graph engine error: graph result has a single row larger than the client "
+    "accepts in one message; nothing was printed, and any change the statement made was "
+    "committed. Narrow the RETURN to fewer or smaller values: "
+)
+
+
+class TestSingleRowTooLarge(GraphServerTestBase):
+    """SPEC/GRAPH.md "Received Result Ceiling", rule 4, against the real engine
+    (acceptance criterion 119)."""
+
+    def test_a_writing_statement_whose_row_exceeds_the_limit_keeps_its_write(self):
+        """Criterion 119: a statement that writes a marker and returns one row
+        carrying a string of 16,777,216 characters -- longer than the chunk
+        reader's limit on one message -- exits 1 with an empty stdout and the
+        single-row line, not the lost-connection line, and a read-back in a
+        separate invocation finds the marker once: the write committed before
+        the row was returned, and the client's close did not undo it."""
+        name = "oversized-row-write"
+        self.test.create_roadmap(name)
+        self.start_server(name)
+        rc, out, err = self.run_cli(
+            ["graph", "client", "-r", name, "--query",
+             "CREATE (m:Marker {k: 'oversized-row'}) "
+             "RETURN reduce(s = 'x', i IN range(1, 24) | s + s) AS s"], timeout=60)
+        first = err.splitlines()[0] if err else ""
+        assert rc == 1, f"exit code {rc}, want 1 (and not a signal); stderr={err[:500]!r}"
+        assert out == "", f"stdout holds {len(out)} byte(s), want none"
+        assert first.startswith(SINGLE_ROW_HEAD), (
+            f"stderr's first line is {first[:300]!r}, want the single-row line {SINGLE_ROW_HEAD!r}...")
+        assert first[len(SINGLE_ROW_HEAD):], f"the single-row line carries no protocol diagnostic: {first!r}"
+        assert "was lost" not in err and "outcome is unknown" not in err, (
+            f"the lost-connection line was written: {err[:500]!r}")
+
+        rc, out, err = self.run_cli(
+            ["graph", "client", "-r", name, "--query",
+             "MATCH (m:Marker {k: 'oversized-row'}) RETURN count(m)"], timeout=60)
+        assert rc == EXIT_OK, f"the read-back failed ({rc}): {err}"
+        assert json.loads(out)["rows"] == [[1]], (
+            f"the store holds {out}; want exactly one Marker, committed before the row was "
+            f"returned and not undone by the client's close")
+
+
 def _run_all():
     """Discover and run every Test* class defined in this module.
 

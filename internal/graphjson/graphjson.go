@@ -84,11 +84,7 @@ func Value(v expr.Value, unmapped Unmapped) any {
 
 	case expr.KindFloat:
 		fv, _ := v.(expr.FloatValue)
-		f := float64(fv)
-		if math.IsNaN(f) || math.IsInf(f, 0) {
-			return nil
-		}
-		return f
+		return float(float64(fv))
 
 	case expr.KindString:
 		sv, _ := v.(expr.StringValue)
@@ -122,6 +118,10 @@ func Value(v expr.Value, unmapped Unmapped) any {
 		durv, _ := v.(expr.DurationValue)
 		return durv.String()
 
+	case expr.KindPoint:
+		pv, _ := v.(expr.PointValue)
+		return point(pv)
+
 	case expr.KindList:
 		lv, _ := v.(expr.ListValue)
 		out := make([]any, len(lv))
@@ -152,6 +152,56 @@ func Value(v expr.Value, unmapped Unmapped) any {
 		}
 		return v.String()
 	}
+}
+
+// float maps a floating-point number onto the published float64 row: the number
+// itself, or nil for a value JSON cannot represent (NaN and the two infinities).
+// The float row and the coordinates of a point both go through it, because
+// SPEC/DATA_FORMATS.md § Property-Type Mapping, Point values, rule 1, writes a
+// coordinate exactly as the float64 row writes a float.
+func float(f float64) any {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return nil
+	}
+	return f
+}
+
+// Spatial reference identifiers of the two three-dimensional coordinate
+// reference systems the engine supports (GoGraph cypher/expr/point.go:
+// cartesian-3d and wgs-84-3d). The engine fixes a point's dimension by its SRID
+// and keeps the test that reads it unexported, so the two values are restated
+// here; internal/graphclient refuses a protocol structure whose dimension
+// disagrees with them, so a point that reaches this package always agrees.
+const (
+	sridCartesian3D = 9157
+	sridWGS843D     = 4979
+)
+
+// Is3DPoint reports whether p is a three-dimensional point, which is decided by
+// its coordinate reference system exactly as the engine decides it.
+func Is3DPoint(p expr.PointValue) bool {
+	return p.SRID == sridCartesian3D || p.SRID == sridWGS843D
+}
+
+// point maps a point onto the published point object: srid, x and y, and z for
+// a three-dimensional point only (SPEC/DATA_FORMATS.md § Property-Type Mapping,
+// Point values). A two-dimensional point carries no z member at all — never a
+// null and never a zero — because a consumer reads the dimension from its
+// presence (rule 2).
+//
+// The object is a map, and the published member order srid, x, y, z is the
+// order encoding/json writes a map's keys in, which is sorted: the published
+// order happens to be the alphabetical one.
+func point(p expr.PointValue) map[string]any {
+	out := map[string]any{
+		"srid": p.SRID,
+		"x":    float(p.X),
+		"y":    float(p.Y),
+	}
+	if Is3DPoint(p) {
+		out["z"] = float(p.Z)
+	}
+	return out
 }
 
 // Node maps a node onto the element object the published formats require: its

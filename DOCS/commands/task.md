@@ -743,7 +743,7 @@ The only alias for `task remove` is `rm`. The `delete` alias exists for `roadmap
 
 | Field | Required | Max Length / Range | Description |
 |-------|----------|--------------------|-------------|
-| `roadmap` | Yes | 50 characters, counted in characters, not bytes (regex `^[a-z0-9_-]+$`) | Target roadmap name |
+| `roadmap` | Yes | The exact name of an existing roadmap directory under `~/.roadmaps/` (case-sensitive) | Target roadmap name |
 | `title` | Yes (on create) | 255 chars | Task title/summary |
 | `functional-requirements` | Yes (on create) | 4096 chars | Why: functional requirements |
 | `technical-requirements` | Yes (on create) | 4096 chars | How: technical description |
@@ -824,7 +824,7 @@ All commands follow these conventions:
 | 2 | Misuse: missing required flag, bad syntax, or an invalid id argument (a `<task-id>`, `<task-ids>`, `<blocker-id>`, or `<comment-id>` that is not an integer is rejected by the parser before any database access). It also covers a `--priority`, `--severity` or `--limit` value, or a `prio`/`sev` positional value, that is not an integer. On the comment subcommands it also covers a missing `--type` on `comment-add`, a body supplied by neither `--body` nor standard input, a `comment-edit` that requests no change at all, and a type-only `comment-edit` whose standard input carries data |
 | 3 | No roadmap specified (`-r` missing) |
 | 4 | Roadmap not found (including a `~/.roadmaps/<name>` that is a regular file or a directory without `project.db`), or task or comment not found (a syntactically valid id that does not exist) |
-| 6 | Validation error: bad `--type`/`--status`/enum value, out-of-range number, oversized field, a date filter value that is malformed or outside 1970-01-01 through 9999-12-31, invalid state transition (including `stat SPRINT`, and `stat BACKLOG` on a sprint member), `reopen` of a task whose sprint is CLOSED, subtask/dependency guard, or dependency cycle. On `stat` it also covers a missing, misplaced, or malformed `--commit-open`/`--commit-close`. On the comment subcommands it covers a comment type outside the seven task values, a body over 4096 characters, and a body containing control characters. On every subcommand it covers a `-r`/`--roadmap` name that breaks a roadmap name rule |
+| 6 | Validation error: bad `--type`/`--status`/enum value, out-of-range number, oversized field, a date filter value that is malformed or outside 1970-01-01 through 9999-12-31, invalid state transition (including `stat SPRINT`, and `stat BACKLOG` on a sprint member), `reopen` of a task whose sprint is CLOSED, subtask/dependency guard, or dependency cycle. On `stat` it also covers a missing, misplaced, or malformed `--commit-open`/`--commit-close`. On the comment subcommands it covers a comment type outside the seven task values, a body over 4096 characters, and a body containing control characters. On every subcommand it covers a `-r`/`--roadmap` name refused by the existing-roadmap name rule (empty, hidden, or holding a path separator, a control character, or invalid UTF-8) |
 | 127 | Unknown subcommand |
 
 Note the distinction: an id that is not an integer (for example `abc`, or a lone `-`) is an exit-code-2 syntax error; an integer outside 1-2147483647 (for example `0`) is an exit-code-6 range error, and exit code 2 on the comment subcommands; and a well-formed id for a task or a comment that does not exist is an exit-code-4 not-found error. An invalid `--type` or target status value is an exit-code-6 validation error.

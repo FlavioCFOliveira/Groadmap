@@ -95,7 +95,8 @@ The SPEC is unversioned. Git is the source of truth for its evolution — recove
 | Graph store access lock (held by `rmp graph serve` for its process lifetime, and taken without waiting by `rmp roadmap remove` to refuse removing a roadmap whose server runs), and what happens when a second server meets it | `GRAPH.md § Concurrency and Recovery` and `GRAPH.md § Lock Contention` |
 | Statement time budget (that the server enforces it, what a cut statement leaves on disk, and the exit code the caller reports) | `GRAPH.md § Statement Time Budget`, with the value in `WEB.md § Graph Query Time Budget` |
 | That a graph server returns a statement's memory to the operating system when the statement ends, on every outcome including a cut | `GRAPH.md § Statement-Scoped Memory Release` |
-| What one graph statement costs in resident memory, what that memory is made of, what happens when the cost cannot be served, and why no setting bounds it | `GRAPH.md § Peak Resident Memory` |
+| What one graph statement costs in resident memory, what that memory is made of, what happens when the cost cannot be served, why no setting bounds the graph server's share of it, and which process bears a read's share | `GRAPH.md § Peak Resident Memory` |
+| How the shared graph client pulls a result (batches of 1000 rows), the 256 MiB ceiling on the record bytes it receives for one statement, what is counted, how the reception ends, what a writing statement's failure means, and the failure a single row larger than the client accepts in one message produces | `GRAPH.md § Received Result Ceiling` |
 | What a statement that writes nothing does and does not change on disk (the recovery repair performed on open) | `GRAPH.md § What a Statement That Writes Nothing Changes on Disk` |
 | Go toolchain / external dependencies | `BUILD.md § Go Toolchain` |
 | Dependency pinning rules (the seven direct modules — GoGraph, `github.com/alecthomas/chroma/v2`, `github.com/dlclark/regexp2/v2`, `github.com/yuin/goldmark`, `golang.org/x/sys`, `golang.org/x/text`, `modernc.org/sqlite` — and the exact `modernc.org/libc` / `modernc.org/memory` pins, which are not held to the versions the driver requires); the versions themselves are written only in `go.mod` | `BUILD.md § External Dependencies` |
@@ -114,8 +115,9 @@ The SPEC is unversioned. Git is the source of truth for its evolution — recove
 | Data directory layout | `ARCHITECTURE.md § Directory Structure` |
 | File and directory permissions (`0700`, `0600`, enforcement, failure mode) | `ARCHITECTURE.md § Open-Time Permission Enforcement`; for the graph store's entries, `GRAPH.md § Persistence Layout`, rule 4 |
 | Filesystem safety (no symlink following, CWE-59) | `ARCHITECTURE.md § Security Guarantees` |
+| Roadmap names: the creation rule `roadmap create` applies, and the open rule that selects and enumerates existing roadmaps whatever their names (refused forms, exact byte-for-byte match against the listing, the lines and exit codes) | `COMMANDS.md § Roadmap Name Validation` and `COMMANDS.md § Existing Roadmap Name Resolution` |
 | Filesystem layout migration (per-roadmap directories) | `ARCHITECTURE.md § Filesystem Layout Migration` |
-| Knowledge-graph store format migration (detection of the single-file write-ahead-log format, the backup taken before the engine's one-way conversion, its location, name, modes and failure, its removal once the conversion succeeds, and the manual restore available only while a backup is kept) | `GRAPH.md § Graph Store Format Migration` |
+| Knowledge-graph store format migration (detection of an earlier on-disk format — the single-file write-ahead-log format or the earlier relationship-property format — the backup taken before the engine's one-way conversion during the open, the refusal of a converted store by older builds, its location, name, modes and failure, its removal once the conversion succeeds, and the manual restore available only while a backup is kept) | `GRAPH.md § Graph Store Format Migration` |
 | Error handling / sentinel errors | `ARCHITECTURE.md § Error Handling` |
 | Which SQLite driver failures the CLI classifies, the line each prints instead of the driver's text, and how a write that loses a race is refused | `ARCHITECTURE.md § Classification of Database Driver Failures` |
 | A flag supplied more than once in one invocation (exit code `2`, the published line, no flag is repeatable) | `COMMANDS.md § Repeated Flags` |
@@ -201,6 +203,7 @@ To prevent drift across SPEC files, the following topics have a single authorita
 | Sentinel errors and wrapping rules | `ARCHITECTURE.md § Error Handling` |
 | Classification of SQLite driver failures (the classified conditions, their lines, the resolution of a lost race, and what stays `database error: <detail>`) | `ARCHITECTURE.md § Classification of Database Driver Failures` |
 | Repeated flags (no flag is repeatable; the refusal, its line, and its place in the order of checks) | `COMMANDS.md § Repeated Flags` |
+| Roadmap name rules: the creation rule, and the open rule every selection of an existing roadmap and every enumeration applies (CLI and web alike) | `COMMANDS.md § Roadmap Name Validation` (creation) and `COMMANDS.md § Existing Roadmap Name Resolution` (open) |
 | Error output shape (stderr parts and their order, which error classes append help, stdout silence on failure) | `HELP.md § Error message format` |
 | Help tokens, token positions, and the flag values that never ask for help | `HELP.md § Help tokens` |
 | The exit codes a subcommand help lists, their agreement with the subcommand's contract entry, and the gate that holds it | `HELP.md § Agreement with the contract` |
@@ -263,6 +266,7 @@ To prevent drift across SPEC files, the following topics have a single authorita
 | Graph store lock file (`write.lock`) | `GRAPH.md § Concurrency and Recovery` (layout in `GRAPH.md § Persistence Layout`) |
 | Graph server socket (`graph.sock`), its mode, and what a leftover one means | `GRAPH.md § Socket Path and Permissions` (layout in `GRAPH.md § Persistence Layout`) |
 | Statement time budget (the single value the server enforces for every surface, and the query shapes it separates) | `WEB.md § Graph Query Time Budget` (its effect on a statement, and what a cut statement leaves behind, in `GRAPH.md § Statement Time Budget`) |
+| Received result ceiling (the batch size the shared graph client pulls with, the 256 MiB ceiling on what it receives per statement, and the failure each surface reports) | `GRAPH.md § Received Result Ceiling` (the CLI line in `COMMANDS.md § Client Error Cases`, the web answer in `WEB.md § Query-Bar Error Handling`) |
 | Cypher engine constructor (`cypher.NewEngineWithStoreAndRecovery` on the one path, run only by `rmp graph serve`, carrying the recovered schema) | `GRAPH.md § Engine Constructor by Path` |
 | Minimum Go version rules (the version itself is the `go` directive of `go.mod`) and external dependencies | `BUILD.md § Go Toolchain` |
 | Validation gate set and where it is enforced (local, CI, release) | `BUILD.md § Validation Gates` |
@@ -301,7 +305,7 @@ To prevent drift across SPEC files, the following topics have a single authorita
 ### Filesystem
 
 - Roadmap data directory: `~/.roadmaps/` with permissions `0700`.
-- Per-roadmap home directory: `~/.roadmaps/<name>/` with permissions `0700`. The directory name is the roadmap name and is the container for all files the application uses for that roadmap.
+- Per-roadmap home directory: `~/.roadmaps/<name>/` with permissions `0700`. The directory name is the roadmap name and is the container for all files the application uses for that roadmap. A roadmap directory made outside the CLI under a name `roadmap create` would refuse is still a roadmap, selected by its exact name (`COMMANDS.md § Existing Roadmap Name Resolution`).
 - Individual roadmap databases: `~/.roadmaps/<name>/project.db` with permissions `0600`, created with mode `0600` from the outset (no umask-derived window) and re-applied and re-verified every time `rmp` opens the database. A database that cannot be brought to `0600` fails the command. The SQLite sidecars `project.db-wal` and `project.db-shm` live alongside and use the same `0600` permissions, restricted opportunistically rather than as a hard guarantee. See `ARCHITECTURE.md § Open-Time Permission Enforcement`.
 - Neither the data directory, nor any roadmap home directory, nor `project.db` or any of its `-wal`, `-shm` and `-journal` companions may be a symbolic link; `rmp` refuses to follow a symlink when creating, opening, or migrating a roadmap directory or database (CWE-59). See `ARCHITECTURE.md § Directory Structure` and `ARCHITECTURE.md § Security Guarantees`.
 - Per-roadmap knowledge graph store: `~/.roadmaps/<name>/graph/` (a directory) with permissions `0700`, created by `rmp graph serve` on first use. Every directory below it is `0700` and every file below it `0600`, from creation, under the umask `0077` the server sets, and repaired before the store is opened. See `GRAPH.md § Persistence Layout`, rule 4.

@@ -3,7 +3,7 @@ module github.com/FlavioCFOliveira/Groadmap
 go 1.27.4
 
 require (
-	github.com/FlavioCFOliveira/GoGraph v0.17.2
+	github.com/FlavioCFOliveira/GoGraph v0.18.0
 	github.com/alecthomas/chroma/v2 v2.27.0
 	github.com/dlclark/regexp2/v2 v2.14.0
 	github.com/yuin/goldmark v1.8.7
@@ -18,6 +18,7 @@ require (
 	github.com/bits-and-blooms/bitset v1.30.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
+	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mschoch/smat v0.2.0 // indirect
 	github.com/ncruces/go-strftime v1.2.0 // indirect

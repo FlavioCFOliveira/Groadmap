@@ -1754,6 +1754,69 @@ func (db *DB) GetSprintsByTasks(ctx context.Context, taskIDs []int) (map[int]Spr
 	return sprints, nil
 }
 
+// RelatedTask is one row of the related-tasks read: the four columns a row of the
+// web task page's Relationships card shows, and the parent id the caller groups
+// the subtasks by (SPEC/DATABASE.md § List the Related Tasks of One Task). It is
+// deliberately not a partially populated models.Task. ParentTaskID is nil for a
+// task that has no parent.
+type RelatedTask struct {
+	ParentTaskID *int
+	Title        string
+	Type         models.TaskType
+	Status       models.TaskStatus
+	ID           int
+}
+
+// relatedTasksQuery is the one fixed statement of SPEC/DATABASE.md § List the
+// Related Tasks of One Task. The same task id is bound to its three placeholders:
+// the first predicate selects the tasks the given task depends on, the second the
+// tasks that depend on it, and the third its direct subtasks. A task matching more
+// than one predicate is returned once. It is a named constant so the index tests
+// plan the exact SQL production runs.
+const relatedTasksQuery = `SELECT t.id, t.type, t.title, t.status, t.parent_task_id
+FROM tasks t
+WHERE t.id IN (SELECT depends_on_task_id FROM task_dependencies WHERE task_id = ?)
+   OR t.id IN (SELECT task_id FROM task_dependencies WHERE depends_on_task_id = ?)
+   OR t.parent_task_id = ?
+ORDER BY t.id ASC`
+
+// ListRelatedTasks returns, in ONE statement, every task related to the given
+// task: the tasks it depends on, the tasks that depend on it, and its direct
+// subtasks (one level only), in id ascending order (SPEC/DATABASE.md § List the
+// Related Tasks of One Task).
+//
+// The result is one set, not three lists: the caller forms the groups, placing
+// the dependency groups in the order of the task's depends_on and blocks fields
+// and taking the subtasks as the rows whose ParentTaskID is the given id. The
+// statement is the same whatever the task's relationships and is issued even
+// when the task has none; it then returns a non-nil empty slice. It is read-only
+// and never writes an audit entry.
+func (db *DB) ListRelatedTasks(ctx context.Context, taskID int) ([]RelatedTask, error) {
+	rows, err := db.QueryContext(ctx, relatedTasksQuery, taskID, taskID, taskID)
+	if err != nil {
+		return nil, fmt.Errorf("listing related tasks: %w", err)
+	}
+	defer rows.Close()
+
+	related := []RelatedTask{}
+	for rows.Next() {
+		var task RelatedTask
+		var parent sql.NullInt64
+		if err := rows.Scan(&task.ID, &task.Type, &task.Title, &task.Status, &parent); err != nil {
+			return nil, fmt.Errorf("scanning related task: %w", err)
+		}
+		if parent.Valid {
+			id := int(parent.Int64)
+			task.ParentTaskID = &id
+		}
+		related = append(related, task)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating related task rows: %w", err)
+	}
+	return related, nil
+}
+
 // TaskState is the lean projection of a task: its id, status and severity, and
 // nothing else. It is what a command reads of a set of tasks when it only
 // decides on them or counts them, and publishes none of them

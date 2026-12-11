@@ -68,7 +68,7 @@
                   Multi-select dropdowns; Compact controls; Labels are
                   programmatic, not visible).
                 */}}
-                <form class="row g-2 align-items-end justify-content-end" method="get" action="/roadmaps/{{.Name}}/tasks">
+                <form class="row g-2 align-items-end justify-content-end" method="get" action="/roadmaps/{{roadmapSegment .Name}}/tasks">
                   <input type="hidden" name="size" value="{{.Filters.Size}}">
                   <div class="col-12 col-sm-auto">
                     <label class="visually-hidden" for="task-filter-q">Search</label>
@@ -127,7 +127,7 @@
                   */}}
                   <tr>
                     <td><span class="badge bg-black text-white">#{{.ID}}</span></td>
-                    <td class="task-list__title"><a href="/roadmaps/{{$.Name}}/tasks/{{.ID}}">{{.Title}}</a></td>
+                    <td class="task-list__title"><a href="/roadmaps/{{roadmapSegment $.Name}}/tasks/{{.ID}}">{{.Title}}</a></td>
                     <td><span class="badge {{taskTypeBadge .Type}}">{{.Type}}</span></td>
                     <td><span class="badge {{taskStatusBadge .Status}}">{{.Status}}</span></td>
                     <td><span class="badge {{severityBadge .Severity}}">S{{.Severity}}</span></td>

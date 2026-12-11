@@ -12,10 +12,12 @@ import (
 	"github.com/FlavioCFOliveira/Groadmap/internal/utils"
 )
 
-// The gates of rmp tasks 493 and 574, driven through EVERY subcommand that takes
-// the -r / --roadmap selector: an invalid roadmap name is refused with exit code
-// 6 and the line of the first rule it breaks (SPEC/COMMANDS.md § Roadmap Name
-// Validation), and a roadmap home that is a regular file is a roadmap that does
+// The gates of rmp tasks 493, 574 and 680, driven through EVERY subcommand that
+// takes the -r / --roadmap selector: a name the open rule refuses is refused with
+// exit code 6 and that form's line, and a well-formed name that matches no
+// roadmap in the listing — a name the creation rule alone refuses among them —
+// is refused with exit code 4 (SPEC/COMMANDS.md § Existing Roadmap Name
+// Resolution); a roadmap home that is a regular file is a roadmap that does
 // not exist, refused with exit code 4 and nothing created or changed
 // (SPEC/COMMANDS.md § Roadmap Selection (Always Required); SPEC/GRAPH.md § Error
 // Handling and Exit Codes, rule 10).
@@ -127,26 +129,20 @@ func withEmptyStdin(t *testing.T, fn func()) {
 }
 
 // TestRoadmapSelector_AnInvalidNameIsRefusedWithExitCode6 is the rmp task 493
-// gate: `con`, a reserved name, and `Bad Name!`, which breaks the character
-// rule, are each refused on every roadmap-scoped subcommand with that rule's
-// line and exit code 6, and the registry publishes the condition under exit
-// code 6 of each.
+// gate under the open rule (rmp task 680): `.archive`, a hidden name, and a name
+// carrying U+0007 are each refused on every roadmap-scoped subcommand with the
+// refused-form line and exit code 6, and the registry publishes the condition
+// under exit code 6 of each.
 func TestRoadmapSelector_AnInvalidNameIsRefusedWithExitCode6(t *testing.T) {
 	t.Setenv("HOME", shortHome(t))
 
-	for _, tc := range []struct {
-		name string
-		want string
-	}{
-		{"con", `validation error: "con": roadmap name is a reserved system name`},
-		{"Bad Name!", "Roadmap name must only contain lowercase letters, numbers, underscores, and hyphens"},
-	} {
-		for _, inv := range roadmapScopedInvocations(t, tc.name) {
-			t.Run(tc.name+"/"+inv.label, func(t *testing.T) {
+	for _, name := range []string{".archive", "Q4\x07Planning"} {
+		for _, inv := range roadmapScopedInvocations(t, name) {
+			t.Run(name+"/"+inv.label, func(t *testing.T) {
 				var out string
 				var err error
 				withEmptyStdin(t, func() { out, err = dispatchInvocation(t, inv.family, inv.args...) })
-				assertPublishedRefusal(t, inv.label+" -r "+tc.name, err, utils.ErrValidation, 6, tc.want)
+				assertPublishedRefusal(t, inv.label+" -r "+name, err, utils.ErrValidation, 6, utils.RoadmapNameRefusedFormMessage)
 				if out != "" {
 					t.Errorf("a refused invocation wrote to stdout: %q", out)
 				}
@@ -161,6 +157,35 @@ func TestRoadmapSelector_AnInvalidNameIsRefusedWithExitCode6(t *testing.T) {
 				t.Errorf("`%s %s` takes -r but does not publish the invalid-name condition under exit code 6",
 					cmd.Name, sub.Name)
 			}
+		}
+	}
+}
+
+// TestRoadmapSelector_ACreationRefusedNameIsNotFound pins SPEC/COMMANDS.md
+// § Existing Roadmap Name Resolution, outcome 2: `con`, a reserved name, and
+// `Bad Name!`, which the creation rule's character rule refuses, are well-formed
+// names on the open path, so with no roadmap of either name every roadmap-scoped
+// subcommand refuses them as a roadmap that does not exist, with exit code 4.
+func TestRoadmapSelector_ACreationRefusedNameIsNotFound(t *testing.T) {
+	t.Setenv("HOME", shortHome(t))
+
+	for _, name := range []string{"con", "Bad Name!"} {
+		for _, inv := range roadmapScopedInvocations(t, name) {
+			t.Run(name+"/"+inv.label, func(t *testing.T) {
+				var out string
+				var err error
+				withEmptyStdin(t, func() { out, err = dispatchInvocation(t, inv.family, inv.args...) })
+				if !errors.Is(err, utils.ErrNotFound) || errors.Is(err, utils.ErrValidation) || exitCodeFor(err) != 4 {
+					t.Fatalf("%s -r %q = %v (exit %d), want the roadmap-not-found refusal (exit 4)",
+						inv.label, name, err, exitCodeFor(err))
+				}
+				if !strings.HasPrefix(err.Error(), `resource not found: roadmap "`+name+`"`) {
+					t.Errorf("%s printed %q, want the roadmap-not-found line naming %q", inv.label, err.Error(), name)
+				}
+				if out != "" {
+					t.Errorf("a refused invocation wrote to stdout: %q", out)
+				}
+			})
 		}
 	}
 }

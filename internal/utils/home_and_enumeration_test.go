@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -63,35 +64,37 @@ func TestGetDataDir_AcceptsAnAbsoluteHome(t *testing.T) {
 }
 
 // TestListRoadmapEntries_OneNamePredicate pins SPEC/ARCHITECTURE.md § Directory
-// Structure, location rule 9: enumeration offers only a subdirectory whose name
-// satisfies every roadmap name rule and that holds a project.db, and skips every
-// other entry silently, without reading or changing it.
+// Structure, location rule 9: enumeration offers every subdirectory whose name is
+// not a form the open rule refuses and that holds a project.db, under its name
+// exactly as the listing returns it, whether or not `roadmap create` would
+// accept it; it skips every other entry silently, without reading or changing
+// it.
 func TestListRoadmapEntries_OneNamePredicate(t *testing.T) {
 	t.Setenv(homeVariable(), t.TempDir())
-	for _, name := range []string{"payments-api", "billing_v2"} {
-		if err := EnsureRoadmapDir(name); err != nil {
-			t.Fatal(err)
-		}
-		path, _ := GetRoadmapPath(name)
-		if err := os.WriteFile(path, []byte("x"), DBFilePerm); err != nil {
-			t.Fatal(err)
-		}
+	if err := EnsureDataDir(); err != nil {
+		t.Fatal(err)
 	}
 	dataDir, _ := GetDataDir()
-	invalid := []string{"help", "con", "LPT1", "Payments", "-leading", "has space", strings.Repeat("b", 51)}
-	for _, n := range invalid {
-		if IsValidRoadmapName(n) {
-			t.Fatalf("%q is a valid name; the fixture is wrong", n)
-		}
+	// Names the creation rule refuses but the open rule accepts: each is a
+	// roadmap once its directory holds a project.db.
+	accepted := []string{"help", "con", "LPT1", "Payments", "-leading", "has space", "notes%2026", strings.Repeat("b", 51), "billing_v2", "payments-api"}
+	// Names the open rule refuses: never listed, whether or not they hold a
+	// project.db.
+	refused := []string{".archive", "..hidden", "tab\there", "bell\x07", "del\x7f", "bad\xffutf8"}
+	for _, n := range append(append([]string{}, accepted...), refused...) {
 		if err := os.Mkdir(filepath.Join(dataDir, n), 0o700); err != nil {
-			t.Fatal(err)
+			t.Fatalf("mkdir %q: %v", n, err)
 		}
-		if err := os.WriteFile(filepath.Join(dataDir, n, DBFileName), []byte("left alone"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dataDir, n, DBFileName), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// A valid name without project.db, and a top-level file, are not roadmaps.
+	// A directory without project.db, a directory whose project.db is a
+	// directory, and a top-level file are not roadmaps.
 	if err := os.Mkdir(filepath.Join(dataDir, "drafts"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dataDir, "scratch", DBFileName), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dataDir, "notes.db"), nil, 0o600); err != nil {
@@ -109,16 +112,18 @@ func TestListRoadmapEntries_OneNamePredicate(t *testing.T) {
 			t.Errorf("entry %+v carries the wrong path or size", e)
 		}
 	}
-	if strings.Join(names, ",") != "billing_v2,payments-api" {
-		t.Errorf("enumerated %v, want billing_v2 and payments-api only", names)
+	want := append([]string{}, accepted...)
+	slices.Sort(want)
+	if !slices.Equal(names, want) {
+		t.Errorf("enumerated %q, want %q", names, want)
 	}
 	listed, err := ListRoadmaps()
-	if err != nil || strings.Join(listed, ",") != "billing_v2,payments-api" {
-		t.Errorf("ListRoadmaps() = %v, %v; it must enumerate under the same rule", listed, err)
+	if err != nil || !slices.Equal(listed, want) {
+		t.Errorf("ListRoadmaps() = %q, %v; it must enumerate under the same rule", listed, err)
 	}
-	for _, n := range invalid {
+	for _, n := range refused {
 		data, err := os.ReadFile(filepath.Join(dataDir, n, DBFileName))
-		if err != nil || string(data) != "left alone" {
+		if err != nil || string(data) != "x" {
 			t.Errorf("the skipped entry %q was changed", n)
 		}
 	}

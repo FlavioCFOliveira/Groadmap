@@ -313,7 +313,15 @@ func restrictSidecars(dbPath string, chmod chmodFunc) {
 
 // Open opens a connection to a roadmap database.
 // Creates the database file if it doesn't exist.
+//
+// Because it may create the roadmap, it judges the name by the creation rule,
+// utils.ValidateRoadmapName (SPEC/COMMANDS.md § Roadmap Name Validation). A
+// caller that opens a roadmap it has already found — whatever its name — goes
+// through OpenExisting, which judges the name by the open rule.
 func Open(roadmapName string) (*DB, error) {
+	if err := utils.ValidateRoadmapName(roadmapName); err != nil {
+		return nil, err
+	}
 	return openRoadmap(roadmapName, os.Chmod)
 }
 
@@ -335,8 +343,12 @@ func Open(roadmapName string) (*DB, error) {
 //     written, so a database newer than this binary is refused unchanged;
 //  6. only then is WAL configured and the schema created or migrated.
 func openRoadmap(roadmapName string, chmod chmodFunc) (*DB, error) {
-	// Validate roadmap name
-	if err := utils.ValidateRoadmapName(roadmapName); err != nil {
+	// Refuse a name no existing roadmap can carry before any path is built from
+	// it: the path-traversal guard. Open has already applied the creation rule;
+	// OpenExisting reaches this function for a roadmap utils.RoadmapExists has
+	// found, whose name may be one `roadmap create` refuses (SPEC/COMMANDS.md
+	// § Existing Roadmap Name Resolution).
+	if err := utils.ValidateExistingRoadmapName(roadmapName); err != nil {
 		return nil, err
 	}
 
@@ -372,7 +384,7 @@ func openRoadmap(roadmapName string, chmod chmodFunc) (*DB, error) {
 	// here or found empty, the shape check below reads it as a zero-byte file
 	// and the schema is created once, under the check in createSchemaIfAbsent.
 	if _, statErr := os.Lstat(dbPath); os.IsNotExist(statErr) {
-		// #nosec G304 -- dbPath is the internal per-roadmap path ~/.roadmaps/<name>/project.db; <name> is validated by ValidateRoadmapName upstream (no traversal), and this O_EXCL pre-create at 0600 is the fix for security finding #77
+		// #nosec G304 -- dbPath is the internal per-roadmap path ~/.roadmaps/<name>/project.db; <name> is judged by ValidateExistingRoadmapName upstream (one path component, never . or ..; no traversal), and this O_EXCL pre-create at 0600 is the fix for security finding #77
 		f, err := os.OpenFile(dbPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, utils.DBFilePerm)
 		if err != nil {
 			if !os.IsExist(err) {
@@ -767,10 +779,13 @@ func removeTempDatabase(tmpPath string) {
 }
 
 // OpenExisting opens an existing roadmap database.
-// Returns an error if the database doesn't exist. A roadmap home that is a
-// regular file, or any other entry that is neither a directory nor a symbolic
-// link, is a roadmap that does not exist (SPEC/COMMANDS.md § Roadmap Selection
-// (Always Required)).
+// Returns an error if the database doesn't exist. Existence is the open rule,
+// utils.RoadmapExists: the name must equal, byte for byte, a roadmap the listing
+// of ~/.roadmaps/ holds, whether or not `roadmap create` would accept it. A
+// roadmap home that is a regular file, or any other entry that is neither a
+// directory nor a symbolic link, is a roadmap that does not exist
+// (SPEC/COMMANDS.md § Roadmap Selection (Always Required); § Existing Roadmap
+// Name Resolution).
 func OpenExisting(roadmapName string) (*DB, error) {
 	exists, err := utils.RoadmapExists(roadmapName)
 	if err != nil {
@@ -780,7 +795,7 @@ func OpenExisting(roadmapName string) (*DB, error) {
 		return nil, fmt.Errorf("%w: roadmap %q", utils.ErrNotFound, roadmapName)
 	}
 
-	return Open(roadmapName)
+	return openRoadmap(roadmapName, os.Chmod)
 }
 
 // OpenReadOnly opens an existing roadmap database for strictly read-only
@@ -817,7 +832,7 @@ func OpenReadOnly(roadmapName string) (*DB, error) {
 // openRoadmapReadOnly is OpenReadOnly with the mode-changing primitive
 // injected. See chmodFunc.
 func openRoadmapReadOnly(roadmapName string, chmod chmodFunc) (*DB, error) {
-	if err := utils.ValidateRoadmapName(roadmapName); err != nil {
+	if err := utils.ValidateExistingRoadmapName(roadmapName); err != nil {
 		return nil, err
 	}
 

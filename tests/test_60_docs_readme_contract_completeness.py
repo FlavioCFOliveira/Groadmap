@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Test 60: DOCS/README completeness against the AI Agent Contract (rmp task #126).
+Test 60: DOCS completeness against the AI Agent Contract (rmp task #126).
 
 WHY THIS IS A SECOND DIRECTION, NOT A DUPLICATE
 ------------------------------------------------
@@ -33,7 +33,7 @@ THE CONTRACT IS THE ORACLE
 `rmp --ai-help` is generated at runtime from the internal command
 registry (internal/commands/registry_data.go and friends), so it is the
 single source of truth for what flags and exit codes a subcommand can
-actually produce. DOCS/commands/*.md and README.md are maintained by hand and
+actually produce. DOCS/commands/*.md and DOCS/guide.md are maintained by hand and
 are the party that can drift.
 
 WHAT IS COMPARED, AND AT WHAT GRANULARITY
@@ -52,7 +52,7 @@ possible, comparison is therefore the UNION of every subcommand's exit codes
 in a family against that family's single table -- checked directionally, the
 same as flags: every code the union contains must appear in the table.
 
-README.md publishes a single application-wide exit-code table, checked
+DOCS/guide.md publishes the single application-wide exit-code table, checked
 against the contract's top-level `exit_codes` catalogue the same way.
 
 DECISION: DISPATCHER-LEVEL EXIT CODES (rmp task #326)
@@ -161,7 +161,7 @@ NON-VACUITY
 -----------
 Every comparison asserts a FLOOR on how many items it actually compared
 (subcommand/flag pairs, per-family exit-code entries, dispatching families and
-the codes read from each of their tables, README codes), mirroring
+the codes read from each of their tables, guide codes), mirroring
 the coverage floors in test_55_error_string_parity.py and the
 minDocumented*/docsMinOperationsFloor floors in
 internal/aihelp/documented_status_values_test.go and
@@ -172,7 +172,7 @@ empty, and therefore green.
 
 READABLE FAILURES
 ------------------
-Every failure names the DOCS/README file, the family and subcommand (for
+Every failure names the DOCS file, the family and subcommand (for
 flags) or family (for exit codes), and the exact flag spelling or exit code
 that the contract publishes and the documentation does not -- never a bare
 set-difference repr.
@@ -199,7 +199,7 @@ from tests.test_61_family_help_dispatch_exit_code import (
 
 
 DOCS_COMMANDS_DIR = REPO_ROOT / "DOCS" / "commands"
-README_PATH = REPO_ROOT / "README.md"
+GUIDE_PATH = REPO_ROOT / "DOCS" / "guide.md"
 
 # Every command name the contract publishes today, mapped to the DOCS page
 # that must document it. A contract command with no entry here is a hard
@@ -369,7 +369,7 @@ def doc_flags_by_subcommand(family, subcommand_names):
 
 
 # ---------------------------------------------------------------------------
-# Extraction: "## Exit Codes" tables (DOCS/commands/*.md and README.md)
+# Extraction: "## Exit Codes" tables (DOCS/commands/*.md and DOCS/guide.md)
 # ---------------------------------------------------------------------------
 
 _EXIT_CODE_TABLE_HEADER = re.compile(r"^\|\s*(?:Exit )?Code\s*\|")
@@ -646,16 +646,16 @@ class TestDispatcherExitCodeIsDocumentedPerFamily(ContractProbeFixture):
 
 
 # ---------------------------------------------------------------------------
-# 4. README.md's application-wide Exit Codes table vs. the contract's
+# 4. DOCS/guide.md's application-wide Exit Codes table vs. the contract's
 #    top-level `exit_codes` catalogue.
 # ---------------------------------------------------------------------------
 
 
-class TestReadmeExitCodeTableMatchesContractCatalogue(_ContractFixture):
+class TestGuideExitCodeTableMatchesContractCatalogue(_ContractFixture):
 
-    def test_readme_documents_every_catalogue_code(self):
-        text = README_PATH.read_text(encoding="utf-8")
-        documented = parse_exit_code_table(text, "README.md")
+    def test_guide_documents_every_catalogue_code(self):
+        text = GUIDE_PATH.read_text(encoding="utf-8")
+        documented = parse_exit_code_table(text, "DOCS/guide.md")
 
         catalogue = {entry["code"] for entry in self.contract["exit_codes"]}
         assert len(catalogue) >= 8, (
@@ -667,13 +667,13 @@ class TestReadmeExitCodeTableMatchesContractCatalogue(_ContractFixture):
         missing = catalogue - documented
         named = {entry["code"]: entry["name"] for entry in self.contract["exit_codes"]}
         problems = [
-            f"README.md: the Exit Codes table omits {code} ({named[code]}), "
+            f"DOCS/guide.md: the Exit Codes table omits {code} ({named[code]}), "
             f"which the contract's exit_codes catalogue publishes"
             for code in sorted(missing)
         ]
         assert not problems, (
             f"{len(problems)} exit code(s) from the contract catalogue are "
-            f"missing from README.md's Exit Codes table:\n  "
+            f"missing from DOCS/guide.md's Exit Codes table:\n  "
             + "\n  ".join(problems)
         )
 
@@ -714,7 +714,7 @@ def _run_all():
             finally:
                 instance.teardown_method()
     print("\n" + "=" * 60)
-    print(f"DOCS/README contract-completeness tests: {passed} passed, {failed} failed")
+    print(f"DOCS contract-completeness tests: {passed} passed, {failed} failed")
     print("=" * 60)
     for label, exc in failures:
         print(f"\n✗ {label}\n  {exc}")

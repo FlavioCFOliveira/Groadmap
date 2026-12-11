@@ -343,6 +343,82 @@ class TestGraphPropertyValueContent:
             f"half of which never ran, and nothing warned")
 
 
+class TestGraphPointValues:
+    """SPEC/GRAPH.md acceptance criterion 101: a point is published as the point
+    object of SPEC/DATA_FORMATS.md "Property-Type Mapping", Point values, in two
+    and in three dimensions, and returning one does not fail the client.
+
+    The engine gained the point kind in the release this project pins, and a
+    point returned by a statement once failed `rmp graph client` with exit 1
+    AFTER the statement's write had committed. Exit 0 alone therefore
+    establishes nothing here: every cell is compared member by member, the raw
+    JSON included, because the absence of `z` on a two-dimensional point is a
+    property of the bytes and not of a parsed dictionary.
+    """
+
+    OFFICE = {"srid": 7203, "x": 1.5, "y": -2}
+    SUMMIT = {"srid": 4979, "x": 12.5, "y": 55.25, "z": 30}
+
+    def setup_method(self):
+        self.test = GroadmapTestBase()
+        self.test.setup()
+        self.roadmap = self.test.generate_roadmap_name()
+        self.server = self.test.served_roadmap(
+            self.roadmap, "CREATE (:Office {key:'lisbon-headquarters'})")
+
+    def teardown_method(self):
+        self.test.teardown()
+
+    def cell(self, query):
+        """The single cell a statement returns, and the raw stdout it came in."""
+        code, stdout, stderr = self.test.graph_client(self.roadmap, query=query)
+        assert code == 0, (
+            f"AC101: {query!r} must exit 0; exit={code} stdout={stdout!r} stderr={stderr!r}")
+        result = json.loads(stdout)
+        assert len(result["rows"]) == 1 and len(result["rows"][0]) == 1, (
+            f"AC101: {query!r} must return one cell; got {result!r}")
+        return result["rows"][0][0], stdout
+
+    @staticmethod
+    def assert_point(label, got, want):
+        assert isinstance(got, dict), f"AC101: {label} is {got!r}, want the point object {want!r}"
+        assert list(got.keys()) == list(want.keys()), (
+            f"AC101: {label} carries members {list(got.keys())}, want exactly {list(want.keys())} "
+            f"in that order -- a two-dimensional point carries no z at all")
+        assert isinstance(got["srid"], int) and got["srid"] == want["srid"], (
+            f"AC101: {label}.srid = {got['srid']!r}, want the integer {want['srid']!r}")
+        for member in [m for m in want if m != "srid"]:
+            assert isinstance(got[member], (int, float)) and float(got[member]) == float(want[member]), (
+                f"AC101: {label}.{member} = {got[member]!r}, want {want[member]!r}")
+
+    def test_ac101_a_returned_point_is_the_point_object_in_two_and_three_dimensions(self):
+        office, raw = self.cell("RETURN point({x: 1.5, y: -2}) AS p")
+        self.assert_point("RETURN point({x: 1.5, y: -2})", office, self.OFFICE)
+        assert '"z"' not in raw, f"AC101: a two-dimensional point carries no z member: {raw!r}"
+        summit, _ = self.cell("RETURN point({longitude: 12.5, latitude: 55.25, height: 30}) AS p")
+        self.assert_point("RETURN point({longitude: 12.5, latitude: 55.25, height: 30})",
+                          summit, self.SUMMIT)
+
+    def test_ac101_a_stored_point_and_a_stored_list_of_points_are_published_in_properties(self):
+        at, _ = self.cell(
+            "CREATE (n:Place {key: 'office', at: point({x: 3, y: 4}), "
+            "route: [point({x: 1.5, y: -2}), point({longitude: 12.5, latitude: 55.25, height: 30})]}) "
+            "RETURN n.at")
+        self.assert_point("CREATE ... RETURN n.at", at, {"srid": 7203, "x": 3, "y": 4})
+
+        # A separate invocation: the write committed once, and the node it wrote
+        # publishes each point inside its properties object.
+        count, _ = self.cell("MATCH (n:Place {key: 'office'}) RETURN count(n)")
+        assert count == 1, f"AC101: the office node is present {count} times, want exactly once"
+        node, _ = self.cell("MATCH (n:Place {key: 'office'}) RETURN n")
+        props = node["properties"]
+        self.assert_point("properties.at", props["at"], {"srid": 7203, "x": 3, "y": 4})
+        assert isinstance(props["route"], list) and len(props["route"]) == 2, (
+            f"AC101: properties.route is {props['route']!r}, want a list of two points")
+        self.assert_point("properties.route[0]", props["route"][0], self.OFFICE)
+        self.assert_point("properties.route[1]", props["route"][1], self.SUMMIT)
+
+
 def _run_all():
     passed = 0
     failed = 0

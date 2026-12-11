@@ -66,6 +66,7 @@ Three consequences follow, and they hold for every table and every code block in
 | `<sentinel>` | The sentinel text of the failure class the surface reports, in the one published string whose sentinel varies by surface, resolved by `§ Entity Identifier Range (All Positional Ids and --entity-id)`. |
 | `<detail>` | Text at the end of a line whose wording the line does not fix. It is usually the diagnostic of a component other than `rmp` — the operating system, or the SQLite driver — and it may carry context `rmp` writes ahead of that diagnostic, or be a description `rmp` composes where one line stands for more than one message. A section that publishes a line carrying `<detail>` may state what it carries in that line. Nothing follows it. |
 | `<engine diagnostic>` | The Cypher engine's own diagnostic text. Not specified here. |
+| `<protocol diagnostic>` | The text of the error the Bolt protocol library of the engine's module returns when a message the client reads exceeds that library's limit on one message or its decoder's budget for one message. Not specified here. `GRAPH.md § Received Result Ceiling`, rule 4, names the two limits. |
 | `<socket>` | The filesystem path of a graph server's Unix domain socket, as the invocation resolved it: the default derived from the roadmap, or the value of `--socket`. Resolved by `GRAPH.md § Socket Path and Permissions`. |
 | `<path>` | The absolute path at which `rmp` addresses the file a message names. The section that publishes the line names the file. |
 | `<version>` | The target schema version of the migration a message names, in its dotted form, such as `1.13.0`. |
@@ -830,14 +831,16 @@ Every length cap in this table is reported by the same message, whose shape is f
 
 ### Roadmap Name Validation
 
-All roadmap names must conform to the following validation rules:
+This section is the **creation rule**: it governs the name a new roadmap is created with, which is the positional `<name>` of `roadmap create` and nothing else. A name that is to select a roadmap that already exists — the value of `-r` / `--roadmap`, the positional `<name>` of `roadmap remove`, and the `{name}` segment of a web route — is judged by `§ Existing Roadmap Name Resolution` instead, and the listing commands and pages enumerate roadmaps by that section's rule. A roadmap home directory made outside the CLI under a name this section refuses is therefore still a roadmap, and is reached by its name exactly as the directory holds it.
+
+A name given to `roadmap create` must conform to the following validation rules:
 
 | Rule | Value | Description |
 |------|-------|-------------|
 | Regex | `^[a-z0-9_-]+$` | Only lowercase letters, numbers, underscores, and hyphens |
 | Maximum length | 50 characters | Ensures filesystem compatibility. Counted in characters, not bytes |
 | Minimum length | 1 character | Name cannot be empty |
-| Reserved names | The device names the operating systems reserve, such as `con` and `nul`, and `help` | A reserved name is refused wherever a roadmap name is validated, the `-r` / `--roadmap` selector included; `§ Roadmap Name Validation` gives the reason for `help` |
+| Reserved names | The device names the operating systems reserve, such as `con` and `nul`, and `help` | A reserved name is refused by `roadmap create`; this section gives the reason for `help` |
 
 **The length rule counts characters.** A name's length is the number of Unicode characters (code points) it holds, never the number of bytes that encode it; a byte that is not part of a valid UTF-8 sequence counts as one character. `N` in the length message is that count. A name of 50 characters is within the maximum whatever its byte length, and a name of 51 characters exceeds it.
 
@@ -863,9 +866,62 @@ A name that breaks both the character rule and the length rule is therefore refu
 
 Three of these five messages carry no sentinel between the `Error: ` prefix and the text: the roadmap-name checks that predate the sentinel catalogue construct their message directly, and the binary prints it as shown. The other two carry `validation error: `. All five exit 6.
 
-**A name given to `-r` / `--roadmap` is judged by these rules on every subcommand that takes the selector, and the refusal is exit code 6 on every one of them.** Those subcommands are every subcommand of `task`, `sprint`, `backlog`, `audit` and `graph`, and `stats`. The name is judged at the step at which the subcommand resolves its roadmap, which is the step at which a roadmap that does not exist is refused with exit code 4: every check a subcommand places before that step — a missing selector (exit code 3), a malformed or excess argument and an unrecognised flag (exit code 2), and a value validated before the roadmap is opened (exit code 6) — keeps its place, and a name that breaks a rule is refused with that rule's line instead of the not-found line, whether or not an entry of that name exists under `~/.roadmaps/`. The condition is therefore one of the conditions of exit code 6 for each of those subcommands, including a subcommand that has no other cause of exit code 6, and a subcommand's contract that enumerates its exit codes lists it (`DATA_FORMATS.md § Field reference: per-subcommand exit code entry`, rule 5). `roadmap create` and `roadmap remove` judge their positional `<name>` by the same rules, with the same lines and the same exit code.
+**The creation rule is judged before anything is created, and whether or not an entry of that name exists.** `rmp roadmap create kgA634` is refused with the character line and exit code `6` even when `~/.roadmaps/kgA634/` is an existing roadmap that every other command reaches: the refusal concerns the name a new roadmap may take, not the roadmaps that exist.
 
-**`help` is reserved because no command could act on a roadmap of that name.** The name a roadmap is created or removed with is a positional argument, and a positional argument stands in a token position, where the word `help` is always a help token (`HELP.md § Help tokens`): `rmp roadmap create help` and `rmp roadmap remove help` write the help of their subcommand, exit `0`, and create or remove nothing. The name is reserved in that spelling alone; any other letter case is already refused by the character rule, with that rule's line. Like every reserved name, it is refused wherever a roadmap name is validated, the `-r` / `--roadmap` selector included, and every command refuses it with the same line: `rmp task list -r help` exits `6` with `Error: validation error: "help": roadmap name is a reserved system name`, the line `rmp task list -r con` writes for `con`. A roadmap directory named `help` made outside the CLI is therefore reachable by no command, exactly as one named `con` is: every command that selects it with `-r` refuses it with that line, no command removes it, and `rmp roadmap list` does not list it (`§ List Roadmaps`).
+**`help` is reserved because neither command that takes a roadmap name as a positional argument can take it.** The name a roadmap is created or removed with is a positional argument, and a positional argument stands in a token position, where the word `help` is always a help token (`HELP.md § Help tokens`): `rmp roadmap create help` and `rmp roadmap remove help` write the help of their subcommand, exit `0`, and create or remove nothing. The name is reserved in that spelling alone; any other letter case is already refused by the character rule, with that rule's line. The reservation binds `roadmap create` alone. `-r` / `--roadmap` reads `help` as its value (`HELP.md § Help tokens`), and `§ Existing Roadmap Name Resolution` refuses no reserved name: a roadmap directory named `help` or `con` made outside the CLI is listed by `rmp roadmap list` and selected by `-r help` or `-r con`, and a selector naming either when no such roadmap exists is refused as a roadmap that does not exist, with exit code `4`. A roadmap named `help` cannot be removed with `rmp roadmap remove`, because that word in that position writes the help.
+
+### Existing Roadmap Name Resolution
+
+This section is the **open rule**: it governs every name that is to select a roadmap that already exists, and the enumeration of the roadmaps that exist. It is distinct from the creation rule of `§ Roadmap Name Validation` and refuses less: a roadmap home directory may hold a name `roadmap create` would refuse, because it was made by hand, copied from another machine, or made by another tool, and such a directory is a roadmap. No roadmap directory is ever renamed.
+
+**Where the rule applies.** It judges:
+
+1. The value of `-r` / `--roadmap`, on every subcommand that takes the selector: every subcommand of `task`, `sprint`, `backlog`, `audit` and `graph` — the task and sprint comment subcommands included — and `stats`.
+2. The positional `<name>` of `roadmap remove`.
+3. The `{name}` segment of every `/roadmaps/{name}` route of `rmp web`, after the router has percent-decoded it (`WEB.md § Routes and Pages`).
+
+Enumeration — `rmp roadmap list`, the roadmap index and the roadmap switcher of `rmp web`, and the web server's startup schema migration — lists exactly the names that satisfy this rule, under `ARCHITECTURE.md § Directory Structure`, location rule 9.
+
+**The rule.** A name selects an existing roadmap when, and only when, both of these conditions hold:
+
+1. **The name is not a refused form.** A name is refused, on the name as given and before any filesystem path is built from it, when it:
+   - is empty;
+   - contains `/` (U+002F), `\` (U+005C), or NUL (U+0000);
+   - is `.` or `..`;
+   - begins with `.`, which makes it a hidden name;
+   - contains a control character, U+0000 to U+001F or U+007F;
+   - is not valid UTF-8.
+2. **The name matches a roadmap in the listing of `~/.roadmaps/`.** The listing of the data directory holds an entry whose name equals the given name byte for byte, letter case significant, and that entry is a directory holding an entry named `project.db` that is not a directory. The comparison is made against the names the listing returns, never against what a lookup of the given name finds: on a filesystem that folds letter case or normalises Unicode, a lookup of `kga634` can succeed where only `kgA634` exists, and `kga634` selects nothing.
+
+No other rule applies on this path: there is no character set, no length limit beyond the one the filesystem imposes on the names it holds, no leading-hyphen rule, and no reserved name. `kgA634`, `Q4 Planning`, `notes%2026`, and a name longer than 50 characters each select the roadmap of that exact name when one exists.
+
+**Outcomes on the command line.** Each outcome is decided at the step at which the subcommand resolves its roadmap, which is the step at which a roadmap that does not exist is refused: every check a subcommand places before that step — a missing selector (exit code `3`), a malformed or excess argument and an unrecognised flag (exit code `2`), and a value validated before the roadmap is opened (exit code `6`) — keeps its place.
+
+| Name | Exit Code | stderr Output |
+|------|-----------|---------------|
+| Empty, given as the positional `<name>` of `roadmap remove` | 6 | "Error: Roadmap name is required" |
+| Any other refused form of condition 1, whatever its length | 6 | "Error: Roadmap name must not be empty, hidden, or contain path separators, control characters, or invalid UTF-8" |
+| Not a refused form, and no roadmap in the listing has exactly that name | 4 | The roadmap-not-found line of the subcommand's own table |
+
+1. **A refused form is refused with exit code `6`.** The empty name receives the empty-name line `§ Roadmap Name Validation` also publishes, and every other refused form the refused-form line of the table above, with exit code `6` and `utils.ErrValidation`, whether or not an entry of that name exists under `~/.roadmaps/`. No other line of `§ Roadmap Name Validation` is written on this path. The empty name reaches this rule only as a positional name, such as `rmp roadmap remove ""`: an empty value of `-r` / `--roadmap` selects no roadmap and is refused as a missing selector, with exit code `3` and the line `§ Roadmap Selection (Always Required)` publishes, before this rule is applied. The condition is one of the conditions of exit code `6` for every subcommand that takes `-r`, including a subcommand that has no other cause of exit code `6`, and a subcommand's contract that enumerates its exit codes lists it (`DATA_FORMATS.md § Field reference: per-subcommand exit code entry`, rule 5).
+2. **A well-formed name that matches no roadmap is not found.** It is refused with exit code `4` and the roadmap-not-found line the subcommand's own table publishes, exactly as `§ Roadmap Selection (Always Required)` lists the shapes of a roadmap that does not exist. A name that differs from a listed roadmap only in letter case, such as `kga634` when only `kgA634` exists, is such a name.
+3. **A symbolic link keeps its own refusal.** When the listing holds an entry of exactly that name and the entry is a symbolic link, the name is refused as `ARCHITECTURE.md § Directory Structure`, location rule 10, requires, with exit code `1`, and not as not found. A `project.db` that is a symbolic link is refused by the same rule when the database is opened.
+4. **A failure to read the listing is a failure of the check.** When the data directory exists but cannot be listed, the command fails exactly as it fails when it cannot determine whether the roadmap's `project.db` exists, and it selects no roadmap. A data directory that does not exist holds no roadmap, so every well-formed name is not found.
+5. **The command-line parser decides what reaches this rule.** This rule judges a name once the command line has delivered it. A token that begins with `-`, written as a separate token after `-r` or in the positional slot of `roadmap remove`, is read as a flag in that position (`HELP.md § Help tokens`), and the word `help` in that positional slot writes the help.
+
+**Outcomes on the web interface.** A refused form and a well-formed name that matches no roadmap are each answered HTTP `404 Not Found`, the status `WEB.md § Routes and Pages` already gives an unknown roadmap, and neither is logged. A failure to read the listing is answered as a failure of the existence check, which that section's path-parameter rule 2 fixes, and a symbolic link is refused as `ARCHITECTURE.md § Directory Structure`, location rule 10, requires.
+
+**Acceptance criteria:**
+
+1. With `~/.roadmaps/kgA634/project.db` present and created outside the CLI, `rmp roadmap list` returns an element whose `name` is `kgA634`, and `rmp task list -r kgA634`, `rmp sprint list -r kgA634` and `rmp stats -r kgA634` each exit `0` and read that roadmap's database. No directory under `~/.roadmaps/` is renamed.
+2. In the state of criterion 1, `rmp roadmap create kgA634` exits `6`, writes the character line of `§ Roadmap Name Validation` to stderr and nothing to stdout, and changes nothing under `~/.roadmaps/`.
+3. In the state of criterion 1, on a filesystem that distinguishes letter case and on one that folds it alike, `rmp task list -r kga634` exits `4` with the roadmap-not-found line of `§ List Tasks`, and reads no database.
+4. `rmp task list -r <name>` exits `6` with the refused-form line of the table above for each of `a/b`, `a\b`, `.`, `..`, `.archive`, a name carrying U+0007, a name carrying U+007F, and a name carrying the byte `0xFF`, whether or not an entry of that name exists under `~/.roadmaps/`; each of them reads no database and builds no path under `~/.roadmaps/`. `rmp task list -r ""` exits `3` with the missing-selector line, and `rmp roadmap remove ""` exits `6` with the empty-name line; neither removes or reads anything.
+5. A directory `~/.roadmaps/drafts/` holding no `project.db` is not listed by `rmp roadmap list`, and `rmp task list -r drafts` exits `4`.
+6. A directory `~/.roadmaps/.archive/` holding a `project.db` is not listed by `rmp roadmap list`.
+7. With `~/.roadmaps/Q4 Planning/project.db` present, `rmp roadmap list` returns an element whose `name` is `Q4 Planning`, and `rmp task list -r "Q4 Planning"` exits `0`.
+8. With `~/.roadmaps/con/project.db` present, `rmp task list -r con` exits `0`; with no entry named `nul`, `rmp task list -r nul` exits `4`.
+9. `rmp roadmap remove kgA634`, in the state of criterion 1 and with no graph server running for it, exits `0` and removes `~/.roadmaps/kgA634/`; `rmp roadmap remove kga634` in the same state exits `4` and removes nothing.
 
 ---
 
@@ -1028,11 +1084,13 @@ rmp stats -r myproject
 
 The `-r` / `--roadmap` flag may appear anywhere among the arguments after the subcommand; the parser extracts it before processing the remaining flags.
 
-**When a selected roadmap exists.** A roadmap named `<name>` exists when `~/.roadmaps/<name>/` is a directory that holds `project.db`, which is the definition `§ List Roadmaps` applies. Every subcommand that takes `-r`, and `roadmap remove`, refuses a roadmap that does not exist with exit code `4` and the roadmap-not-found line its own table publishes, at the step at which it resolves the roadmap. Three shapes of `~/.roadmaps/<name>` are a roadmap that does not exist, and each is refused in that one way:
+**When a selected roadmap exists.** A roadmap named `<name>` exists when the listing of `~/.roadmaps/` holds a directory whose name is exactly `<name>`, byte for byte and letter case significant, and that directory holds `project.db`, which is the definition `§ List Roadmaps` applies; `§ Existing Roadmap Name Resolution` is canonical for the rule and for the forms of `<name>` refused before it is applied. Every subcommand that takes `-r`, and `roadmap remove`, refuses a roadmap that does not exist with exit code `4` and the roadmap-not-found line its own table publishes, at the step at which it resolves the roadmap. Three shapes of `~/.roadmaps/<name>` are a roadmap that does not exist, and each is refused in that one way:
 
 1. No entry of that name.
 2. A directory that holds no `project.db`.
 3. An entry that is neither a directory nor a symbolic link, such as a regular file. This is not a filesystem failure: the command refuses it with the same line, the same exit code and at the same point as a name under which nothing exists, creates nothing in its place, and changes nothing.
+
+A name that matches a listed roadmap only when letter case is ignored, or only after Unicode normalisation, is a name under which no entry exists (shape 1), whatever a lookup of that name on the filesystem would find.
 
 A symbolic link at that path is outside this rule and is refused as `ARCHITECTURE.md § Directory Structure` requires. `GRAPH.md § Error Handling and Exit Codes`, rule 10, applies the same definition to the two graph subcommands.
 
@@ -1051,9 +1109,9 @@ rmp roadmap list
 rmp road ls
 ```
 
-**Description:** Lists all existing roadmaps. Each roadmap is the immediate subdirectory of `~/.roadmaps/` that contains a `project.db` database.
+**Description:** Lists all existing roadmaps. Each roadmap is the immediate subdirectory of `~/.roadmaps/` that contains a `project.db` database that is not a directory.
 
-**Only a valid roadmap name is listed.** An immediate subdirectory of `~/.roadmaps/` is listed only when its name satisfies every rule of `§ Roadmap Name Validation` — the character rule, the length rule, the leading-hyphen rule, and the reserved-name rule — because a roadmap no command can select is not a roadmap the listing can offer. Every other entry is skipped silently: a subdirectory whose name breaks any of those rules, whether or not it holds a `project.db`, produces no element of the array, no line on stderr, and no change to the exit code, and the command neither reads, changes, nor removes it. The rule is `ARCHITECTURE.md § Directory Structure`, location rule 9, and `rmp web` applies the same rule to its roadmap index (`WEB.md § Roadmap Index Page`).
+**Every roadmap a command can select is listed, whatever its name.** An immediate subdirectory of `~/.roadmaps/` is listed when its name is not a form `§ Existing Roadmap Name Resolution` refuses — empty, holding `/`, `\` or NUL, `.` or `..`, beginning with `.`, holding a control character, or not valid UTF-8 — and it holds a `project.db` that is not a directory. The creation rule of `§ Roadmap Name Validation` plays no part: `kgA634`, `Q4 Planning`, `con`, and a name longer than 50 characters are each listed when their directory holds a `project.db`, under the name exactly as the listing returns it, and no directory is renamed. Every other entry is skipped silently: a top-level file, a subdirectory holding no `project.db`, and a subdirectory whose name is a refused form, whether or not it holds a `project.db`, produce no element of the array, no line on stderr, and no change to the exit code, and the command neither reads, changes, nor removes it. The order of the array is unchanged by this rule. The rule is `ARCHITECTURE.md § Directory Structure`, location rule 9, and `rmp web` applies the same rule to its roadmap index and its roadmap switcher (`WEB.md § Roadmap Index Page`).
 
 **JSON Output:** Array of objects, each with `name` (the roadmap home directory name), `path` (the absolute path to the roadmap's `project.db`), and `size` (the size of `project.db` in bytes).
 ```json
@@ -1090,9 +1148,9 @@ rmp road new <name>
 | Regex | `^[a-z0-9_-]+$` | Only lowercase letters, numbers, underscores, and hyphens |
 | Maximum length | 50 characters | Ensures filesystem compatibility. Counted in characters, not bytes |
 | Minimum length | 1 character | Name cannot be empty |
-| Reserved names | The device names the operating systems reserve, such as `con` and `nul`, and `help` | A reserved name is refused wherever a roadmap name is validated, the `-r` / `--roadmap` selector included; `§ Roadmap Name Validation` gives the reason for `help` |
+| Reserved names | The device names the operating systems reserve, such as `con` and `nul`, and `help` | A reserved name is refused by `roadmap create`; `§ Roadmap Name Validation` gives the reason for `help` |
 
-The order in which these rules are applied, and so which line a name that breaks several of them receives, is the order `§ Roadmap Name Validation` fixes.
+The order in which these rules are applied, and so which line a name that breaks several of them receives, is the order `§ Roadmap Name Validation` fixes. These are the rules of the creation rule, and they are judged whether or not a roadmap of that name exists: `rmp roadmap create kgA634` is refused with the character line even when an existing roadmap is named `kgA634`.
 
 **Error Cases:**
 
@@ -1132,7 +1190,7 @@ rmp road rm <name>
 
 **Description:** Removes a roadmap by deleting its entire home directory `~/.roadmaps/<name>/` recursively. This removes the `project.db` database, its SQLite sidecars (`project.db-wal`, `project.db-shm`), and any other per-roadmap files the directory contains.
 
-An unrecognised flag written after `<name>` is refused with exit code `2` and `Error: invalid input: unknown flag: --foo`, before the command checks whether the roadmap exists and before anything is removed (`§ Positional Arguments`). A `<name>` under which no roadmap exists, in any of the three shapes `§ Roadmap Selection (Always Required)` lists — a regular file at `~/.roadmaps/<name>` among them — is refused with exit code `4` and `Error: resource not found: roadmap "X" not found`, and nothing is removed: a file at that path is not a roadmap, and `roadmap remove` removes only a roadmap. `rmp roadmap remove help` writes the `roadmap remove` help and removes nothing, `help` being a help token in that position (`§ Roadmap Name Validation`).
+An unrecognised flag written after `<name>` is refused with exit code `2` and `Error: invalid input: unknown flag: --foo`, before the command checks whether the roadmap exists and before anything is removed (`§ Positional Arguments`). `<name>` is judged by `§ Existing Roadmap Name Resolution`, not by the creation rule: a roadmap whose name `roadmap create` would refuse, such as `kgA634`, is removed by its exact name, and a refused form is refused with that section's line and exit code `6`. A `<name>` under which no roadmap exists, in any of the three shapes `§ Roadmap Selection (Always Required)` lists — a regular file at `~/.roadmaps/<name>` among them, and a name that matches a listed roadmap only when letter case is ignored — is refused with exit code `4` and `Error: resource not found: roadmap "X" not found`, and nothing is removed: a file at that path is not a roadmap, and `roadmap remove` removes only a roadmap. `rmp roadmap remove help` writes the `roadmap remove` help and removes nothing, `help` being a help token in that position (`§ Roadmap Name Validation`).
 
 **A roadmap whose graph server is running is not removed.** While an `rmp graph serve` process runs for the roadmap, it holds the exclusive advisory lock on the roadmap's graph store, `~/.roadmaps/<name>/graph/write.lock` (`GRAPH.md § Concurrency and Recovery`). Deleting the home directory under that server would delete the store it has open and the socket it answers on, and leave a process acknowledging writes to files that no longer exist. `roadmap remove` therefore decides, before it deletes anything, whether that lock is held, and refuses the removal when it is:
 
@@ -1762,9 +1820,9 @@ roadmap come first and keep their place whether or not the roadmap or the task e
 an invocation that omits `-r` is refused with exit code `3`; an omitted `<id>`, a
 malformed `<id>`, an unrecognised flag, and an excess positional argument are refused
 with exit code `2`; and an out-of-range `<id>` is refused with exit code `6`. Each of
-them is refused by its own line. The roadmap is resolved next: a roadmap name that breaks
-`§ Roadmap Name Validation` is refused with exit code `6` and the line that section
-publishes, and a roadmap that does not exist is refused with exit code `4` and
+them is refused by its own line. The roadmap is resolved next: a roadmap name that is a
+form `§ Existing Roadmap Name Resolution` refuses is refused with exit code `6` and the
+line that section publishes, and a roadmap that does not exist is refused with exit code `4` and
 `Error: resource not found: roadmap "X"`. The task is looked up last, and a task the
 roadmap does not hold is refused with exit code `4` and
 `Error: resource not found: task N not found`. Each of these refusals changes nothing,
@@ -2305,7 +2363,7 @@ rmp task c-rm -r <name> <comment-id>
 | Invalid comment ID format | 2 | `Error: invalid input: invalid comment ID: "X" (must be a positive integer)` |
 | Missing comment ID | 2 | `Error: required parameter missing: comment ID required` |
 | Extra positional argument | 2 | `Error: invalid input: unexpected argument "X"` |
-| The roadmap name breaks a rule of `§ Roadmap Name Validation` | 6 | The line that section publishes for the first rule the name breaks |
+| The roadmap name is a form `§ Existing Roadmap Name Resolution` refuses | 6 | The line that section publishes for that form |
 | Database failure | 1 | `Error: database error: <detail>` |
 
 **Audit:** Logged as `TASK_COMMENT_DELETE` against the parent task (`entity_type = TASK`, `entity_id` = the id of the task the comment belonged to), in the same transaction as the delete.
@@ -3604,7 +3662,7 @@ rmp sprint c-rm -r <name> <comment-id>
 | Invalid comment ID format | 2 | `Error: invalid input: invalid comment ID: "X" (must be a positive integer)` |
 | Missing comment ID | 2 | `Error: required parameter missing: comment ID required` |
 | Extra positional argument | 2 | `Error: invalid input: unexpected argument "X"` |
-| The roadmap name breaks a rule of `§ Roadmap Name Validation` | 6 | The line that section publishes for the first rule the name breaks |
+| The roadmap name is a form `§ Existing Roadmap Name Resolution` refuses | 6 | The line that section publishes for that form |
 | Database failure | 1 | `Error: database error: <detail>` |
 
 **Audit:** Logged as `SPRINT_COMMENT_DELETE` against the parent sprint (`entity_type = SPRINT`, `entity_id` = the id of the sprint the comment belonged to), in the same transaction as the delete.
@@ -4008,7 +4066,7 @@ rmp stats -r <name>
 | Unrecognised flag | 2 | "Error: invalid input: unknown flag: --foo" |
 | A positional argument is supplied | 2 | "Error: invalid input: unexpected argument \"X\"" |
 | Roadmap not found | 4 | "Error: resource not found: roadmap \"X\"" |
-| The roadmap name breaks a rule of `§ Roadmap Name Validation` | 6 | The line that section publishes for the first rule the name breaks |
+| The roadmap name is a form `§ Existing Roadmap Name Resolution` refuses | 6 | The line that section publishes for that form |
 
 `stats` takes `-r` and nothing else: it declares a maximum of zero positional
 arguments and defines no flag of its own beyond the roadmap selector. A token
@@ -4022,8 +4080,8 @@ as, so the unknown-flag line is the only one of the two exit-`2` lines a
 The five conditions are checked in the order every other roadmap-scoped command
 checks them, which is not the order the table lists them in: an excess positional
 argument first, then a missing `-r`, then an unrecognised flag, and the roadmap is
-resolved last, where a name that breaks `§ Roadmap Name Validation` is refused
-with exit code 6 and a roadmap that does not exist with exit code 4. `rmp stats extra` therefore exits `2` although it names no roadmap;
+resolved last, where a name that is a form `§ Existing Roadmap Name Resolution`
+refuses is refused with exit code 6 and a roadmap that does not exist with exit code 4. `rmp stats extra` therefore exits `2` although it names no roadmap;
 `rmp stats --nosuchflag` exits `3`, because the selector is looked for before the
 remaining flags are resolved; and `rmp stats -r <a roadmap that does not exist>
 --nosuchflag` exits `2`, not `4`. The same three comparisons hold on `task list`,
@@ -4338,11 +4396,11 @@ client sends fails or succeeds inside a session and never changes them.
 | Exit Code | Cause |
 |-----------|-------|
 | 0 | The server started, served, and was stopped by `SIGINT` or `SIGTERM`. It drained, checkpointed, released the store lock, and removed its socket. |
-| 1 | The graph store could not be opened or recovered, or, found in the single-file write-ahead-log format, could not be backed up before its conversion, or its exclusive lock could not be taken within the bounded wait, which is what refuses a second server against the same roadmap (`utils.ErrGraphStore`); or the socket could not be bound, or a live server already answers on the resolved socket (`utils.ErrGraphServer`). |
+| 1 | The graph store could not be opened or recovered, or, found in an earlier on-disk format, could not be backed up before its conversion, or its exclusive lock could not be taken within the bounded wait, which is what refuses a second server against the same roadmap (`utils.ErrGraphStore`); or the socket could not be bound, or a live server already answers on the resolved socket (`utils.ErrGraphServer`). |
 | 2 | Unknown flag, or an unexpected positional argument (`utils.ErrInvalidInput`); or `--socket` supplied with an empty value (`utils.ErrRequired`). |
 | 3 | No roadmap selected and none provided via `-r` (`utils.ErrNoRoadmap`). |
 | 4 | Selected roadmap does not exist (`utils.ErrNotFound`). |
-| 6 | The roadmap name given to `-r` / `--roadmap` breaks a rule of `§ Roadmap Name Validation` (`utils.ErrValidation`). |
+| 6 | The roadmap name given to `-r` / `--roadmap` is a form `§ Existing Roadmap Name Resolution` refuses (`utils.ErrValidation`). |
 
 The canonical exit-code catalogue is in `ARCHITECTURE.md § Exit Codes`, and
 `ARCHITECTURE.md § Exit Codes of the Graph Server and Client` states why a
@@ -4371,15 +4429,20 @@ server already owns is refused by the socket probe instead.
 `GRAPH.md § Server Startup` fixes the order in which the two checks run and why
 that order is the one that keeps the incumbent's socket safe.
 
-**A store in the earlier on-disk format is backed up before it is converted.**
-When the roadmap's graph store still keeps its write-ahead log in the single-file
-format, the server copies the store to `~/.roadmaps/<name>/graph-backup-<T>/`,
-`<T>` being the UTC instant of the copy in the form `YYYYMMDDTHHMMSSZ`, before it
-opens the store, and the engine converts the store one way during that open.
+**A store in an earlier on-disk format is backed up before it is converted.**
+When the roadmap's graph store is still in an earlier on-disk format — the
+single-file write-ahead-log format, or the earlier relationship-property format —
+the server copies the store to `~/.roadmaps/<name>/graph-backup-<T>/`, `<T>` being
+the UTC instant of the copy in the form `YYYYMMDDTHHMMSSZ`, before it opens the
+store, and the engine converts the store one way during that open, folding its
+history before the open returns.
 Once the conversion has succeeded and the store is open, the server removes that
 backup and reports the removal on stderr; a failure to remove it is reported and
 does not stop the server. A build pinned to an earlier engine cannot open the
-converted store, and after a successful conversion there is no way back to one.
+converted store, and after a successful conversion there is no way back to one;
+such a build reports the refusal with the open-or-recovery line below, whose
+detail can name a corrupt write-ahead-log control file although nothing is
+damaged.
 When the conversion or the open fails, the backup is kept, its path is reported,
 and restoring it by hand is the way back, losing every write made after the copy.
 `GRAPH.md § Graph Store Format Migration` is canonical for the detection, the
@@ -4396,7 +4459,7 @@ several servers, one per roadmap, each on its own socket.
 |----------|-----------|---------------|
 | Roadmap not specified | 3 | "Error: no roadmap selected: use -r <name> or --roadmap <name>" |
 | Roadmap not found | 4 | "Error: resource not found: roadmap \"X\" not found" |
-| The roadmap name breaks a rule of `§ Roadmap Name Validation` | 6 | The line that section publishes for the first rule the name breaks |
+| The roadmap name is a form `§ Existing Roadmap Name Resolution` refuses | 6 | The line that section publishes for that form |
 | Unknown flag | 2 | "Error: invalid input: unknown flag: --foo" |
 | Unexpected positional argument | 2 | "Error: invalid input: unexpected argument \"X\"" |
 | `--socket` supplied with an empty value | 2 | "Error: required parameter missing: --<flag>" |
@@ -4406,7 +4469,7 @@ several servers, one per roadmap, each on its own socket.
 | Socket could not be bound | 1 | The bind line of `§ Graph Server Socket Error Lines` |
 | Graph store open/recovery failure | 1 | "Error: graph store error: graph store unavailable: <detail>" |
 | The recovery returned no error but did not replay the log cleanly; the write-ahead log was left unchanged and the store was not served (`GRAPH.md § Concurrency and Recovery`) | 1 | "Error: graph store error: graph store recovery was not clean; the write-ahead log was left unchanged and the store was not served: <detail>" |
-| The store is in the single-file write-ahead-log format and its backup could not be completed; the store was neither opened nor converted (`GRAPH.md § Graph Store Format Migration`, rule 7) | 1 | "Error: graph store error: graph store backup failed; the store was not migrated: <detail>" |
+| The store is in an earlier on-disk format and its backup could not be completed; the store was neither opened nor converted (`GRAPH.md § Graph Store Format Migration`, rule 7) | 1 | "Error: graph store error: graph store backup failed; the store was not migrated: <detail>" |
 | While serving, a statement is refused with the engine's fail-stop error; the server shut down without a shutdown checkpoint (`GRAPH.md § Server Diagnostics on Stderr`) | 1 | "Error: graph server error: the graph engine fail-stopped and refuses every statement; the server has shut down. Restart rmp graph serve to rebuild the indexes from the store." |
 
 ### Client Options
@@ -4483,12 +4546,12 @@ This section does not restate them.
 | Exit Code | Cause |
 |-----------|-------|
 | 0 | The statement was sent to a server, ran, and its result was written to stdout. |
-| 1 | No server is listening for the roadmap; or a server could not be reached through the socket; or the connection was lost, or went unanswered, after the statement was sent; or a value the server returned could not be mapped onto the published result shape (`utils.ErrGraphServer`, see `DATA_FORMATS.md § Graph Client Result`, rule 3). Or the statement failed to parse or execute in the engine, or wrote a field the engine refused as too long for its durable format, or exhausted the 5-second statement time budget, or every attempt of the retry policy lost a serialisation conflict (`utils.ErrGraphEngine`). |
+| 1 | No server is listening for the roadmap; or a server could not be reached through the socket; or the connection was lost, or went unanswered, after the statement was sent; or a value the server returned could not be mapped onto the published result shape (`utils.ErrGraphServer`, see `DATA_FORMATS.md § Graph Client Result`, rule 3). Or the statement failed to parse or execute in the engine, or wrote a field the engine refused as too long for its durable format, or exhausted the 5-second statement time budget, or every attempt of the retry policy lost a serialisation conflict, or every attempt of the retry policy met a revoked snapshot, or committed in batches and stopped before completing, leaving the batches committed before the failure committed, or returned a result larger than the 256 MiB received result ceiling, so nothing was printed, or returned a single row larger than the client accepts in one message, so nothing was printed (`utils.ErrGraphEngine`). |
 | 2 | No statement supplied: `--query` absent and standard input empty, whitespace only, or a terminal; or `--query` present with an empty, whitespace-only, or absent value; or `--socket` supplied with an empty value (`utils.ErrRequired`). |
 | 2 | A positional argument was supplied. `graph client` accepts none: a bare Cypher statement on the command line, or any other token that is neither a flag nor a flag's value, is refused (`utils.ErrInvalidInput`). See `GRAPH.md § No Positional Query: A Stray Token Is Refused`. |
 | 3 | No roadmap selected and none provided via `-r` (`utils.ErrNoRoadmap`). |
 | 4 | Selected roadmap does not exist (`utils.ErrNotFound`). |
-| 6 | The roadmap name given to `-r` / `--roadmap` breaks a rule of `§ Roadmap Name Validation` (`utils.ErrValidation`). |
+| 6 | The roadmap name given to `-r` / `--roadmap` is a form `§ Existing Roadmap Name Resolution` refuses (`utils.ErrValidation`). |
 | 6 | The statement is longer than the maximum query length of 1 MiB (1048576 bytes), whether it arrived through `--query` or through standard input (`utils.ErrValidation`). |
 
 The canonical exit-code catalogue is in `ARCHITECTURE.md § Exit Codes`, and
@@ -4528,6 +4591,18 @@ the statement again, and to spread concurrent writes across distinct nodes, whic
 is what removes the collisions rather than moving the point at which they start
 (`GRAPH.md § Concurrency Inside the Server`, rule 8).
 
+**A revoked snapshot is retried too, and its exhaustion has a line of its own.**
+A read-only statement that concurrent writes outpace can have its snapshot
+revoked by the server, which reports that under the same failure code as a lost
+conflict. The client re-sends it under the same retry policy, because it wrote
+nothing and a retry takes a fresh snapshot, and tells the two conditions apart by
+the message the server forwards
+(`GRAPH.md § Concurrency Inside the Server`, rules 3 and 4). When every attempt
+meets a revoked snapshot, the client writes the revoked-snapshot line
+`§ Client Error Cases` publishes, not the conflict line: spreading writes is no
+remedy for a statement that wrote nothing. The remedy that line names is to run
+the statement again, to narrow the read, or to run it when writes are quieter.
+
 **The statement runs under a 5-second time budget.** The server is the end that
 enforces it, and the client keeps a later deadline of its own purely as a backstop
 against a server that answers nothing, so that a statement which committed just
@@ -4537,13 +4612,25 @@ the budget genuinely cut fails with exit code 1 and the budget line
 `GRAPH.md § Server Resolution`, rule 7, is canonical for the two deadlines and for
 why they differ.
 
+**The result is received in batches of 1000 rows, and at most 256 MiB of it.**
+The client pulls the result from the server a batch at a time and counts the
+bytes of the records it receives. A result that exceeds 256 MiB is not printed
+in part: the client stops receiving it, writes nothing to stdout, and fails with
+exit code 1 and the ceiling line `§ Client Error Cases` publishes. The remedy is
+to bound the result — add a `LIMIT`, or narrow the `RETURN` to fewer or smaller
+values. A statement that writes and returns rows is bound by the ceiling too, and
+its changes are already committed when the ceiling is reached, which the line
+says. The ceiling is fixed and no flag changes it.
+`GRAPH.md § Received Result Ceiling` is canonical for what is counted and for
+how the reception ends.
+
 ### Client Error Cases
 
 | Scenario | Exit Code | stderr Output |
 |----------|-----------|---------------|
 | Roadmap not specified | 3 | "Error: no roadmap selected: use -r <name> or --roadmap <name>" |
 | Roadmap not found | 4 | "Error: resource not found: roadmap \"X\" not found" |
-| The roadmap name breaks a rule of `§ Roadmap Name Validation` | 6 | The line that section publishes for the first rule the name breaks |
+| The roadmap name is a form `§ Existing Roadmap Name Resolution` refuses | 6 | The line that section publishes for that form |
 | No statement supplied | 2 | "Error: required parameter missing: no query supplied" |
 | The statement was to come from standard input and the read of it failed | 1 | "Error: I/O error: reading query from stdin: <detail>" |
 | `--socket` supplied with an empty value | 2 | "Error: required parameter missing: --<flag>" |
@@ -4558,6 +4645,11 @@ why they differ.
 | The engine refuses a field the statement writes as too long for its durable format: see the note below | 1 | "Error: graph engine error: graph field too long; nothing was written. Shorten the field the engine names: <engine diagnostic>" |
 | Statement cancelled for exhausting the 5-second statement time budget | 1 | "Error: graph engine error: graph query exceeded the 5s statement time budget; nothing was written. Narrow the statement — add a label, an indexed property filter, or a LIMIT — or split it into smaller statements." |
 | Every attempt of the retry policy lost a serialisation conflict | 1 | "Error: graph engine error: graph write conflict: another writer committed first on every attempt within the 2.5s retry budget; nothing was written. The statement is valid — run it again, and spread concurrent writes across distinct nodes." |
+| Every attempt of the retry policy met a revoked snapshot: concurrent writes outpaced the read-only statement | 1 | "Error: graph engine error: graph read snapshot revoked: concurrent writes outpaced the read and its snapshot was revoked on every attempt within the 2.5s retry budget; nothing was written. The statement is valid — run it again, narrow the read, or run it when writes are quieter." |
+| A statement that commits in batches (`CALL { ... } IN TRANSACTIONS`) stopped before completing, and the engine's diagnostic states how many batches remain committed | 1 | "Error: graph engine error: graph batched write stopped before completing and was not retried; N batch(es) committed before the failure remain committed. Read the graph back before running the statement again: <engine diagnostic>" |
+| A statement that commits in batches stopped before completing, and the engine's diagnostic does not state how many batches remain committed | 1 | "Error: graph engine error: graph batched write stopped before completing and was not retried; some batches may have been committed before the failure, and their number is unknown. Read the graph back before running the statement again: <engine diagnostic>" |
+| The result the statement returns exceeds the 256 MiB received result ceiling, so the client stops receiving it | 1 | "Error: graph engine error: graph result exceeded the 256 MiB received result ceiling; nothing was printed, and any change the statement made was committed. Add a LIMIT, or narrow the RETURN to fewer or smaller values." |
+| A single message of the statement's answer, in practice one row of its result, exceeds the protocol library's limit on one message or its decoder's budget for one message, so the client closes the connection | 1 | "Error: graph engine error: graph result has a single row larger than the client accepts in one message; nothing was printed, and any change the statement made was committed. Narrow the RETURN to fewer or smaller values: <protocol diagnostic>" |
 
 The parse/execution row carries the engine's own diagnostic after
 `graph query failed: `. The part `rmp` fixes is everything up to and including
@@ -4585,20 +4677,80 @@ nothing else.** Every statement crosses a server, and the pinned engine's server
 gives this refusal a code of its own — one for an over-long label, relationship
 type or property key, and one for any other field a durable format cannot
 carry — and forwards the engine's diagnostic unchanged. `rmp` selects this line
-by those two codes, as it selects the budget and the conflict lines by theirs,
-and never by the diagnostic's text. An earlier pinned engine gave the refusal the
+by those two codes, as it selects the budget line by its code, and never by the
+diagnostic's text. The conflict and revoked-snapshot lines are the one exception:
+the server gives both conditions one code, so the client selects between them by
+whether the forwarded message contains `mvcc: serialization conflict`
+(`GRAPH.md § Concurrency Inside the Server`, rule 4). An earlier pinned engine gave the refusal the
 code it gave every other refused argument, so against that engine — and against a
 store restored for it — the condition arrives through the parse/execution row
 above instead; the sentinel, `utils.ErrGraphEngine`, and the exit code, 1, are
 the same either way. `GRAPH.md § Field Length Limits`, rules 3 and 13, is
 canonical for the two codes and for why no wider match is allowed.
 
+**The two batched-statement lines are hybrid lines, reached by one code.** The
+part `rmp` fixes is everything up to and including
+`Read the graph back before running the statement again: `, and the engine's
+diagnostic ends the line, because for most causes it is a generic message whose
+only content is the server session to look up in the server's diagnostics. Both
+lines are selected by the failure code the engine's server gives a batched
+statement that stopped, and by nothing else. Which of the two is written depends
+only on whether that diagnostic states the number of batches that remain
+committed: the engine's server forwards that statement for some causes, a lost
+serialisation conflict among them, and replaces it with the generic message for
+the others. `N` is that number, read from the diagnostic; where the diagnostic
+does not state it, the second line is written, so the first line never carries a
+number the engine did not report. A statement that commits in batches meets
+neither the budget line, the conflict line nor the field-length line: each of
+those conditions, met inside a batch, arrives under the batched code.
+`GRAPH.md § Error Handling and Exit Codes`, rule 13, is canonical for the
+behaviour.
+
+**The ceiling row is `rmp`'s own text from end to end, and it is one of the two
+failure lines that speak of what was printed rather than of what was written; the
+single-row line below is the other.** No engine
+produced the failure: the client stopped receiving the result once its records
+exceeded 256 MiB, so there is no engine diagnostic to carry, and the line is
+compared in full. Its figure is rendered from the one declaration the client
+reads. "Nothing was printed" is true of every statement the line is written for:
+stdout holds zero bytes, and no notification diagnostic precedes the line. The
+line does not say that nothing was written, because it cannot: a statement that
+writes is committed whole before its first row is returned, so by the time its
+rows reach the ceiling its changes are durable, and "any change the statement
+made was committed" is what the line says instead. A read made no change, and
+the clause claims none for it. The remedy the line names bounds the result, which
+is the only thing that clears the failure: the same statement over the same graph
+returns the same result. `GRAPH.md § Received Result Ceiling` is canonical for
+the behaviour, and `GRAPH.md § Error Handling and Exit Codes`, rule 14, for the
+sentinel.
+
+**The single-row row is a hybrid line, and it is not the lost-connection line.**
+The part `rmp` fixes is everything up to and including
+`Narrow the RETURN to fewer or smaller values: `, and the protocol library's
+error text ends the line, because that text states which of the library's two
+per-message limits was met — the chunk reader's limit on one message or the
+decoder's budget for one message — and by how much. The line is selected by
+matching the library's error against the two sentinels of those limits, and never
+by its text. The client closed the connection itself, so the lost-connection line
+of `§ Graph Server Socket Error Lines`, which says that the outcome is unknown,
+would be false: the statement ran, and any change it made was committed before
+its first row was returned, which is what this line says, together with the fact
+that nothing was printed. The statement is not retried. The remedy names no
+`LIMIT`, because one row is at fault and a `LIMIT` bounds the number of rows, and
+the ceiling row's figure does not apply, because the result was stopped on one
+message and not on the bytes received. No flag raises either limit.
+`GRAPH.md § Received Result Ceiling`, rule 4, is canonical for the behaviour, and
+`GRAPH.md § Error Handling and Exit Codes`, rule 15, for the sentinel.
+
 **"Nothing was written" speaks of the graph's content.** The budget line, the
-conflict line and the field-length line each say that nothing was written, which
+conflict line, the revoked-snapshot line and the field-length line each say that
+nothing was written, which
 is what the engine's transaction guarantees: a failed statement leaves every node,
 relationship, property, label, index and constraint as it found them, including
 one that had created a relationship between two nodes already joined in the same
-direction. What a failed or cut statement that had created nodes can leave behind
+direction. A statement that commits in batches is the exception, and it is
+reported by neither of those lines: its committed batches remain after its
+failure, which is what the two batched-statement lines say. What a failed or cut statement that had created nodes can leave behind
 is the engine's reservations of node identifiers in the write-ahead log, which
 change none of those. `GRAPH.md § Error Handling and Exit Codes`, rule 9, is
 canonical for both.

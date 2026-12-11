@@ -30,6 +30,8 @@
 // list. Adding a constant below without adding it there is caught.
 package commands
 
+import "github.com/FlavioCFOliveira/Groadmap/internal/utils"
+
 // ec builds one ExitCodeEntry. Conditions are supplied variadically so a
 // registry entry reads as `ec(6, "…", "…")` rather than as a nested
 // struct literal.
@@ -55,11 +57,11 @@ const (
 	// subcommand that takes -r.
 	condRoadmapNotFound = "The roadmap named by -r/--roadmap does not exist."
 	// condInvalidRoadmapName is one of exit code 6's conditions on every
-	// subcommand that takes -r: the name is judged by the roadmap name rules
-	// at the step at which the subcommand resolves its roadmap, and a name
-	// that breaks one is refused with that rule's line instead of the
-	// not-found line (SPEC/COMMANDS.md § Roadmap Name Validation).
-	condInvalidRoadmapName = "The name given to -r/--roadmap breaks a roadmap name rule; the line of the first rule it breaks is printed."
+	// subcommand that takes -r: the name is judged by the open rule at the
+	// step at which the subcommand resolves its roadmap, and a refused form is
+	// refused with that form's line instead of the not-found line
+	// (SPEC/COMMANDS.md § Existing Roadmap Name Resolution).
+	condInvalidRoadmapName = "The name given to -r/--roadmap is empty (\"Roadmap name is required\" is printed), or is . or .., begins with ., or holds /, \\, NUL, a control character, or invalid UTF-8 (\"" + utils.RoadmapNameRefusedFormMessage + "\" is printed)."
 )
 
 // withRoadmapNameCondition adds condInvalidRoadmapName to exit code 6 of every
@@ -67,7 +69,7 @@ const (
 // condNoRoadmap. It is applied once, to the whole registry, because the
 // condition is produced by the shared roadmap-resolution step and is the same
 // on every one of them, including a subcommand that has no other cause of exit
-// code 6 (SPEC/COMMANDS.md § Roadmap Name Validation). An exit code 6 entry is
+// code 6 (SPEC/COMMANDS.md § Existing Roadmap Name Resolution). An exit code 6 entry is
 // created in its ascending place when the subcommand declares none.
 func withRoadmapNameCondition(reg *Registry) *Registry {
 	for i := range reg.Commands {

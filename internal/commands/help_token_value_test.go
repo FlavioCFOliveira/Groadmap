@@ -3,6 +3,8 @@ package commands
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/FlavioCFOliveira/Groadmap/internal/utils"
@@ -105,8 +107,9 @@ func TestHasHelpFlag_OnlyInATokenPosition(t *testing.T) {
 
 // TestHelpTokenAsAFlagValue_IsThatFlagsValue drives the outcomes SPEC/HELP.md
 // § Help tokens fixes through the dispatcher: the value `help` creates a task and
-// a sprint, and as the selector's value it is refused as a reserved roadmap name
-// on a family subcommand and on the leaf command `stats`.
+// a sprint, and as the selector's value it names the roadmap called help, on a
+// family subcommand and on the leaf command `stats`: not found while none exists,
+// and selected once one does.
 func TestHelpTokenAsAFlagValue_IsThatFlagsValue(t *testing.T) {
 	f, cleanup := newArityFixture(t, "help-value-roadmap")
 	defer cleanup()
@@ -159,25 +162,52 @@ func TestHelpTokenAsAFlagValue_IsThatFlagsValue(t *testing.T) {
 		t.Errorf("sprint create -d help stored the description %v, want help", got["description"])
 	}
 
-	const reserved = `Error: validation error: "help": roadmap name is a reserved system name`
-	for _, invocation := range []struct {
-		family string
-		args   []string
+	// The selector refuses no reserved name (SPEC/HELP.md § Help tokens;
+	// SPEC/COMMANDS.md § Existing Roadmap Name Resolution): with no roadmap named
+	// help, `-r help` is a roadmap that does not exist, exit 4.
+	selectorCases := []struct {
+		family   string
+		args     []string
+		notFound string
 	}{
-		{"task", []string{"list", "-r", "help"}},
-		{"stats", []string{"-r", "help"}},
-	} {
+		{"task", []string{"list", "-r", "help"}, `Error: resource not found: roadmap "help"`},
+		{"stats", []string{"-r", "help"}, `Error: resource not found: roadmap "help"`},
+	}
+	for _, invocation := range selectorCases {
 		out, err := dispatchInvocation(t, invocation.family, invocation.args...)
-		if !errors.Is(err, utils.ErrValidation) {
-			t.Errorf("%s %q: error = %v, want the reserved-name refusal (exit 6); stdout=%.120q",
+		if !errors.Is(err, utils.ErrNotFound) || errors.Is(err, utils.ErrValidation) {
+			t.Errorf("%s %q: error = %v, want the roadmap-not-found refusal (exit 4); stdout=%.120q",
 				invocation.family, invocation.args, err, out)
 			continue
 		}
-		if errorLine(err) != reserved {
-			t.Errorf("%s %q: line = %q, want %q", invocation.family, invocation.args, errorLine(err), reserved)
+		if errorLine(err) != invocation.notFound {
+			t.Errorf("%s %q: line = %q, want %q", invocation.family, invocation.args, errorLine(err), invocation.notFound)
 		}
 		if out != "" {
 			t.Errorf("%s %q: a refused invocation wrote to stdout: %.120q", invocation.family, invocation.args, out)
+		}
+	}
+
+	// A roadmap directory named help, made outside the CLI, is selected by it.
+	if _, err := dispatchInvocation(t, "roadmap", "create", "help-value-source"); err != nil {
+		t.Fatalf("roadmap create: %v", err)
+	}
+	dataDir, err := utils.GetDataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dataDir, "help-value-source"), filepath.Join(dataDir, "help")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Join(dataDir, "help")) }) //nolint:errcheck // best-effort cleanup of the planted roadmap
+	for _, invocation := range selectorCases {
+		out, err := dispatchInvocation(t, invocation.family, invocation.args...)
+		if err != nil {
+			t.Errorf("%s %q with a roadmap named help: error = %v, want success", invocation.family, invocation.args, err)
+			continue
+		}
+		if !json.Valid([]byte(out)) {
+			t.Errorf("%s %q: stdout is not JSON: %.120q", invocation.family, invocation.args, out)
 		}
 	}
 }

@@ -467,6 +467,46 @@ func TestSkillsCheck_Structure(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+// No repository file — SPEC/SKILLS.md § Location and Identity item 4.
+// ---------------------------------------------------------------------------
+
+func TestSkillsCheck_RepositoryReferenceFails(t *testing.T) {
+	for _, tc := range [...]struct {
+		name, file, text, want string
+	}{
+		{"SPEC citation in prose", "knowledge-authority/references/cypher.md",
+			"This is an engine limitation, documented in `SPEC/GRAPH.md` § Concurrency and Recovery.\n",
+			"SPEC/GRAPH.md"},
+		{"bare SPEC directory", "roadmap-manager/SKILL.md", "\nSee SPEC/ for the rules.\n", "SPEC/"},
+		{"DOCS page", "roadmap-manager/PDS.md", "Read DOCS/commands/task.md first.\n", "DOCS/commands/task.md"},
+		{"binary source", "knowledge-authority/SKILL.md", "\nThe version lives in cmd/rmp/main.go.\n", "cmd/rmp/main.go"},
+		{"binary source at a sentence end", "roadmap-manager/SKILL.md", "\nBuilt from cmd/rmp.\n", "cmd/rmp"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := writeSkillFixture(t)
+			path := filepath.Join(dir, filepath.FromSlash(tc.file))
+			if _, err := os.Stat(path); err == nil {
+				appendSkillFixture(t, path, tc.text)
+			} else {
+				writeSkillFile(t, path, tc.text)
+			}
+			requireSkillViolation(t, checkFixture(dir), "Location and Identity item 4", strconv.Quote(tc.want), tc.file+":")
+		})
+	}
+}
+
+func TestSkillsCheck_IllustrativePathsAreNotRepositoryReferences(t *testing.T) {
+	dir := writeSkillFixture(t)
+	appendSkillFixture(t, filepath.Join(dir, "knowledge-authority", "SKILL.md"),
+		"\nf.file='cmd/worker/process.go', pkg = example.com/acme/worker/internal/metrics,\n"+
+			"a module example.com/x/SPEC/y, a MYSPEC/ folder, cmd/rmpd/main.go, cmd/rmp.go,\n"+
+			"the project's CLAUDE.md, `~/.roadmaps/<name>/` and the SPEC label.\n")
+	if msgs := checkFixture(dir); len(msgs) != 0 {
+		t.Fatalf("illustrative paths must not be reported; got:\n%s", strings.Join(msgs, "\n"))
+	}
+}
+
+// ---------------------------------------------------------------------------
 // Recognition — SPEC/SKILLS.md § Invocation.
 // ---------------------------------------------------------------------------
 

@@ -239,16 +239,28 @@ _TAG_SUCCESS = 0x70
 _TAG_FAILURE = 0x7F
 
 # bolt/server/errors.go maps a first-updater-wins MVCC collision onto this
-# code, and internal/graphclient/statement.go matches exactly it. Nothing else
-# in the product is retried.
+# code, and a snapshot revoked under the engine's MVCC retention budget onto
+# the same code; internal/graphclient/statement.go retries exactly it, and
+# tells the two conditions apart by the message (GRAPH.md "Concurrency Inside
+# the Server", rules 3 and 4). Nothing else in the product is retried.
 _CONFLICT_CODE = "Neo.TransientError.Transaction.Outdated"
 
-# The engine's own diagnostic for the collision. It is deliberately NOT
-# asserted anywhere: the whole point of the published line is that `rmp`
-# stopped making the caller read this text to find out what happened.
+# The engine's own diagnostic for the collision, as captured from the real
+# engine: internal/graphserve's
+# TestServer_TheOutdatedSplitIsPinnedAgainstTheRealEngine re-captures it on
+# every run and fails if the engine sends anything else, so this listener
+# answers with what the engine sends (criterion 108). The client selects the
+# conflict line by the substring `mvcc: serialization conflict` in it.
 _CONFLICT_MESSAGE = (
-    "mvcc: serialization conflict in node properties: another transaction "
-    "committed first"
+    REPO_ROOT / "internal" / "graphclient" / "testdata" / "engine_conflict_message.txt"
+).read_text(encoding="utf-8").rstrip("\n")
+
+# The generic message the engine's server forwards for a snapshot it revoked
+# (bolt/server/session.go, sanitiseErr): it names a server session and nothing
+# else, and it does not contain the conflict's text.
+_REVOKED_MESSAGE = (
+    "An internal error occurred. See server logs for details "
+    "(session: 7c1e0a94b2d35f68)."
 )
 
 # A Unix domain socket path is bounded by sun_path. The derived path here is
@@ -350,7 +362,8 @@ class ConflictingBoltServer:
     """
 
     def __init__(self, socket_path, failure_code=_CONFLICT_CODE,
-                 failure_message=_CONFLICT_MESSAGE, on_run="fail"):
+                 failure_message=_CONFLICT_MESSAGE, on_run="fail",
+                 message_for_run=None):
         self.socket_path = socket_path
         # What the listener does with a RUN. "fail" answers the failure below;
         # "close" drops the connection without answering, which is a
@@ -367,6 +380,11 @@ class ConflictingBoltServer:
         # is what makes the contrast between the two published lines drivable
         # end to end rather than merely arguable.
         self._failure = _failure_message(failure_code, failure_message)
+        # When given, message_for_run(n) is the message answered to the RUN
+        # numbered n (one-based), under the same code, so one listener can
+        # answer a run whose attempts meet different conditions.
+        self._failure_code = failure_code
+        self._message_for_run = message_for_run
         self.runs = 0
         self.connections = 0
         self._lock = threading.Lock()
@@ -443,11 +461,16 @@ class ConflictingBoltServer:
                 if tag == _TAG_RUN:
                     with self._lock:
                         self.runs += 1
+                        run = self.runs
                     if self._on_run == "close":
                         return
                     if self._on_run == "silent":
                         self._stop.wait(30)
                         return
+                    if self._message_for_run is not None:
+                        conn.sendall(_failure_message(
+                            self._failure_code, self._message_for_run(run)))
+                        continue
                     conn.sendall(self._failure)
                     continue
                 if tag in (_TAG_HELLO, _TAG_LOGON):
@@ -463,6 +486,303 @@ class ConflictingBoltServer:
                 conn.close()
             except OSError:
                 pass
+
+
+# ---------------------------------------------------------------------------
+# The streaming listener: a result pulled in batches, and the received result
+# ceiling (GRAPH.md "Received Result Ceiling")
+#
+# It completes the session as ConflictingBoltServer does, answers RUN with one
+# column, and answers each PULL with what `on_pull(k, n)` returns for the PULL
+# numbered k (one-based) carrying n: an iterable of already-framed messages. It
+# records every message the client sends -- the tag, and for a PULL its n -- and
+# whether the client closed the connection, so the PULL count of criterion 113
+# and the silence after the last PULL of criterion 114 are observed rather than
+# inferred.
+# ---------------------------------------------------------------------------
+
+_TAG_PULL = 0x3F
+_TAG_RECORD = 0x71
+
+# GRAPH.md "Received Result Ceiling", rule 2: 268,435,456 bytes.
+_RECEIVED_RESULT_CEILING = 268435456
+
+_CEILING_LINE = (
+    "Error: graph engine error: graph result exceeded the 256 MiB received result "
+    "ceiling; nothing was printed, and any change the statement made was committed. "
+    "Add a LIMIT, or narrow the RETURN to fewer or smaller values."
+)
+
+_BUDGET_LINE = (
+    "Error: graph engine error: graph query exceeded the 5s statement time budget; "
+    "nothing was written. Narrow the statement \u2014 add a label, an indexed "
+    "property filter, or a LIMIT \u2014 or split it into smaller statements."
+)
+
+# The engine's code for a statement its own deadline cut
+# (internal/graphclient/statement.go, timeoutCode).
+_TIMEOUT_CODE = "Neo.ClientError.Transaction.TransactionTimedOut"
+
+
+def _chunked_fast(message):
+    """Bolt framing for a large message, built with one join rather than by
+    repeated slicing."""
+    view = memoryview(message)
+    parts = []
+    for start in range(0, len(message), 0xFFFF):
+        chunk = view[start:start + 0xFFFF]
+        parts.append(len(chunk).to_bytes(2, "big"))
+        parts.append(bytes(chunk))
+    parts.append(b"\x00\x00")
+    return b"".join(parts)
+
+
+def _record_of_length(length, prefix):
+    """A one-column RECORD whose reassembled message is exactly `length`
+    bytes: TinyStruct of one field (0xB1), the RECORD signature, a one-element
+    TinyList (0x91) and a STRING32 (0xD2 and a four-byte length) of `prefix`
+    padded with 'k' -- eight bytes of structure around the string."""
+    size = length - 8
+    assert size > 0xFFFF and len(prefix) <= size, (length, prefix)
+    payload = (prefix + "k" * (size - len(prefix))).encode("ascii")
+    message = (bytes([0xB1, _TAG_RECORD, 0x91, 0xD2]) + size.to_bytes(4, "big") + payload)
+    assert len(message) == length
+    return message
+
+
+def _small_record(text):
+    """A one-column RECORD of a short string."""
+    return _chunked(bytes([0xB1, _TAG_RECORD, 0x91]) + _pack_string(text))
+
+
+def _pull_success(has_more):
+    """The SUCCESS that ends a batch: {has_more: <bool>}."""
+    return _chunked(_bolt_message(_TAG_SUCCESS, [
+        bytes([0xA1]) + _pack_string("has_more") + (b"\xc3" if has_more else b"\xc2"),
+    ]))
+
+
+_RUN_SUCCESS = _chunked(_bolt_message(_TAG_SUCCESS, [
+    bytes([0xA1]) + _pack_string("fields") + bytes([0x91]) + _pack_string("s.key"),
+]))
+
+
+def _unpack_int(data, pos):
+    """One PackStream integer at data[pos]: (value, next position)."""
+    marker = data[pos]
+    if marker < 0x80:
+        return marker, pos + 1
+    if marker >= 0xF0:
+        return marker - 0x100, pos + 1
+    width = {0xC8: 1, 0xC9: 2, 0xCA: 4, 0xCB: 8}[marker]
+    raw = data[pos + 1:pos + 1 + width]
+    return int.from_bytes(raw, "big", signed=True), pos + 1 + width
+
+
+def _pull_n(payload):
+    """The n of a PULL: B1 3F, then a TinyMap of TinyString keys to integers."""
+    assert payload[0] == 0xB1 and payload[1] == _TAG_PULL, payload[:2]
+    pairs = payload[2] & 0x0F
+    pos = 3
+    found = None
+    for _ in range(pairs):
+        key_len = payload[pos] & 0x0F
+        key = payload[pos + 1:pos + 1 + key_len].decode("ascii")
+        value, pos = _unpack_int(payload, pos + 1 + key_len)
+        if key == "n":
+            found = value
+    return found
+
+
+class StreamingBoltServer:
+    """A Unix-socket listener that answers a statement's PULLs with the
+    messages `on_pull(k, n)` yields, and records what the client sends."""
+
+    def __init__(self, socket_path, on_pull):
+        self.socket_path = socket_path
+        self._on_pull = on_pull
+        self.runs = 0
+        self.messages = []  # (tag, pull n or None), in arrival order
+        self.closed_by_client = threading.Event()
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._listener = None
+        self._thread = None
+
+    def __enter__(self):
+        self._listener = socketlib.socket(socketlib.AF_UNIX, socketlib.SOCK_STREAM)
+        self._listener.bind(self.socket_path)
+        os.chmod(self.socket_path, 0o600)
+        self._listener.listen(16)
+        self._listener.settimeout(0.2)
+        self._thread = threading.Thread(target=self._accept_loop, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_exc):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=15)
+        if self._listener is not None:
+            self._listener.close()
+        try:
+            os.unlink(self.socket_path)
+        except FileNotFoundError:
+            pass
+        return False
+
+    def _accept_loop(self):
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._listener.accept()
+            except socketlib.timeout:
+                continue
+            except OSError:
+                return
+            threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
+
+    def _record(self, tag, n=None):
+        with self._lock:
+            self.messages.append((tag, n))
+
+    def pulls(self):
+        with self._lock:
+            return [n for tag, n in self.messages if tag == _TAG_PULL]
+
+    def after_last_pull(self):
+        with self._lock:
+            last = max(i for i, (tag, _) in enumerate(self.messages) if tag == _TAG_PULL)
+            return [tag for tag, _ in self.messages[last + 1:]]
+
+    def _serve(self, conn):
+        statement = False
+        try:
+            conn.settimeout(20)
+            offer = _recv_exactly(conn, 20)
+            if offer[:4] != _BOLT_MAGIC:
+                return
+            conn.sendall(_BOLT_VERSION_ANSWER)
+            pull_count = 0
+            while True:
+                try:
+                    payload = _recv_bolt_message(conn)
+                except (EOFError, ConnectionResetError):
+                    # A client that closes with a message of ours still unread
+                    # -- the SUCCESS behind a row it refused to decode -- resets
+                    # the connection rather than ending it cleanly; both are the
+                    # client having closed it.
+                    if statement:
+                        self.closed_by_client.set()
+                    return
+                if len(payload) < 2:
+                    return
+                tag = payload[1]
+                if tag == _TAG_PULL:
+                    n = _pull_n(payload)
+                    self._record(tag, n)
+                    pull_count += 1
+                    try:
+                        for framed in self._on_pull(pull_count, n):
+                            conn.sendall(framed)
+                    except OSError:
+                        # The client closed the connection while records were
+                        # still being written. Whatever it sent before closing
+                        # is still read, so a message sent after the last PULL
+                        # is observed.
+                        self._drain(conn)
+                        return
+                    continue
+                self._record(tag)
+                if tag == _TAG_RUN:
+                    statement = True
+                    with self._lock:
+                        self.runs += 1
+                    conn.sendall(_RUN_SUCCESS)
+                    continue
+                if tag == _TAG_GOODBYE:
+                    return
+                conn.sendall(_SUCCESS_MESSAGE)
+        except OSError:
+            return
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def _drain(self, conn):
+        try:
+            while True:
+                payload = _recv_bolt_message(conn)
+                if len(payload) >= 2:
+                    self._record(payload[1])
+        except (EOFError, OSError):
+            self.closed_by_client.set()
+
+
+# ---------------------------------------------------------------------------
+# A single message larger than the client accepts (GRAPH.md "Received Result
+# Ceiling", rule 4; "Error Handling and Exit Codes", rule 15)
+#
+# The chunk reader's limit is read from the protocol library's own declaration,
+# proto.DefaultMaxMessageBytes, in the source of the module go.mod pins, and is
+# never written here as a figure (criterion 117). The decoder's budget is not
+# exported, so the list that exceeds it is sized from the reader's limit: half
+# of it in one-byte elements, which no budget below eight times that limit
+# admits, and the case requires the line to end with the decoder's own error
+# text, so a budget that grew past it fails here rather than passing on another
+# cause (criterion 118).
+# ---------------------------------------------------------------------------
+
+_SINGLE_ROW_KEY = (
+    "Error: graph engine error: graph result has a single row larger than the client "
+    "accepts in one message; nothing was printed, and any change the statement made was "
+    "committed. Narrow the RETURN to fewer or smaller values: <protocol diagnostic>"
+)
+
+# The right-hand side of an integer constant declaration this module evaluates:
+# a literal, optionally shifted or multiplied by another, and a trailing comment.
+_GO_INT_EXPR = re.compile(r"^\s*(\d+)\s*(?:(<<|\*)\s*(\d+))?\s*(?://.*)?$")
+
+
+def _gograph_source(relative):
+    """The text of a file of the GoGraph module go.mod pins."""
+    directory = subprocess.run(
+        ["go", "list", "-m", "-f", "{{.Dir}}", "github.com/FlavioCFOliveira/GoGraph"],
+        cwd=REPO_ROOT, capture_output=True, text=True, check=True, timeout=120,
+    ).stdout.strip()
+    assert directory, "go list did not resolve the GoGraph module directory"
+    with open(os.path.join(directory, relative), encoding="utf-8") as handle:
+        return handle.read()
+
+
+def _gograph_int_constant(relative, name):
+    """The value of `const <name> = <a> [<< or *] <b>` in a GoGraph source file."""
+    match = re.search(r"^const " + re.escape(name) + r" = (.*)$", _gograph_source(relative), re.M)
+    assert match, f"{relative} no longer declares const {name}"
+    expr = _GO_INT_EXPR.match(match.group(1))
+    assert expr, f"const {name} = {match.group(1)!r} is not an expression this reader evaluates"
+    value = int(expr.group(1))
+    if expr.group(2) == "<<":
+        value <<= int(expr.group(3))
+    elif expr.group(2) == "*":
+        value *= int(expr.group(3))
+    return value
+
+
+def _gograph_sentinel_text(relative, name):
+    """The text of `var <name> = errors.New("...")` in a GoGraph source file."""
+    match = re.search(r"^var " + re.escape(name) + r' = errors\.New\("([^"]+)"\)',
+                      _gograph_source(relative), re.M)
+    assert match, f"{relative} no longer declares var {name} with errors.New"
+    return match.group(1)
+
+
+def _list_record(count):
+    """A one-column RECORD whose one field is a LIST32 of `count` TinyInt 1
+    elements: `count` + 8 bytes reassembled, `count` decoded elements."""
+    return (bytes([0xB1, _TAG_RECORD, 0x91, 0xD6]) + count.to_bytes(4, "big")
+            + b"\x01" * count)
 
 
 # ---------------------------------------------------------------------------
@@ -1353,6 +1673,32 @@ TAIL_EXEMPT_KEYS = {
         "asserted exactly; the engine's diagnostic ends the line, because only the "
         "engine knows which field is at fault and by how much, and its wording is "
         "the engine's (GRAPH.md \"Field Length Limits\", rules 3, 4 and 13)."
+    ),
+    "Error: graph engine error: graph batched write stopped before completing and was not retried; N batch(es) committed before the failure remain committed. Read the graph back before running the statement again: <engine diagnostic>": (
+        "<engine diagnostic>",
+        "COMMANDS.md § Client Error Cases: the batched-statement lines are hybrid "
+        "lines. rmp writes everything up to and including `Read the graph back "
+        "before running the statement again: `, N included, and that head is "
+        "asserted exactly; the engine's diagnostic ends the line, and its wording "
+        "is the engine's (GRAPH.md \"Error Handling and Exit Codes\", rule 13)."
+    ),
+    "Error: graph engine error: graph batched write stopped before completing and was not retried; some batches may have been committed before the failure, and their number is unknown. Read the graph back before running the statement again: <engine diagnostic>": (
+        "<engine diagnostic>",
+        "COMMANDS.md § Client Error Cases: the same hybrid line for a cause whose "
+        "description the engine's server replaces with a generic text naming "
+        "only a server session. The head is asserted exactly; the tail is that "
+        "generic text, which names a session identifier no test can predict."
+    ),
+    "Error: graph engine error: graph result has a single row larger than the client accepts in one message; nothing was printed, and any change the statement made was committed. Narrow the RETURN to fewer or smaller values: <protocol diagnostic>": (
+        "<protocol diagnostic>",
+        "COMMANDS.md § Client Error Cases: the single-row line is a hybrid. rmp "
+        "writes everything up to and including `Narrow the RETURN to fewer or "
+        "smaller values: `, and that head is asserted exactly; the Bolt protocol "
+        "library's own error text ends the line, because only it states which of "
+        "its two per-message limits was met and by how much, and its wording is "
+        "the library's (GRAPH.md \"Received Result Ceiling\", rule 4; \"Error "
+        "Handling and Exit Codes\", rule 15). The tail is required to carry the "
+        "text of the library's sentinel for the limit the case drives."
     ),
     "Error: graph store error: graph store backup failed; the store was not migrated: <detail>": (
         "<detail>",
@@ -4424,6 +4770,84 @@ class TestErrorStringParity:
 
         REACHED.add(key)
 
+    def test_graph_read_snapshot_revoked_line_when_every_attempt_is_revoked(self):
+        """SPEC/GRAPH.md acceptance criteria 107 and 110.
+
+        Driven against a listener that answers every attempt of a read-only
+        statement with the shared code and the generic message the engine's
+        server forwards for a revoked snapshot, `rmp graph client` exits 1
+        once the retry policy is spent, writes zero bytes to stdout, and
+        writes on stderr exactly the revoked-snapshot line COMMANDS.md
+        publishes -- not the conflict line, and not the parse/execution line.
+
+        Criterion 110 is driven by the same listener: each run alternates the
+        two messages over its first four attempts and then holds the
+        condition it must end on, so its last attempt's condition is known
+        whatever number of attempts the jittered walk makes, and each run met
+        the other condition before its last attempt. The line written is the
+        one of the last attempt's condition in both directions.
+        """
+        revoked = (
+            "Error: graph engine error: graph read snapshot revoked: concurrent "
+            "writes outpaced the read and its snapshot was revoked on every "
+            "attempt within the 2.5s retry budget; nothing was written. The "
+            "statement is valid \u2014 run it again, narrow the read, or run it "
+            "when writes are quieter."
+        )
+        conflict = (
+            "Error: graph engine error: graph write conflict: another writer "
+            "committed first on every attempt within the 2.5s retry budget; "
+            "nothing was written. The statement is valid \u2014 run it again, "
+            "and spread concurrent writes across distinct nodes."
+        )
+        for key in (revoked, conflict):
+            assert key in CORPUS, (
+                f"SPEC/COMMANDS.md no longer publishes {key!r} in these words")
+
+        socket_path = str(
+            self.test.home_dir / ".roadmaps" / self.roadmap / "graph.sock"
+        )
+        args = ["graph", "client", "-r", self.roadmap, "--query",
+                "MATCH (s:Spec) RETURN s.key ORDER BY s.key"]
+
+        def ending_on(last, other):
+            return lambda run: other if run in (1, 3) else last
+
+        runs = [
+            ("every attempt revoked", lambda run: _REVOKED_MESSAGE, revoked, conflict),
+            ("conflicts, then revoked to the end",
+             ending_on(_REVOKED_MESSAGE, _CONFLICT_MESSAGE), revoked, conflict),
+            ("revoked, then conflicts to the end",
+             ending_on(_CONFLICT_MESSAGE, _REVOKED_MESSAGE), conflict, revoked),
+        ]
+        for label, messages, want, not_want in runs:
+            with ConflictingBoltServer(socket_path, message_for_run=messages) as server:
+                rc, out, err = self.run_stdin(args)
+            actual_line = err.splitlines()[0] if err else ""
+
+            assert rc == 1, f"{label}: exit code {rc}, want 1; stderr={err!r}"
+            assert out == "", f"{label}: a failing invocation wrote to stdout: {out!r}"
+            assert actual_line == want, (
+                f"{label}: the line does not match SPEC/COMMANDS.md\n"
+                f"  published at: {_where(want)}\n"
+                f"  published: {want!r}\n"
+                f"  captured:  {actual_line!r}\n"
+                f"  full stderr: {err!r}"
+            )
+            assert not_want not in err, (
+                f"{label}: the other condition's line was written: {err!r}")
+            assert "graph query failed: " not in err, (
+                f"{label}: the parse/execution line was written for a valid "
+                f"statement: {err!r}")
+            # The same number of attempts criterion 55 drives for the
+            # conflict: the policy's jittered walk, more than the fixed
+            # ladder's six (internal/backoff).
+            assert server.runs > 6, (
+                f"{label}: the listener saw {server.runs} RUN message(s); both "
+                f"conditions are retried under the retry policy's full walk")
+
+        REACHED.add(revoked)
+
     def test_graph_client_words_contention_and_a_bad_statement_differently(self):
         """The property the contention line was published FOR, driven end to
         end against the same binary and the same socket: two engine failures,
@@ -4638,9 +5062,20 @@ class TestErrorStringParity:
         self.check("Error: invalid input: unknown flag: -h", ["task", "list", "-r", r, "-h=1"], 2,
                    note="-h=1")
 
-        # COMMANDS.md and HELP.md: `help` is a reserved roadmap name.
-        self.check('Error: validation error: "help": roadmap name is a reserved system name',
-                   ["task", "list", "-r", "help"], 6, note="-r help")
+        # COMMANDS.md § Existing Roadmap Name Resolution: a selector value that
+        # is a refused form -- a hidden name, a separator, a control character,
+        # invalid UTF-8 -- receives the one refused-form line, exit 6, whether
+        # or not an entry of that name exists.
+        for name, note in ((".archive", "-r hidden name"), ("payments/q4", "-r separator"),
+                           ("payments\x07q4", "-r control character"),
+                           ("payments\udcffq4", "-r invalid UTF-8")):
+            self.check("Error: Roadmap name must not be empty, hidden, or contain path separators, "
+                       "control characters, or invalid UTF-8",
+                       ["task", "list", "-r", name], 6, note=note)
+        # The same section and HELP.md § Help tokens: the selector refuses no
+        # reserved name, so `-r help` with no roadmap of that name is not found.
+        self.check('Error: resource not found: roadmap "X"',
+                   ["task", "list", "-r", "help"], 4, subs={"X": "help"}, note="-r help")
 
         # COMMANDS.md § Note on assign and unassign: the template itself.
         self.check("Error: unknown task subcommand: X", ["task", "reassign"], 127,
@@ -4768,6 +5203,248 @@ class TestErrorStringParity:
             "a backup that failed must leave the store unconverted; graph/ now holds wal.control")
         leftovers = sorted(p.name for p in graph_dir.parent.iterdir() if p.name.startswith("graph-backup-"))
         assert leftovers == [], f"a failed backup left {leftovers} in the roadmap home"
+
+    def test_graph_batched_statement_lines(self):
+        """The two batched-statement lines (GRAPH.md "Error Handling and Exit
+        Codes", rule 13; criteria 103 and 104), each driven by its condition.
+
+        The unknown-count line is reached against a real server: a batched
+        statement whose fourth batch divides by zero stops after three batches
+        committed, and the engine's server replaces its description of that
+        cause with the generic text, so no number is transmitted. A read-back
+        finds the three batches exactly once, which is what establishes that
+        the statement was not retried.
+
+        The count line is reached against the scripted listener, answering the
+        RUN with the code and the description the engine's server gives a
+        batched statement whose third batch lost a serialisation conflict --
+        measured against a real engine in internal/graphserve
+        (TestServer_ABatchedStatementWhoseBatchLosesAConflictReportsTheCount),
+        whose fixture holds the third batch open while a concurrent writer
+        commits. The listener counts the RUNs, so a retry would be observed.
+        """
+        r = self.roadmap
+        self.test.start_graph_server(r)
+        unknown = ("Error: graph engine error: graph batched write stopped before completing and "
+                   "was not retried; some batches may have been committed before the failure, and "
+                   "their number is unknown. Read the graph back before running the statement "
+                   "again: <engine diagnostic>")
+        self.check_head(
+            unknown,
+            ["graph", "client", "-r", r, "--query",
+             "UNWIND [1, 2, 3, 0, 5] AS i CALL { WITH i CREATE (:Probe {v: 10 / i}) } "
+             "IN TRANSACTIONS OF 1 ROWS"], 1,
+            ("(session: ",), note="a batch that divides by zero", timeout=60)
+        rc, out, err = self.test.run_cli(
+            ["graph", "client", "-r", r, "--query", "MATCH (p:Probe) RETURN p.v ORDER BY p.v"],
+            timeout=60)
+        assert rc == 0, f"the read-back failed ({rc}): {err}"
+        values = [row[0] for row in json.loads(out)["rows"]]
+        assert values == [3, 5, 10], (
+            f"the store holds Probe values {values}, want exactly [3, 5, 10]: the batches before the "
+            f"failing one, each once -- a retry would have created them a second time")
+
+        counted = self._another_roadmap("batched")
+        socket_path = str(self.test.home_dir / ".roadmaps" / counted / "graph.sock")
+        diagnostic = ("cypher: CALL { \u2026 } IN TRANSACTIONS failed in batch 3, which was rolled "
+                      "back; 2 earlier batch(es) remain committed: mvcc: serialization conflict in "
+                      "node properties")
+        with ConflictingBoltServer(
+            socket_path,
+            failure_code="Neo.DatabaseError.Statement.ExecutionFailed",
+            failure_message=diagnostic,
+        ) as server:
+            self.check_head(
+                "Error: graph engine error: graph batched write stopped before completing and was "
+                "not retried; N batch(es) committed before the failure remain committed. Read the "
+                "graph back before running the statement again: <engine diagnostic>",
+                ["graph", "client", "-r", counted, "--query",
+                 "UNWIND [1, 2, 3] AS i CALL { WITH i MATCH (h:Release {key: 'train'}) "
+                 "SET h.v = i CREATE (:Probe {v: i}) } IN TRANSACTIONS OF 1 ROWS"], 1,
+                (diagnostic,), subs={"N": "2"}, note="a batch that lost a serialisation conflict",
+                timeout=60)
+        assert server.runs == 1, (
+            f"the listener saw {server.runs} RUN message(s); a batched statement that stopped is "
+            f"never retried, because its committed batches would be applied a second time")
+
+    def _streaming_socket(self, label):
+        roadmap = self._another_roadmap(label)
+        return roadmap, str(self.test.home_dir / ".roadmaps" / roadmap / "graph.sock")
+
+    def test_graph_result_ceiling_line(self):
+        """GRAPH.md acceptance criteria 111 and 114, and the ceiling line of
+        COMMANDS.md "Client Error Cases", driven at the production ceiling.
+
+        Records whose reassembled lengths total exactly 268,435,456 bytes --
+        256 records of one mebibyte -- are printed whole, in the order sent,
+        with exit 0. The same records with one byte added to the last exit 1,
+        write zero bytes to stdout, and write exactly the ceiling line; the
+        client sends nothing after its last PULL, closes the connection, and
+        the listener sees one RUN."""
+        assert _CEILING_LINE in CORPUS, (
+            f"SPEC/COMMANDS.md no longer publishes {_CEILING_LINE!r} in these words")
+        mebibyte = 1 << 20
+        count = _RECEIVED_RESULT_CEILING // mebibyte
+        assert count * mebibyte == _RECEIVED_RESULT_CEILING
+
+        def ceiling_result(extra):
+            def on_pull(_k, _n):
+                for i in range(count):
+                    length = mebibyte + (extra if i == count - 1 else 0)
+                    yield _chunked_fast(_record_of_length(length, f"row-{i:04d}-"))
+                yield _pull_success(False)
+            return on_pull
+
+        roadmap, socket_path = self._streaming_socket("ceiling")
+        args = ["graph", "client", "-r", roadmap, "--query", "MATCH (s:Spec) RETURN s.key"]
+
+        with StreamingBoltServer(socket_path, ceiling_result(0)) as server:
+            rc, out, err = self.run_stdin(args, timeout=120)
+        assert rc == 0, f"exactly at the ceiling: exit code {rc}, want 0; stderr={err[:500]!r}"
+        rows = json.loads(out)["rows"]
+        assert len(rows) == count, f"exactly at the ceiling: {len(rows)} rows, want {count}"
+        for i, row in enumerate(rows):
+            assert row[0].startswith(f"row-{i:04d}-"), (
+                f"row {i} is {row[0][:12]!r}...: the rows are printed in the order sent")
+        del out, rows
+        assert server.pulls() == [1000], f"PULL n values {server.pulls()}, want [1000]"
+
+        with StreamingBoltServer(socket_path, ceiling_result(1)) as server:
+            rc, out, err = self.run_stdin(args, timeout=120)
+            closed = server.closed_by_client.wait(10)
+        actual_line = err.splitlines()[0] if err else ""
+        assert rc == 1, f"one byte over the ceiling: exit code {rc}, want 1; stderr={err!r}"
+        assert out == "", f"one byte over the ceiling: stdout holds {len(out)} byte(s), want none"
+        assert actual_line == _CEILING_LINE, (
+            f"the line does not match SPEC/COMMANDS.md\n"
+            f"  published at: {_where(_CEILING_LINE)}\n"
+            f"  published: {_CEILING_LINE!r}\n"
+            f"  captured:  {actual_line!r}")
+        assert closed, "the client did not close the connection on reaching the ceiling"
+        assert server.runs == 1, f"the listener saw {server.runs} RUN message(s), want 1: never retried"
+        assert server.after_last_pull() == [], (
+            f"the client sent tags {server.after_last_pull()} after its last PULL; on the ceiling "
+            f"it sends no PULL, DISCARD, RESET or GOODBYE")
+        REACHED.add(_CEILING_LINE)
+
+    def test_graph_client_pulls_in_batches_of_1000(self):
+        """GRAPH.md acceptance criterion 113: 2500 rows in three batches take
+        exactly three PULLs of n 1000 and are printed in the order sent; 1000
+        rows answered with has_more false take exactly one PULL. No PULL has n
+        -1."""
+        def batched(total):
+            def on_pull(k, _n):
+                start = (k - 1) * 1000
+                end = min(start + 1000, total)
+                for i in range(start, end):
+                    yield _small_record(f"spec/payments/capture-{i:04d}")
+                yield _pull_success(end < total)
+            return on_pull
+
+        roadmap, socket_path = self._streaming_socket("batches")
+        args = ["graph", "client", "-r", roadmap, "--query", "MATCH (s:Spec) RETURN s.key"]
+        for total, pulls in ((2500, [1000, 1000, 1000]), (1000, [1000])):
+            with StreamingBoltServer(socket_path, batched(total)) as server:
+                rc, out, err = self.run_stdin(args, timeout=60)
+            assert rc == 0, f"{total} rows: exit code {rc}; stderr={err!r}"
+            rows = [row[0] for row in json.loads(out)["rows"]]
+            assert rows == [f"spec/payments/capture-{i:04d}" for i in range(total)], (
+                f"{total} rows: the rows are not the {total} sent, in order")
+            assert server.pulls() == pulls, (
+                f"{total} rows: PULL n values {server.pulls()}, want {pulls}")
+
+    def test_graph_client_reports_the_first_failure_to_arrive(self):
+        """GRAPH.md acceptance criterion 116: fewer bytes of records than the
+        ceiling and then the statement-budget FAILURE write the budget line;
+        more than the ceiling's worth of records before that FAILURE write the
+        ceiling line."""
+        mebibyte = 1 << 20
+        failure = _failure_message(_TIMEOUT_CODE, "context deadline exceeded")
+
+        def records_then_failure(count):
+            def on_pull(_k, _n):
+                for i in range(count):
+                    yield _chunked_fast(_record_of_length(mebibyte, f"row-{i:04d}-"))
+                yield failure
+            return on_pull
+
+        roadmap, socket_path = self._streaming_socket("arrival")
+        args = ["graph", "client", "-r", roadmap, "--query", "MATCH (a), (b), (c) RETURN a.key"]
+        assert _BUDGET_LINE in CORPUS, _BUDGET_LINE
+        count = _RECEIVED_RESULT_CEILING // mebibyte
+        for label, records, want, not_want in (
+            ("under the ceiling", 8, _BUDGET_LINE, _CEILING_LINE),
+            ("over the ceiling", count + 1, _CEILING_LINE, _BUDGET_LINE),
+        ):
+            with StreamingBoltServer(socket_path, records_then_failure(records)):
+                rc, out, err = self.run_stdin(args, timeout=120)
+            actual_line = err.splitlines()[0] if err else ""
+            assert rc == 1, f"{label}: exit code {rc}, want 1; stderr={err!r}"
+            assert out == "", f"{label}: stdout holds {len(out)} byte(s), want none"
+            assert actual_line == want, f"{label}: line {actual_line!r}, want {want!r}"
+            assert not_want not in err, f"{label}: the other line was written: {err!r}"
+
+    def _single_row_case(self, label, record, sentinel_text, statement):
+        """Drive one single-row case against the streaming listener: exit 1,
+        zero bytes on stdout, the single-row line with its head compared
+        exactly and the library's sentinel text in its tail, never the
+        lost-connection line (check_head compares the first line's head, which
+        the lost-connection line does not carry), one RUN, nothing after the
+        last PULL, and the connection closed by the client."""
+        def on_pull(_k, _n):
+            yield _chunked_fast(record)
+            yield _pull_success(False)
+
+        roadmap, socket_path = self._streaming_socket(label)
+        args = ["graph", "client", "-r", roadmap, "--query", statement]
+        with StreamingBoltServer(socket_path, on_pull) as server:
+            self.check_head(_SINGLE_ROW_KEY, args, 1, (sentinel_text,), note=label, timeout=120)
+            closed = server.closed_by_client.wait(10)
+        assert closed, f"{label}: the client did not close the connection"
+        assert server.runs == 1, f"{label}: the listener saw {server.runs} RUN message(s), want 1"
+        assert server.after_last_pull() == [], (
+            f"{label}: the client sent tags {server.after_last_pull()} after its last PULL")
+
+    def test_graph_single_row_too_large_line(self):
+        """GRAPH.md acceptance criteria 117 and 118, and the single-row line of
+        COMMANDS.md "Client Error Cases".
+
+        A RECORD one byte longer than the chunk reader's limit -- the limit read
+        from proto.DefaultMaxMessageBytes -- exits 1 with zero bytes on stdout
+        and the single-row line, ending with the chunk reader's error text, and
+        not the lost-connection line; the listener sees one RUN and nothing
+        after the last PULL. The same RECORD at exactly the limit exits 0 and
+        prints the row. A RECORD within the limit whose list exceeds the
+        decoder's budget exits 1 with the same line, ending with the decoder's
+        error text."""
+        limit = _gograph_int_constant("bolt/proto/chunking.go", "DefaultMaxMessageBytes")
+        too_large = _gograph_sentinel_text("bolt/proto/chunking.go", "ErrMessageTooLarge")
+        over_budget = _gograph_sentinel_text("bolt/packstream/decoder.go", "ErrDecodedMemoryExceeded")
+        assert _SINGLE_ROW_KEY in CORPUS, (
+            f"SPEC/COMMANDS.md no longer publishes {_SINGLE_ROW_KEY!r} in these words")
+
+        self._single_row_case("row_over_reader_limit", _record_of_length(limit + 1, "row-over-"),
+                              too_large, "RETURN reduce(s = 'x', i IN range(1, 24) | s + s) AS s")
+
+        def at_limit(_k, _n):
+            yield _chunked_fast(_record_of_length(limit, "row-at-limit-"))
+            yield _pull_success(False)
+
+        roadmap, socket_path = self._streaming_socket("row_at_reader_limit")
+        with StreamingBoltServer(socket_path, at_limit):
+            rc, out, err = self.run_stdin(
+                ["graph", "client", "-r", roadmap, "--query",
+                 "RETURN reduce(s = 'x', i IN range(1, 23) | s + s) AS s"], timeout=120)
+        assert rc == 0, f"a row exactly at the reader's limit: exit code {rc}, want 0; stderr={err[:500]!r}"
+        rows = json.loads(out)["rows"]
+        assert len(rows) == 1 and rows[0][0].startswith("row-at-limit-") and len(rows[0][0]) == limit - 8, (
+            f"a row exactly at the reader's limit: {len(rows)} row(s), want the one row sent")
+        del out, rows
+
+        record = _list_record(limit // 2)
+        assert len(record) <= limit, (len(record), limit)
+        self._single_row_case("row_over_decoder_budget", record, over_budget,
+                              "RETURN range(1, 8388608) AS r")
 
     def test_graph_store_recovery_not_clean_line(self):
         """The line of a store whose recovery returned no error and still did

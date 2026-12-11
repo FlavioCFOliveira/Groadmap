@@ -15,6 +15,17 @@ import (
 // tests of SPEC/GRAPH.md § Graph Store Format Migration start from copies of it.
 const SingleFileStoreFixture = "internal/graphstore/testdata/singlefile-store"
 
+// RelPropStoreFixture is the path, relative to the module root, of a graph store
+// written by `rmp graph serve` built against GoGraph v0.17.2, the engine pinned
+// before the one that holds each relationship property once: a store in the
+// earlier relationship-property format, with a segmented write-ahead log, a
+// version-5 snapshot manifest and a version-1 control file. It holds nine nodes,
+// eleven relationships of five types carrying eighteen properties between them,
+// one declared index, and acknowledged writes beyond the position its snapshot
+// covers. internal/graphstore/relprop_upgrade_test.go records how it was
+// written and what the previous engine read back from it.
+const RelPropStoreFixture = "internal/graphstore/testdata/relprop-v0172-store"
+
 // CopyTree copies the directory tree at src to dst, which must not exist yet,
 // with every directory at 0700 and every file at 0600 — the modes a roadmap's
 // graph store carries. It copies regular files and directories only, reading

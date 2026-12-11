@@ -306,6 +306,97 @@ func graphWriteConflict() error {
 		"and spread concurrent writes across distinct nodes.", utils.ErrGraphEngine, backoff.Total())
 }
 
+// graphReadSnapshotRevoked is the published line for a read-only statement whose
+// snapshot the server revoked on every attempt of the retry policy, because
+// concurrent writes outpaced it (SPEC/COMMANDS.md § Client Error Cases).
+//
+// It is `rmp`'s own text from end to end, for the conflict line's reason and one
+// more: the only diagnostic the engine's server forwards for this condition is
+// its generic internal-error message naming a server session, which tells the
+// reader nothing to act on. It is not the conflict line, although the server
+// reports both conditions under one code, because the conflict line's remedy —
+// spread concurrent writes across distinct nodes — is no remedy for a statement
+// that wrote nothing (SPEC/GRAPH.md § Concurrency Inside the Server, rules 4
+// and 9).
+//
+// Its claim that nothing was written is true: the statement is read-only, and a
+// revoked statement returns no row read after its versions were freed. The
+// budget it names is read from the policy, as graphWriteConflict's is, so the two
+// lines render one quantity in one expression.
+func graphReadSnapshotRevoked() error {
+	return fmt.Errorf("%w: graph read snapshot revoked: concurrent writes outpaced the read and its "+
+		"snapshot was revoked on every attempt within the %s retry budget; nothing was written. "+
+		"The statement is valid — run it again, narrow the read, or run it when writes are quieter.",
+		utils.ErrGraphEngine, backoff.Total())
+}
+
+// graphBatchedWrite is the published line for a statement that commits in
+// batches — `CALL { ... } IN TRANSACTIONS` — and stopped before completing
+// (SPEC/COMMANDS.md § Client Error Cases, the two batched-statement rows).
+//
+// Two lines, selected by one fact: whether the engine's diagnostic states how
+// many batches remain committed. committed is that number as internal/graphclient
+// read it from the diagnostic, or negative when the diagnostic does not state it;
+// the number is never inferred here, so the first line can only ever carry a
+// number the engine reported (SPEC/GRAPH.md § Error Handling and Exit Codes,
+// rule 13).
+//
+// Unlike every other engine line it does NOT claim that nothing was written: the
+// committed batches outlive the failure by design (rule 9). Its remedy is the
+// opposite of the conflict line's — read the graph back before running the
+// statement again — because a re-run would apply the committed batches a second
+// time. The engine's diagnostic ends the line, because for most causes its only
+// content is the server session to look up in the server's diagnostics.
+func graphBatchedWrite(committed int64, diagnostic string) error {
+	if committed < 0 {
+		return fmt.Errorf("%w: graph batched write stopped before completing and was not retried; "+
+			"some batches may have been committed before the failure, and their number is unknown. "+
+			"Read the graph back before running the statement again: %s", utils.ErrGraphEngine, diagnostic)
+	}
+	return fmt.Errorf("%w: graph batched write stopped before completing and was not retried; "+
+		"%d batch(es) committed before the failure remain committed. Read the graph back before "+
+		"running the statement again: %s", utils.ErrGraphEngine, committed, diagnostic)
+}
+
+// graphResultCeiling is the published line for a statement whose result exceeded
+// the received result ceiling (SPEC/COMMANDS.md § Client Error Cases).
+//
+// It is `rmp`'s own text from end to end: no engine produced the failure — the
+// client stopped receiving the result — so there is no diagnostic to carry. It
+// says that nothing was printed, which is true of every statement it is written
+// for, and that any change the statement made was committed, because a statement
+// that writes is committed whole before its first row is returned. It never says
+// that nothing was written (SPEC/GRAPH.md § Received Result Ceiling, rule 7;
+// § Error Handling and Exit Codes, rule 14).
+//
+// The figure is rendered from graphclient.ReceivedResultCeiling, the one
+// declaration the client reads, so the line cannot name a ceiling the client
+// does not apply.
+func graphResultCeiling() error {
+	return fmt.Errorf("%w: graph result exceeded the %s received result ceiling; nothing was printed, "+
+		"and any change the statement made was committed. Add a LIMIT, or narrow the RETURN to fewer "+
+		"or smaller values.", utils.ErrGraphEngine, graphclient.ReceivedResultCeilingFigure())
+}
+
+// graphSingleRowTooLarge is the published line for a statement whose answer
+// carried a single message — in practice one row of its result — that the
+// protocol library refused for its size (SPEC/COMMANDS.md § Client Error Cases).
+//
+// It is a hybrid line. `rmp` writes the class, that nothing was printed, that
+// any change the statement made was committed — a statement that writes is
+// committed whole before its first row is returned — and the remedy, and the
+// library's own error text ends the line, because only that text states which of
+// the two per-message limits was met and by how much. The remedy names no LIMIT:
+// one row is at fault, and a LIMIT bounds the number of rows. It is not the
+// lost-connection line, because the client closed the connection itself and the
+// outcome is known (SPEC/GRAPH.md § Received Result Ceiling, rule 4; § Error
+// Handling and Exit Codes, rule 15).
+func graphSingleRowTooLarge(diagnostic string) error {
+	return fmt.Errorf("%w: graph result has a single row larger than the client accepts in one message; "+
+		"nothing was printed, and any change the statement made was committed. Narrow the RETURN to "+
+		"fewer or smaller values: %s", utils.ErrGraphEngine, diagnostic)
+}
+
 // graphServerSilent is the published line for a server that stayed connected and
 // did not answer inside the caller's backstop deadline.
 //
@@ -399,7 +490,9 @@ func runOnGraphServer(socket, query string) (any, error) {
 // The exhausted serialisation retry is the fourth line this file holds, and it is
 // the one that is neither the connection's nor the statement's: it reports
 // contention INSIDE a server, between two clients writing at once
-// (SPEC/COMMANDS.md § Client Error Cases).
+// (SPEC/COMMANDS.md § Client Error Cases). The retry exhausted on revoked
+// snapshots is its sibling: the same code and the same policy, a read outpaced
+// by concurrent writes rather than a write that lost to another.
 func graphServerFailure(socket string, err error) error {
 	var sendErr *graphclient.SendError
 	if !errors.As(err, &sendErr) {
@@ -427,12 +520,45 @@ func graphServerFailure(socket string, err error) error {
 		// SPEC/IMPLEMENTATION.md § Transactional Model and Writer Serialisation
 		// for the retry policy it runs under).
 		return graphWriteConflict()
+	case graphclient.FailureRevoked:
+		// A read-only statement outpaced by concurrent writes on every attempt.
+		// The client told it from a conflict by the message the server forwards,
+		// since the two share one code, and the line is the one of the condition
+		// the last attempt met (SPEC/GRAPH.md § Concurrency Inside the Server,
+		// rules 4 and 9).
+		return graphReadSnapshotRevoked()
 	case graphclient.FailureBudget:
 		// The published budget line, produced by the one function that owns it.
 		// context.DeadlineExceeded is the value that selects it, and it is the
 		// truthful one: the server's typed failure reports a statement its own
 		// deadline cut.
 		return graphStatementError(budget, "graph query failed", context.DeadlineExceeded)
+	case graphclient.FailureBatched:
+		// A batched statement that stopped, selected by the failure code the
+		// engine's server gives it and by nothing else. The server gives that
+		// code ahead of the budget, conflict and field-length codes, so a batch
+		// that meets any of those conditions arrives here, and the three lines
+		// that say nothing
+		// was written are never written for it (SPEC/GRAPH.md § Error Handling
+		// and Exit Codes, rule 13).
+		return graphBatchedWrite(sendErr.Committed, sendErr.Diagnostic)
+	case graphclient.FailureResultCeiling:
+		// The result exceeded the received result ceiling. The client stopped
+		// receiving it and returned nothing of it, so nothing reaches stdout —
+		// not a row and not a notification — and the statement was not retried
+		// (SPEC/GRAPH.md § Received Result Ceiling, rule 6). The sentinel is the
+		// engine's because what the caller must act on is the statement
+		// (§ Error Handling and Exit Codes, rule 14).
+		return graphResultCeiling()
+	case graphclient.FailureMessageTooLarge:
+		// A message of the answer — one row, in practice — that the protocol
+		// library refused for its size. The client closed the connection itself
+		// and returned nothing of the result, so this is neither the
+		// lost-connection line, whose outcome is unknown, nor the ceiling's,
+		// whose figure the result did not reach. The sentinel is the engine's,
+		// for the ceiling's reason (SPEC/GRAPH.md § Error Handling and Exit
+		// Codes, rule 15).
+		return graphSingleRowTooLarge(sendErr.Diagnostic)
 	case graphclient.FailureFieldTooLong:
 		// The published field-length line, selected by the failure code the
 		// engine's server gives the refusal, as the conflict and the budget lines

@@ -26,7 +26,9 @@ import (
 	"testing"
 
 	"github.com/FlavioCFOliveira/GoGraph/store/checkpoint"
+	"github.com/FlavioCFOliveira/GoGraph/store/snapshot"
 	"github.com/FlavioCFOliveira/GoGraph/store/wal"
+	"github.com/FlavioCFOliveira/Groadmap/internal/testenv"
 )
 
 // errFoldRefused is the failure a test's own fold reports. It is a package-level
@@ -343,40 +345,46 @@ func TestCheckpointIfAppended_FoldsAWriteThatLandedDuringTheFold(t *testing.T) {
 	}
 }
 
-// TestCheckpointIfAppended_ConvertedHistoryIsOwedOneFold is acceptance
-// criterion 93's gate half: history the single-file log held when the engine
-// converted the store lies outside the segmented log's positions, so no durable
-// end can stand for it, and it is owed one fold all the same (SPEC/GRAPH.md §
+// TestCheckpointIfAppended_ConvertedHistoryOwesNoFold is acceptance criterion
+// 93's gate half, over each fixture of criterion 88: the engine folds the history
+// a store held in an earlier on-disk format while it converts the store, before
+// the open returns, and the snapshot that conversion wrote is the one the opening
+// mark is taken from, so the conversion alone owes no fold (SPEC/GRAPH.md §
 // Durability and Checkpointing in a Long-Lived Process, rule 4; § Graph Store
-// Format Migration, rule 11). The fold that pays it replaces the single-file log
-// with the engine's one-record stub, and after it the gate refuses.
-func TestCheckpointIfAppended_ConvertedHistoryIsOwedOneFold(t *testing.T) {
-	graphDir := filepath.Join(t.TempDir(), "graph")
-	copySingleFileFixture(t, graphDir)
+// Format Migration, rule 11). A write after the open is owed one all the same.
+//
+// A gate that still counted the converted history as unfolded would fold it a
+// second time here, rewriting the snapshot the open has just written.
+func TestCheckpointIfAppended_ConvertedHistoryOwesNoFold(t *testing.T) {
+	for _, fixture := range []string{singleFileFixture, relPropFixture} {
+		t.Run(filepath.Base(fixture), func(t *testing.T) {
+			graphDir := filepath.Join(t.TempDir(), "graph")
+			testenv.CopyTree(t, fixture, graphDir)
+			if due, err := NeedsBackup(graphDir); err != nil || !due {
+				t.Fatalf("NeedsBackup = %v, %v over the fixture; the test needs a store in an earlier format", due, err)
+			}
 
-	st := openTestStore(t, graphDir)
-	ctl, ok, err := InspectLog(graphDir)
-	if err != nil || !ok || ctl.Flags&wal.ControlLegacyV1Pending == 0 {
-		t.Fatalf("the converted fixture's log reports control=%v flags=%#x err=%v; this test needs a "+
-			"store whose single-file history is still unfolded", ok, ctl.Flags, err)
-	}
-	if end := st.WAL().DurableOffset(); end != 0 {
-		t.Fatalf("the freshly converted log's durable end is %d; the test is about history that lies "+
-			"before every segmented position, so it needs an empty segmented log", end)
-	}
+			st := openTestStore(t, graphDir)
+			if got := manifestVersion(t, graphDir); got != snapshot.ManifestVersion {
+				t.Fatalf("after the open the snapshot manifest is at version %d, want %d: the conversion "+
+					"folds the earlier history into a new snapshot before the open returns", got, snapshot.ManifestVersion)
+			}
+			ctl, ok, err := InspectLog(graphDir)
+			if err != nil || !ok || ctl.Version != wal.ControlVersion || ctl.Flags&wal.ControlLegacyV1Pending != 0 {
+				t.Fatalf("after the open the log reports control=%v version=%d flags=%#x err=%v; want a current "+
+					"control file that marks no history unfolded", ok, ctl.Version, ctl.Flags, err)
+			}
 
-	ran, err := st.CheckpointIfAppended(engineFold(st))
-	if err != nil || !ran {
-		t.Fatalf("the gate did not fold (ran=%v, err=%v) the history the single-file log held at the "+
-			"conversion. No fold in the segmented format covers it", ran, err)
-	}
-	ctl, _, err = InspectLog(graphDir)
-	if err != nil || ctl.Flags&wal.ControlLegacyV1Pending != 0 {
-		t.Fatalf("after the fold the log reports flags=%#x err=%v; the fold should have replaced the "+
-			"single-file log with its stub", ctl.Flags, err)
-	}
+			ran, err := st.CheckpointIfAppended(func() error { t.Error("a fold ran over a freshly converted store"); return nil })
+			if err != nil || ran {
+				t.Fatalf("the gate folded (ran=%v, err=%v) a store whose converted history the open already "+
+					"folded; the conversion leaves no fold owed", ran, err)
+			}
 
-	if ran, err := st.CheckpointIfAppended(func() error { t.Error("a second fold ran"); return nil }); err != nil || ran {
-		t.Errorf("the gate folded again (ran=%v, err=%v) once the converted history was folded", ran, err)
+			commitWrite(t, st, "CREATE (:Memory {key:'written-after-the-conversion'})")
+			if ran, err := st.CheckpointIfAppended(engineFold(st)); err != nil || !ran {
+				t.Errorf("the gate refused (ran=%v, err=%v) the fold a write after the conversion owes", ran, err)
+			}
+		})
 	}
 }

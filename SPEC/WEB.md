@@ -93,14 +93,16 @@ on disk (see
 The interface is built on the Tabler admin-dashboard framework and presents a
 Tabler admin-shell layout in Tabler's dark theme across every page: a
 navigation sidebar, a top navbar, page headers, and Tabler cards, tables, and
-badges. The sidebar lists the roadmaps and, within a roadmap, links to that
+badges. Within a roadmap, the sidebar links to that
 roadmap's Dashboard, Sprints, Tasks, Audit, and Graph views, in that order: the
 Dashboard link points to the roadmap's landing page at `/roadmaps/{name}`, the
 Sprints link points to `/roadmaps/{name}/sprints`, the Tasks link points to
 `/roadmaps/{name}/tasks`, the Audit link points to `/roadmaps/{name}/audit`, and
 the Graph link points to `/roadmaps/{name}/graph`;
 the sidebar highlights whichever of these views is active, and a task's own page
-counts as the Tasks view. Tabler and its assets
+counts as the Tasks view. The sidebar brand leads to the roadmap index, and the
+top navbar of every page holds a roadmap switcher, a dropdown listing every
+roadmap whose items lead to the corresponding view of the roadmap chosen. Tabler and its assets
 are vendored
 and served locally, never from a content delivery network or any remote origin
 (see [Frontend and Embedded Assets](#frontend-and-embedded-assets) and
@@ -143,9 +145,10 @@ The web interface exposes the following kinds of page for each roadmap:
    `DOING`, and `CLOSED` — whose cards follow the planned in-sprint execution
    order, read from that roadmap's `project.db`.
 5. A roadmap task page, served at `/roadmaps/{name}/tasks/{id}` and read from
-   that roadmap's `project.db`. It shows every field of one task, that task's
-   comments, and a compact card naming the sprint the task belongs to, or stating
-   that the task is in the backlog.
+   that roadmap's `project.db`. It shows every field of one task, the tasks
+   related to it by dependency or as its subtasks, that task's comments, and a
+   compact card naming the sprint the task belongs to, or stating that the task is
+   in the backlog.
 6. A roadmap audit log page, served at `/roadmaps/{name}/audit` and read from
    that roadmap's `project.db`. It presents the roadmap's full audit log — every
    audit entry of any operation and entity type — as a read-only table ordered by
@@ -277,7 +280,8 @@ displays all of the task's fields (see [Roadmap Task Page](#roadmap-task-page)).
    [Roadmap Audit Log Page](#roadmap-audit-log-page)).
 11. Every task of a roadmap has its own read-only page, served at
    `/roadmaps/{name}/tasks/{id}` and rendered on the server. It shows all of the
-   task's fields, the task's comments as a chronological timeline, and a compact
+   task's fields, the tasks related to it by dependency or as its subtasks, the
+   task's comments as a chronological timeline, and a compact
    card giving the context of the sprint the task belongs to — the sprint, its
    status, its progress, and the task's position in its planned execution order —
    or stating that the task is in the backlog. It returns HTTP `404 Not Found`
@@ -363,12 +367,14 @@ displays all of the task's fields (see [Roadmap Task Page](#roadmap-task-page)).
     (see [Responsive and Mobile-First Design](#responsive-and-mobile-first-design)).
 17. **Tabler admin-shell layout in the dark theme.** The interface presents a
     Tabler admin-shell layout in Tabler's dark theme across every page: a
-    navigation sidebar (listing the roadmaps and, within a roadmap, that
+    navigation sidebar (listing, within a roadmap, that
     roadmap's Dashboard, Sprints, Tasks, Audit, and Graph views, in that order,
     resolving to `/roadmaps/{name}`, `/roadmaps/{name}/sprints`,
     `/roadmaps/{name}/tasks`, `/roadmaps/{name}/audit`, and
     `/roadmaps/{name}/graph` respectively and
-    highlighting the active view), a top navbar naming the selected roadmap, page
+    highlighting the active view, with the sidebar brand leading to the roadmap
+    index), a top navbar holding the roadmap switcher, which names the selected
+    roadmap and lists every roadmap (see [UI Framework](#ui-framework), rule 19), page
     headers, and Tabler cards, tables, and badges. The interface is built on the vendored Tabler framework;
     on small viewports the navigation sidebar collapses to an off-canvas
     (hamburger) menu. Wherever the sidebar is shown beside the content, the
@@ -544,7 +550,8 @@ schema migrates to it automatically, without user input.
 2. **Migrates every existing roadmap.** The server discovers every roadmap under
    `~/.roadmaps/`, using the same discovery rule the index page uses (each
    immediate subdirectory of `~/.roadmaps/` that contains a `project.db` and whose
-   name satisfies `COMMANDS.md § Roadmap Name Validation`; see
+   name is not a form `COMMANDS.md § Existing Roadmap Name Resolution` refuses,
+   whether or not `roadmap create` would accept that name; see
    [Roadmap Index Page](#roadmap-index-page) and
    `ARCHITECTURE.md § Directory Structure`, location rule 9). For each discovered
    roadmap, the server opens that roadmap's `project.db` through the **normal
@@ -840,21 +847,39 @@ work with an explicit time budget.
    undoes the recovery repair that opening performed (see
    [Knowledge Graph from the GoGraph Store](#knowledge-graph-from-the-gograph-store)
    and `GRAPH.md § What a Statement That Writes Nothing Changes on Disk`).
-8. **The budget is the whole of the bound this interface adds.** This version
-   bounds the work of a graph data request and adds nothing else to the web
-   interface: no request rate limit and no new endpoint. That the same budget also
-   binds `rmp graph client` is a property of the value, not a second bound on
-   this endpoint (see rule 1 and `GRAPH.md § Statement Time Budget`).
-9. **The budget bounds the work in time and not in memory, and the memory it does
-   not bound is not this process's.** A statement inside its budget can still cost
-   gigabytes of resident memory. That cost falls on `rmp graph serve`, which is the
-   process that executes the statement, and it falls on a long-lived process with
-   no exit to return it at; this endpoint sends the statement and reads the answer
-   back, so it holds none of it. Nothing in this endpoint's configuration bounds
-   that cost, and the endpoint introduces no bound of its own:
-   `GRAPH.md § Peak Resident Memory` is canonical for what the memory is, for what
-   would bound it, and for why none of those levers is applied. The store on disk
-   is untouched either way (see
+8. **The budget is the whole of the bound this interface adds on the work.** This
+   version bounds the work of a graph data request and adds nothing else to the
+   web interface: no request rate limit and no new endpoint. That the same budget
+   also binds `rmp graph client` is a property of the value, not a second bound on
+   this endpoint (see rule 1 and `GRAPH.md § Statement Time Budget`). What a
+   request may **receive** is bounded separately, by the received result ceiling
+   the client this endpoint shares with the CLI applies to every statement (see
+   rule 9 and `GRAPH.md § Received Result Ceiling`); it bounds each request, not
+   the number of requests served at once. The interface applies no process-wide
+   limit on graph data requests served at once; this is a known limit, stated
+   with the ceiling's bounds (`GRAPH.md § Received Result Ceiling`, rule 9).
+9. **The budget bounds the work in time and not in memory, and which process
+   bears the memory depends on whether the statement writes or reads.** A
+   statement inside its budget can still cost gigabytes of resident memory. A
+   writing statement's cost falls on `rmp graph serve`, which is the process that
+   executes the statement, and it falls on a long-lived process with no exit to
+   return it at. A reading statement's cost falls on this process: the engine
+   streams the rows, and this endpoint collects the rows of the result before it
+   answers, up to the received result ceiling of 256 MiB of record bytes per
+   statement, and this process keeps what it collected after the request has been
+   answered. A result over the ceiling is not collected in part: the request fails
+   as an execution failure ([Query-Bar Error Handling](#query-bar-error-handling),
+   rule 15), so a read over a large Cartesian product costs this process an amount
+   proportional to the ceiling rather than to the rows the budget would have let it
+   receive (`GRAPH.md § Received Result Ceiling`). The node `LIMIT` this endpoint
+   injects bounds that cost further for a statement that admits one; a statement
+   that carries its own `LIMIT`, or that admits none, is bounded by the ceiling
+   alone (see [Graph Data Endpoint](#graph-data-endpoint)). The ceiling is the
+   shared client's and not this endpoint's own, and the endpoint introduces no
+   bound beside it: `GRAPH.md § Peak Resident Memory` is canonical for what the
+   memory is, for what would bound the graph server's share of it, and for why
+   none of those levers is applied. The store on
+   disk is untouched either way (see
    `GRAPH.md § What a Statement That Writes Nothing Changes on Disk`).
 
    **The property that matters is not this endpoint's any more, and saying so is
@@ -866,8 +891,8 @@ work with an explicit time budget.
    call. A request today reaches neither state: this endpoint executes nothing, and
    its backstop fires at 7.5 seconds (`GRAPH.md § Server Resolution`, rule 7). The
    property is recorded here because it has not gone away — a **long-lived**
-   process is left holding that memory — and only the process it applies to has
-   changed, from this one to the graph server. No figure is published for it, here
+   process is left holding that memory — and, for a writing statement, only the
+   process it applies to has changed, from this one to the graph server. No figure is published for it, here
    or in `GRAPH.md § Peak Resident Memory`
    (`BUILD.md § No Benchmarks and No Performance-Measurement Tests`).
 
@@ -1003,7 +1028,7 @@ produced from embedded `html/template` templates. Page routes return HTML
 | `/roadmaps/{name}` | GET, HEAD | Roadmap dashboard page (landing; key figures, current sprint, charts, and lists; see [Roadmap Dashboard Page](#roadmap-dashboard-page)) | HTML |
 | `/roadmaps/{name}/sprints` | GET, HEAD | Roadmap sprints page (sprint tabs; see [Roadmap Sprints Page](#roadmap-sprints-page)) | HTML |
 | `/roadmaps/{name}/tasks` | GET, HEAD | Roadmap tasks page (one paginated task list; optional `q` and `sprint` filter parameters, optional repeatable `status` and `type` filter parameters, and optional `page` and `size` pagination parameters; a request carrying none of the six takes its filter state from the `rmp_tasks_filters` cookie or the defaults, and a request carrying any of them sets that cookie; see [Roadmap Tasks Page](#roadmap-tasks-page)) | HTML |
-| `/roadmaps/{name}/tasks/{id}` | GET, HEAD | Roadmap task page (one task's fields, its comments, and its sprint context; see [Roadmap Task Page](#roadmap-task-page)) | HTML |
+| `/roadmaps/{name}/tasks/{id}` | GET, HEAD | Roadmap task page (one task's fields, its related tasks, its comments, and its sprint context; see [Roadmap Task Page](#roadmap-task-page)) | HTML |
 | `/roadmaps/{name}/sprints/{id}` | GET, HEAD | Roadmap sprint page (the sprint's details and its member-tasks board) | HTML |
 | `/roadmaps/{name}/audit` | GET, HEAD | Roadmap audit log page (full audit log, paginated; optional `page` parameter; see [Roadmap Audit Log Page](#roadmap-audit-log-page)) | HTML |
 | `/roadmaps/{name}/graph` | GET, HEAD | Roadmap knowledge-graph page (interactive visualisation) | HTML |
@@ -1012,20 +1037,29 @@ produced from embedded `html/template` templates. Page routes return HTML
 
 Path-parameter rules:
 
-1. `{name}` is a roadmap name. It MUST be validated against the same roadmap-name
-   rules the CLI enforces (regex `^[a-z0-9_-]+$`, maximum 50 characters; see
-   `COMMANDS.md § Create Roadmap`) before it is used to resolve any filesystem
-   path. A `{name}` that fails validation is rejected with HTTP `404 Not Found`
-   and is never used to build a filesystem path. This validation is the web
-   interface's path-traversal guard for roadmap names (see
+1. `{name}` is a roadmap name: the path segment as the router has percent-decoded
+   it, so `/roadmaps/Q4%20Planning` names the roadmap `Q4 Planning`. It MUST be
+   judged by the existing-roadmap name rule the CLI applies to `-r`
+   (`COMMANDS.md § Existing Roadmap Name Resolution`) before it is used to
+   resolve any filesystem path, and not by the creation rule of
+   `COMMANDS.md § Roadmap Name Validation`. A decoded `{name}` that is a form that
+   rule refuses — empty, holding `/`, `\` or NUL, `.` or `..`, beginning with `.`,
+   holding a control character, or not valid UTF-8, including each of these
+   reached through a percent-encoding such as `%2F`, `%2E%2E`, `%00`, or `%FF` —
+   is rejected with HTTP `404 Not Found`, is never used to build a filesystem
+   path, and writes no log record. This judgement is the web interface's
+   path-traversal guard for roadmap names (see
    [Security and Constraints](#security-and-constraints)).
-2. A syntactically valid `{name}` that does not correspond to an existing roadmap
-   under `~/.roadmaps/` is answered with HTTP `404 Not Found`. Whether a roadmap
-   exists is decided exactly as the CLI decides it
-   (`COMMANDS.md § Roadmap Selection (Always Required)`): `~/.roadmaps/{name}/` is a
-   directory that holds `project.db`. A name with no entry under `~/.roadmaps/`, a
-   directory without `project.db`, and an entry that is neither a directory nor a
-   symbolic link, such as a regular file, are each a roadmap that does not exist.
+2. A `{name}` that is not a refused form and does not correspond to an existing
+   roadmap under `~/.roadmaps/` is answered with HTTP `404 Not Found`. Whether a
+   roadmap exists is decided exactly as the CLI decides it
+   (`COMMANDS.md § Roadmap Selection (Always Required)`): the listing of
+   `~/.roadmaps/` holds a directory whose name equals `{name}` byte for byte,
+   letter case significant, and that directory holds `project.db`. A name with no
+   entry under `~/.roadmaps/`, a name that differs from a listed roadmap's only in
+   letter case, a directory without `project.db`, and an entry that is neither a
+   directory nor a symbolic link, such as a regular file, are each a roadmap that
+   does not exist.
    Every route under `/roadmaps/{name}` answers each of them with the same `404` and
    the same body as a name under which nothing exists, writes no log record
    ([What Is Not Logged](#what-is-not-logged), item 1), and reads nothing further;
@@ -1050,6 +1084,22 @@ Path-parameter rules:
    under it — `/roadmaps/{name}/tasks/{id}/data` among them — matches no route in
    the table above and is answered with HTTP `404 Not Found`, as every path no
    route matches is. The interface serves no JSON for a task.
+6. **A roadmap name written into a URL is percent-encoded as one path segment.**
+   Every URL the server writes that carries a roadmap name — each link of the
+   roadmap index, each item of the roadmap switcher, each sidebar link, every
+   link from one roadmap page to another, and every URL a page's script is given
+   for the roadmap, the graph data endpoint's among them — carries the name
+   percent-encoded as a single path segment (RFC 3986, Section 3.3): the
+   segment holds only characters a path segment permits, and every other octet
+   of the name's UTF-8 encoding is written as `%` and two hexadecimal digits. A
+   space, `%`, `?`, `#`, and every octet of a non-ASCII character are
+   always encoded, so a space becomes `%20`, `%` becomes `%25`, `?` becomes `%3F`,
+   and `#` becomes `%23`. An unreserved character — an ASCII letter or digit,
+   `-`, `.`, `_`, or `~` — is never encoded, so a name such as `kgA634` is
+   written unchanged. Following such a link therefore delivers, after the
+   router's decoding of rule 1, exactly the name the server encoded. Where a name
+   is shown as text rather than placed in a URL, it is the name itself, escaped
+   by `html/template` as every other value the interface shows.
 
 HTTP status mapping for page and data routes:
 
@@ -1084,10 +1134,14 @@ how the `rmp web` process itself terminates.
 - **Route:** `GET /`
 - **Content:** A list of every roadmap discovered under `~/.roadmaps/`, using the
   same discovery rule the CLI uses for `rmp roadmap list`: each immediate
-  subdirectory of `~/.roadmaps/` that contains a `project.db` and whose name
-  satisfies every rule of `COMMANDS.md § Roadmap Name Validation` is one roadmap,
-  and every other entry is skipped silently (see `COMMANDS.md § List Roadmaps`
-  and `ARCHITECTURE.md § Directory Structure`, location rule 9). For each roadmap the page links to its dashboard page (the
+  subdirectory of `~/.roadmaps/` that contains a `project.db` and whose name is
+  not a form `COMMANDS.md § Existing Roadmap Name Resolution` refuses is one
+  roadmap, whether or not `roadmap create` would accept its name, and every other
+  entry is skipped silently (see `COMMANDS.md § List Roadmaps` and
+  `ARCHITECTURE.md § Directory Structure`, location rule 9). Each roadmap is
+  shown under its name exactly as the listing returns it, and each link carries
+  that name percent-encoded as one path segment
+  ([Routes and Pages](#routes-and-pages), path-parameter rule 6). For each roadmap the page links to its dashboard page (the
   landing page, `/roadmaps/{name}`) and its knowledge-graph page
   (`/roadmaps/{name}/graph`). Selecting a roadmap lands the user on that
   roadmap's dashboard page.
@@ -1451,7 +1505,7 @@ how the `rmp web` process itself terminates.
 - **Dates.** Every timestamp the page displays is written as
   [Date and Time Display](#date-and-time-display) specifies. The chart data block
   carries no date (see `DATA_FORMATS.md § Dashboard Chart Data`).
-- **Path parameters.** `{name}` is validated against the roadmap-name rules exactly
+- **Path parameters.** `{name}` is judged by the existing-roadmap name rule exactly
   as on the other roadmap routes; an invalid or nonexistent `{name}` returns HTTP
   `404 Not Found` (see [Routes and Pages](#routes-and-pages)).
 - **Read-only.** The page renders data only. It contains no form, button, or link
@@ -2370,7 +2424,7 @@ how the `rmp web` process itself terminates.
   number of active filters, and no query is issued per row. Following a row's link
   to its task page is a separate request for that one task, made only when the user
   follows it.
-- **Path parameters.** `{name}` is validated against the roadmap-name rules
+- **Path parameters.** `{name}` is judged by the existing-roadmap name rule
   exactly as on the other roadmap routes (the path-traversal guard in
   [Routes and Pages](#routes-and-pages) and
   [Security and Constraints](#security-and-constraints)); an invalid or
@@ -2462,7 +2516,7 @@ how the `rmp web` process itself terminates.
   [Sprint Detail Sub-Template](#sprint-detail-sub-template)). The card shows the
   comments of the sprint itself, not those of its member tasks; a task's comments
   are shown on that task's own page.
-- **Path parameters.** `{name}` is validated against the roadmap-name rules
+- **Path parameters.** `{name}` is judged by the existing-roadmap name rule
   exactly as on the other roadmap routes (the path-traversal guard in
   [Routes and Pages](#routes-and-pages) and
   [Security and Constraints](#security-and-constraints)); an invalid or
@@ -2528,7 +2582,8 @@ how the `rmp web` process itself terminates.
   1. the **side column** (`col-12 col-lg-4`), which holds the **Sprint card** and,
      below it, the **Details card**;
   2. the **main column** (`col-12 col-lg-8`), which holds the four **Markdown
-     field cards** and, below them, the **Comments card**.
+     field cards**, below them the **Relationships card**, and, below it, the
+     **Comments card**.
 
   The side column comes first in the document. Below Tabler's `lg` breakpoint
   (`992px`) the two columns stack into one, so a reader on a narrow viewport meets
@@ -2679,7 +2734,60 @@ how the `rmp web` process itself terminates.
   [Markdown Rendering](#markdown-rendering), rule 13). The rendered
   content wraps within its card, and a wide table or code block scrolls inside its
   own box, so no forced horizontal scrolling of the page is introduced.
-- **Comments card.** The last card of the main column presents the task's
+- **Relationships card.** The main column holds, after the four Markdown field
+  cards and before the Comments card, one Tabler `card` that presents the tasks
+  related to the task, grouped by relationship, in the manner of GitLab's
+  "Linked items" widget: each group is a list of related tasks headed by its label
+  and its count. The card carries the attribute
+  `data-role="task-relationships-card"`, and its `card-header` carries a
+  `card-title` reading `Relationships`. The card is always present, whatever the
+  task's relationships.
+  - **Three blocks, in this order.** The card body holds at most these three
+    blocks, in this order. A block is rendered only when it lists at least one
+    task; a block that lists none is absent, and leaves no header, no badge, and no
+    element in the card body:
+
+    | Block label | Tasks listed | Row order |
+    |---|---|---|
+    | `Blocks` | The tasks in the task's `blocks` field: the tasks that depend on this task | The order in which the field lists the ids |
+    | `Depends` | The tasks in the task's `depends_on` field: the tasks this task depends on | The order in which the field lists the ids |
+    | `Sub-tasks` | The task's direct subtasks: the tasks whose `parent_task_id` is this task's `id`, one level only, so a subtask of a subtask is not listed | `id` ascending |
+
+    The fields and their direction are defined in `MODELS.md § Task` and
+    `DATABASE.md § task_dependencies Table`; the card does not redefine them.
+  - **Block markup.** Each block is one Tabler list, a
+    `<div class="list-group list-group-flush">`, whose first child is a
+    `<div class="list-group-header">` holding the block's label followed by a
+    Tabler badge showing the number of tasks in the block, which is therefore at
+    least `1`. The badge
+    is the badge of the Comments card's header count: the neutral
+    `bg-secondary-lt` variant, because a count carries no status for the colour
+    mapping to key on (see
+    [Status, Priority, and Severity Badge Colours](#status-priority-and-severity-badge-colours),
+    rule 2). The header is followed by one `<div class="list-group-item">` per
+    related task, in the block's row order.
+  - **What each row shows.** For one related task, in this order: the task
+    reference `#<id>`, as plain text; the task's `type` exactly as the `TaskType`
+    enum spells it (see `MODELS.md § Enums`), as plain text and not as a badge;
+    the task's `title`, as a link; and the task's `status` as a badge whose text is
+    the value exactly as the `TaskStatus` enum spells it and whose colour is the
+    variant the task status mapping assigns to that value in
+    [Status, Priority, and Severity Badge Colours](#status-priority-and-severity-badge-colours).
+  - **The title is a link.** The title of each row is one `<a>` element whose
+    `href` is `/roadmaps/{name}/tasks/{id}`: the page of the related task, in the
+    same roadmap, built only from the validated roadmap segment of the request path
+    and the related task's integer `id`, never from text an author wrote. The link
+    carries no `target` and no `rel`, exactly as the task-reference links of the
+    **Details card** do.
+  - **No related task.** When none of the three blocks lists a task, the card is
+    still rendered, with its `data-role`, its `card-header`, and its `card-title`,
+    and its body holds exactly one line in the secondary text colour
+    (`text-secondary`) reading exactly `No related tasks`, and no `list-group`.
+  - **The Details card is unchanged.** The card adds a presentation of the related
+    tasks; it does not replace the `Subtasks`, `Depends on`, and `Blocks` fields of
+    the **Details card**, which keeps its thirteen fields.
+- **Comments card.** The last card of the main column, after the
+  **Relationships card**, presents the task's
   comments — the task's work log — as a chronological timeline. The fields of a
   comment are defined for the `TaskComment` model in `MODELS.md § Task Comment`;
   the page does not redefine them. The card is the Comments card of the Roadmap
@@ -2735,15 +2843,16 @@ how the `rmp web` process itself terminates.
   every comment `body` (see [Frontend Rules](#frontend-rules), rules 1 and 7, and
   [Security and Constraints](#security-and-constraints), rule 7). A task `title`
   containing HTML markup therefore renders as visible characters, in the page
-  header and in the document title alike.
+  header, in the document title, and in a row of another task's
+  **Relationships card** alike.
 - **Read-only.** The page renders data only. It contains no form, no button, and
   no link that submits a change; there is no edit affordance of any kind, and no
   input other than the disabled checkbox of a rendered Markdown task-list item,
   which can be neither checked nor unchecked (see
   [Markdown Rendering](#markdown-rendering), rule 3). Its links — the back link,
-  the sprint link, the task-reference links of the Details card, and the links of
-  rendered Markdown — only navigate. Comments are
-  displayed, never created, edited, or deleted from the web interface, and the
+  the sprint link, the task-reference links of the Details card, the title links
+  of the Relationships card, and the links of rendered Markdown — only navigate.
+  Comments are displayed, never created, edited, or deleted from the web interface, and the
   `rmp` CLI remains the sole write path (see
   [Security and Constraints](#security-and-constraints)).
 - **Read cost.** The page issues a fixed number of read queries, whatever the task
@@ -2758,16 +2867,24 @@ how the `rmp web` process itself terminates.
   4. only when that resolution finds a sprint, the sprint itself and its member
      tasks in `sprint_tasks` position order (see
      `DATABASE.md § List Sprint Tasks Ordered by Position`), the reads the Roadmap
-     Sprint Page issues for its own sprint.
+     Sprint Page issues for its own sprint;
+  5. one for the related tasks of the **Relationships card**: the `id`, `type`,
+     `title`, and `status` of every task whose `id` is in the task's `depends_on`
+     or `blocks` field and of every task whose `parent_task_id` is the task's
+     `id`, through `DATABASE.md § List the Related Tasks of One Task`, issued
+     whatever the task's relationships.
 
-  That is at most five queries, and three for a task that belongs to no sprint.
+  That is at most six queries, and four for a task that belongs to no sprint.
   The position and the progress of the **Sprint card** are computed in memory over
-  the member tasks already read. No query is issued per comment or per member
-  task, so the number of queries does not grow with the number of comments, of
-  member tasks, or of the roadmap's tasks. The page reads the comment bodies of
+  the member tasks already read, and the blocks of the **Relationships card**, or
+  its `No related tasks` line, are formed in memory from the related tasks already
+  read. No query is
+  issued per comment, per member task, or per related task, so the number of
+  queries does not grow with the number of comments, of member tasks, of related
+  tasks, or of the roadmap's tasks. The page reads the comment bodies of
   this one task and of no other (see
   [Tasks and Sprints from SQLite](#tasks-and-sprints-from-sqlite)).
-- **Path parameters.** `{name}` is validated against the roadmap-name rules
+- **Path parameters.** `{name}` is judged by the existing-roadmap name rule
   exactly as on the other roadmap routes (the path-traversal guard in
   [Routes and Pages](#routes-and-pages) and
   [Security and Constraints](#security-and-constraints)); an invalid or
@@ -2908,7 +3025,7 @@ how the `rmp web` process itself terminates.
   unbounded or oversized audit limit to `MaxAuditLimit` (value **500**; see
   `DATABASE.md § Audit Result Limit`). A fixed 100-entries-per-page request is
   always within that cap, so the page-size request never exceeds the hard cap.
-- **Path parameters.** `{name}` is validated against the roadmap-name rules exactly
+- **Path parameters.** `{name}` is judged by the existing-roadmap name rule exactly
   as on the other roadmap routes (the path-traversal guard in
   [Routes and Pages](#routes-and-pages) and
   [Security and Constraints](#security-and-constraints)); an invalid or nonexistent
@@ -4205,8 +4322,12 @@ of an internal read error, and what the body carries.
    and is surfaced with this same message; the budget is specified in
    [Graph Query Time Budget](#graph-query-time-budget). A statement sent to a
    graph server that then stopped answering is an execution failure of this same
-   case too, for the reason rule 10 gives. The endpoint answers HTTP
-   `400 Bad Request` with `kind` `execution` in every case of this rule.
+   case too, for the reason rule 10 gives, and so is a statement whose result
+   exceeds the received result ceiling, for the reason rule 15 gives, and a
+   statement whose result has a single row larger than the client accepts in one
+   message, for the reason rule 16 gives. The
+   endpoint answers HTTP `400 Bad Request` with `kind` `execution` in every case
+   of this rule.
 
 3. **In-place, non-fatal.** In every case the message is shown in place on the
    page, the page does not crash, and the failure triggers no navigation, exactly
@@ -4278,6 +4399,10 @@ of an internal read error, and what the body carries.
    boundary this endpoint classifies by. The distinction the caller needs is
    carried in the body, by an `error` that names the contention (rule 11), and not
    by a status that would have to assert something else in order to carry it.
+   A request whose retry is exhausted on revoked snapshots carries this same
+   `400` and this same `execution` kind, for the same reasons: the server was
+   reached and ran the statement, and the failure surfaced once it was running
+   (rule 14).
 
 5. **The `limit` is resolved first and the prefix is examined second, so no two
    kinds can both apply.** One request can carry an invalid `limit` together with
@@ -4330,13 +4455,26 @@ of an internal read error, and what the body carries.
    case 1's message requires; and the `error` of a plan-prefix refusal is the one
    fixed line rule 12 publishes. That line is `rmp`'s own text, because nothing ran
    to produce a diagnostic, and it has no CLI counterpart to read alike, because
-   `rmp graph client` publishes a plan rather than refusing the prefix. Two
+   `rmp graph client` publishes a plan rather than refusing the prefix. Six
    execution failures are the exception to the engine's diagnostic, and in
-   both of them the CLI prints its own text too, so the rule that the two surfaces
+   each of them the CLI prints its own text too, so the rule that the two surfaces
    read alike is kept rather than broken: a lost or silent server connection
    (rule 10) and an exhausted serialisation retry (rule 11) carry `rmp`'s own
    line, because no engine produced either failure and there is no engine
-   diagnostic to carry. A field the engine refuses as too long for its durable
+   diagnostic to carry. A batched statement that stopped before completing
+   (rule 13) carries `rmp`'s own line too, as the CLI does, because it must say
+   which batches remain committed, which an engine diagnostic naming only a
+   server session does not. A retry exhausted on revoked snapshots (rule 14) carries
+   `rmp`'s own line too, as the CLI does, because the only diagnostic the
+   engine's server forwards for it is a generic message naming a server session,
+   which tells the reader nothing to act on. A result over the received result
+   ceiling (rule 15) carries `rmp`'s own line too, as the CLI does, because the
+   client stopped receiving the result and no engine produced a diagnostic. A
+   result with a single row larger than the client accepts in one message
+   (rule 16) carries `rmp`'s own line too, as the CLI does, ending with the
+   protocol library's error text rather than an engine diagnostic, because the
+   client refused the message and no engine produced a diagnostic. A
+   field the engine refuses as too long for its durable
    format is the one execution failure where the CLI prints a line of its own and
    the endpoint does not: the endpoint's `error` is `query failed to execute: `
    followed by the engine's diagnostic, as for any other engine failure, while
@@ -4391,7 +4529,9 @@ of an internal read error, and what the body carries.
     endpoint's backstop deadline, which is what a statement the budget cut
     mid-write looks like from outside (`GRAPH.md § Server Resolution`, rule 7).
     A connection that the request's own cancellation closed belongs to neither: it
-    is rule 8's abandoned request. Each of the two leaves the endpoint unable to
+    is rule 8's abandoned request. Nor does a connection the client closed itself,
+    on the received result ceiling or on a message larger than it accepts: those
+    are rules 15 and 16, whose outcome is known. Each of the two leaves the endpoint unable to
     say whether the statement committed,
     because a commit is made durable before it is acknowledged. The endpoint
     answers `400` with `kind` `execution`, and its `error` names the lost or silent
@@ -4502,6 +4642,111 @@ of an internal read error, and what the body carries.
     status is the one rule 4 settles for every query-bar failure, the page
     surfaces the `error` in place as rule 3 requires, and the refusal is recorded
     as every other query-bar failure is (see [What Is Logged](#what-is-logged)).
+
+13. **A batched statement that stops before completing is an execution failure,
+    and its `error` says what remains committed.** A statement written with
+    `CALL { ... } IN TRANSACTIONS` commits each batch as a transaction of its own,
+    so when one batch fails, the batches committed before it remain committed
+    (`GRAPH.md § Error Handling and Exit Codes`, rule 13). The endpoint sends such
+    a statement like any other, and its failure is answered as an execution
+    failure, HTTP `400` with `kind` `execution` — the status rule 4 settles —
+    carrying as its `error` the same batched-statement line `rmp` prints for the
+    same condition (`COMMANDS.md § Client Error Cases`). That line states the
+    number of batches that remain committed when the engine transmits it, and
+    states that some batches may have been committed and that their number is
+    unknown when it does not; the endpoint selects between the two exactly as the
+    client does, because it reads the failure through the same client. The
+    endpoint MUST NOT re-send the statement, under the retry policy or otherwise:
+    a re-send would apply the committed batches a second time. A caller who reads
+    the page's message therefore learns that the graph shown may no longer be the
+    graph stored, which an engine diagnostic naming only a server session would
+    not tell it. This is the fifth reason the `execution` kind arises, and it
+    changes neither the status nor the kind set rule 4 enumerates.
+
+14. **A retry exhausted on revoked snapshots is an execution failure, and its
+    `error` names the revoked snapshot rather than the contention or the
+    engine.** A read-only statement that concurrent writes outpace inside the
+    server can have its snapshot revoked, and the engine's server reports that
+    under the code it gives a lost conflict. The client this endpoint shares
+    with the CLI tells the two apart by the message the server forwards and
+    re-sends the statement under the same retry policy
+    (`GRAPH.md § Concurrency Inside the Server`, rules 3 and 4). Nothing of that
+    reaches the page while a retry succeeds: a request whose retry eventually
+    succeeds is answered HTTP `200` like any other. Only when every attempt of
+    the policy meets a revoked snapshot does the request fail. It then fails as
+    an execution failure, HTTP `400` with `kind` `execution` — the status rule 4
+    settles — carrying as its `error` the same revoked-snapshot line `rmp`
+    prints for the same condition (`COMMANDS.md § Client Error Cases`), and not
+    the contention line of rule 11, whose remedy of spreading writes does not
+    apply to a statement that wrote nothing. When the attempts of one request
+    met both conditions, the `error` is the line of the condition the last
+    attempt met — the contention line of rule 11 if it lost a conflict, the
+    revoked-snapshot line if its snapshot was revoked — exactly as the client
+    decides for the CLI (`GRAPH.md § Concurrency Inside the Server`, rules 4
+    and 9). The endpoint MUST NOT re-send the
+    statement outside the retry policy. This is the sixth reason the
+    `execution` kind arises, and it changes neither the status nor the kind set
+    rule 4 enumerates.
+
+15. **A result over the received result ceiling is an execution failure, and
+    nothing of it is rendered.** The client this endpoint shares with the CLI
+    receives at most 256 MiB of record bytes for one statement and stops
+    receiving a result that exceeds that ceiling
+    (`GRAPH.md § Received Result Ceiling`). The endpoint renders no node and no
+    edge of such a result: a partial graph would be presented as the answer to
+    the statement, which it is not. The request fails as an execution failure,
+    HTTP `400` with `kind` `execution` — the status rule 4 settles, and the kind
+    rule 6 assigns to a failure that surfaced once the statement was running —
+    carrying as its `error` `query failed to execute: ` followed by the ceiling
+    line `rmp` prints for the same condition (`COMMANDS.md § Client Error Cases`),
+    taken from `graph result exceeded` to its end, without the sentinel prefix
+    that precedes it on stderr. The wording is the CLI's unchanged, its
+    "nothing was printed" included, so one condition reads the same on both
+    surfaces. That line is `rmp`'s own text,
+    and its remedy — add a `LIMIT`, or narrow the `RETURN` — is the correction
+    the `execution` kind names. It says that any change the statement made was
+    committed, because a statement that writes is committed whole before its
+    first row is returned, and the page's user must not read the failure as a
+    write that did not happen. `413` is not the status: RFC 9110, Section
+    15.5.14, defines it for request content larger than the server will process,
+    and what is too large here is the result, not the request. The ceiling
+    applies whether or not the endpoint injected its node `LIMIT`. The endpoint
+    MUST NOT re-send the statement. This is the seventh reason the `execution`
+    kind arises, and it changes neither the status nor the kind set rule 4
+    enumerates.
+
+16. **A result with a single row larger than the client accepts in one message
+    is an execution failure, and nothing of it is rendered.** The client this
+    endpoint shares with the CLI reads each message with the protocol library's
+    limit on one message and its decoder's budget for one message, and closes
+    the connection when either refuses one
+    (`GRAPH.md § Received Result Ceiling`, rule 4). The endpoint renders no node
+    and no edge of such a result, for rule 15's reason. The request fails as an
+    execution failure, HTTP `400` with `kind` `execution` — the status rule 4
+    settles, and the kind rule 6 assigns to a failure that surfaced once the
+    statement was running — carrying as its `error` `query failed to execute: `
+    followed by the single-row line `rmp` prints for the same condition
+    (`COMMANDS.md § Client Error Cases`), taken from
+    `graph result has a single row` to its end, without the sentinel prefix
+    that precedes it on stderr. The wording is the CLI's unchanged, its
+    "nothing was printed" and the protocol library's error text at its end
+    included, so one condition reads the same on both surfaces. It is not the
+    lost-connection text of rule 10: the client closed the connection itself,
+    and the outcome is known — any change the statement made was committed,
+    which the line says. Its remedy — narrow the `RETURN` to fewer or smaller
+    values — is the correction the `execution` kind names; a `LIMIT`, injected
+    or written, does not clear it, because one row is at fault. The endpoint
+    MUST NOT re-send the statement.
+
+    **The default query meets this failure as any other statement does.** A
+    node or relationship holding a property value that makes its row larger
+    than the client accepts fails the request for the default query too, and
+    the page shows this rule's message in place, as rule 3 requires, for as
+    long as the graph holds that value. The endpoint does not change the
+    default query, and does not skip, truncate or omit the element, to avoid
+    the failure: the page reports the condition, and the graph is corrected
+    through the CLI. This is the eighth reason the `execution` kind arises, and
+    it changes neither the status nor the kind set rule 4 enumerates.
 
 ### Graph Labels Sidebar
 
@@ -4767,7 +5012,10 @@ write.
     performed on the **masked normalization** of the query (see
     `GRAPH.md § Literal-Aware Normalization`), so a `LIMIT` keyword that appears
     only inside a string literal, a comment, or a backtick-quoted identifier does
-    not count as an existing top-level `LIMIT` and does not suppress injection.
+    not count as an existing top-level `LIMIT` and does not suppress injection. A
+    `LIMIT` inside the body of a subquery is not a top-level `LIMIT` either, and
+    does not suppress injection: it bounds the rows of that body and not the
+    statement's result (see **The decision reads the top level only** below).
   - **Suppression 2: the statement admits no `LIMIT` clause.** Not every statement
     the engine accepts can carry a `LIMIT` clause, and which ones can is decided by
     the grammar rather than by a list. **A `LIMIT` attaches only to a top-level
@@ -4825,13 +5073,51 @@ write.
     backtick-quoted identifier does not affect it: a write whose only `RETURN` sits
     inside a property value is still a write with no projection.
 
-    The general rule is decided by the **presence** of a `RETURN`, not by a parse,
-    and it errs deliberately towards judging a statement limitable. A statement
-    wrongly judged limitable keeps the node cap it would otherwise escape, and
-    fails in the parser only in the exotic case where the `RETURN` it carries is
-    confined to a subquery and the statement has no top-level projection of its
-    own. Erring the other way would silently withdraw the cap from ordinary
-    queries, which is the outcome the cap exists to prevent.
+    The general rule is decided by the **presence** of a top-level `RETURN`, not by
+    a parse, and it errs deliberately towards judging a statement limitable.
+    Erring the other way would silently withdraw the cap from ordinary queries,
+    which is the outcome the cap exists to prevent.
+  - **The decision reads the top level only.** A `RETURN` or a `LIMIT` decides
+    either suppression only when it lies at the statement's top level, outside the
+    body of every subquery; a subquery body never decides. Four subquery forms
+    carry a body that may hold a `RETURN` or a `LIMIT` of its own: the `CALL { ... }`
+    clause, with or without `IN TRANSACTIONS`, and the `EXISTS { ... }`,
+    `COUNT { ... }` and `COLLECT { ... }` expressions. A `RETURN` in such a body
+    projects that body's rows into the enclosing statement and is not the
+    statement's projection, and a `LIMIT` there bounds those rows and not the
+    statement's result. A statement whose only `RETURN` is in a subquery body
+    therefore admits no `LIMIT` and is not injected into, and a statement whose
+    only `LIMIT` is in a subquery body is injected into when its own top level
+    carries a `RETURN`.
+
+    **The top level is recognised by braces.** Every subquery form delimits its
+    body with braces, so a keyword lies at the top level exactly when, in the
+    masked normalization, every opening brace before it has been closed before it.
+    The other constructs Cypher writes with braces — a map literal, an inline
+    property map, a map projection, a quantifier, an `OPTIONS` map — carry no
+    clause, so counting their braces never moves a clause keyword in or out of the
+    top level; and a brace inside a string literal, a comment, or a backtick-quoted
+    identifier is masked and is not counted. The recognition parses nothing and
+    refuses nothing, as before.
+
+    The forms the rule decides, and how it decides each, are these, and the
+    regression test of `GRAPH.md § Dependency Maturity Risk`, mitigation 5,
+    asserts every row in both directions:
+
+    | Statement | Top-level `RETURN` | Top-level `LIMIT` | The endpoint |
+    |-----------|--------------------|-------------------|--------------|
+    | `MATCH (n) RETURN n` | Yes | No | Injects |
+    | `MATCH (n) RETURN n LIMIT 5` | Yes | Yes | Does not inject |
+    | `MATCH (t) CALL { WITH t RETURN t.n AS d } SET t.d = d` | No | No | Does not inject |
+    | `MATCH (b:Bulk) CALL { WITH b MATCH (b)-[:HAS]->(c) RETURN c AS child LIMIT 1 } RETURN b` | Yes | No | Injects |
+    | `UNWIND [1, 2, 3] AS i CALL { WITH i CREATE (:Probe {v: i}) } IN TRANSACTIONS OF 1 ROWS` | No | No | Does not inject |
+    | `MATCH (n) WHERE COUNT { MATCH (n)-->(m) RETURN m } > 1 SET n.busy = true` | No | No | Does not inject |
+    | `MATCH (n) WHERE COUNT { MATCH (n)-->(m) RETURN m } > 1 RETURN n` | Yes | No | Injects |
+    | `MATCH (n) WHERE EXISTS { MATCH (n)-->(m) RETURN m LIMIT 1 } SET n.linked = true` | No | No | Does not inject |
+    | `MATCH (n) WHERE EXISTS { MATCH (n)-->(m) RETURN m LIMIT 1 } RETURN n` | Yes | No | Injects |
+    | `MATCH (n) SET n.names = COLLECT { MATCH (n)-->(m) RETURN m.name }` | No | No | Does not inject |
+    | `MATCH (n) RETURN n, COLLECT { MATCH (n)-->(m) RETURN m.name LIMIT 3 } AS names` | Yes | No | Injects |
+    | `SHOW INDEXES YIELD name RETURN name` | Yes | No | Does not inject (schema introspection) |
 
     The schema-introspection class is recognised **anchored to the start of the
     statement**, so a `SHOW` appearing inside a larger statement, and an
@@ -4962,7 +5248,8 @@ re-presents an earlier, now-stale response in its place.
    `DOING` and `CLOSED` columns reordered by `started_at` and `closed_at`
    descending — again with no further query per column and none per card (see
    [Sprint Detail Sub-Template](#sprint-detail-sub-template)); the task page
-   reads that task, its comments, its sprint membership, and — when it belongs to
+   reads that task, its comments, the tasks related to it, its sprint membership,
+   and — when it belongs to
    a sprint — that sprint and its member tasks, a fixed number of queries (see
    [Roadmap Task Page](#roadmap-task-page), **Read cost**); the
    audit log page reads the
@@ -5192,8 +5479,9 @@ re-presents an earlier, now-stale response in its place.
      `GRAPH.md § Concurrency Inside the Server`). A slow statement submitted
      through one query bar no longer delays another request against the same
      roadmap on this side of the socket. What a request may still meet is a
-     serialisation conflict, which the client retries and surfaces only when the
-     retry policy is exhausted.
+     serialisation conflict, or a revoked snapshot for a read-only statement,
+     which the client retries and surfaces only when the retry policy is
+     exhausted.
    - **The write-timeout invariant is easier to satisfy than it was, and it is
      restated rather than assumed.** Everything a request may spend before its
      response must fit inside the server's 30-second `WriteTimeout` (see
@@ -5957,7 +6245,8 @@ timestamp references this section and does not restate it.
     roadmap's own links, which is how Tabler's own sidebar menu renders a section
     label. No divider precedes it: Tabler's section title separates the section
     by its own top margin, so the sidebar carries no `dropdown-divider` and no
-    other horizontal rule between the roadmap-index entry and the label. The vendored
+    other horizontal rule before the label, which is the first item of the
+    sidebar's `<ul class="navbar-nav">`. The vendored
     distribution styles `.navbar-nav .nav-section-title` inside a vertical navbar
     — small, uppercase, letter-spaced, and muted — and gives it the same
     horizontal padding it gives the sidebar's `nav-link` elements, so the label
@@ -6048,15 +6337,28 @@ timestamp references this section and does not restate it.
     (hamburger) behaviour specified in
     [Responsive and Mobile-First Design](#responsive-and-mobile-first-design) is
     unchanged, with a single control driving it.
+
+    **The roadmap index page is the one exception.** The sidebar's menu lists
+    only the views of a roadmap (rule 19), and `/` belongs to no roadmap, so on
+    the roadmap index page the menu would be empty and the toggler would open
+    nothing. On that page the sidebar `<aside>` holds the sidebar brand of rule 11
+    and nothing else: it renders no `navbar-toggler` and no `#sidebar-menu`
+    collapse, and therefore no `<nav aria-label="Sidebar">` landmark. The brand is
+    shown at every viewport width, and the page offers no off-canvas menu. Every
+    roadmap-scoped page renders the toggler and the collapse exactly as this rule
+    states.
 14. **`aria-current` on the active navigation link.** Tabler marks the active entry
     of its vertical navbar with the `active` class on the `<li class="nav-item">`,
     and marks the active link of its navigation examples with `aria-current="page"`
     on the `<a class="nav-link">`. The templates MUST do both wherever they
     highlight the active view: the `<li>` carries `active` and the `<a>` inside it
-    carries `aria-current="page"`. This applies to the sidebar's roadmap-index entry
-    and to the active view among a roadmap's Dashboard, Sprints, Tasks, Audit, and
-    Graph links (see rule 1), so the active view reaches assistive technology and is not
-    conveyed by colour alone.
+    carries `aria-current="page"`. This applies to the active view among a
+    roadmap's Dashboard, Sprints, Tasks, Audit, and Graph links (see rule 1), so
+    the active view reaches assistive technology and is not conveyed by colour
+    alone. The sidebar carries no roadmap-index entry: the sidebar brand is the
+    way to the roadmap index, and on the roadmap index page the sidebar holds no
+    link but the brand (rule 13). The roadmap switcher's active item marks the selected roadmap, not the
+    page, and carries `aria-current="true"` instead (rule 19).
 15. **Pagination is wrapped in a labelled `nav`.** Tabler emits its pagination
     component inside a `<nav>` element carrying a descriptive `aria-label`, which is
     also how Bootstrap, the framework Tabler is built on (see rule 1), specifies
@@ -6117,38 +6419,167 @@ timestamp references this section and does not restate it.
     distribution governs: the templates MUST NOT render the page body as
     `<main class="page-body">`, and MUST NOT place the page header outside the
     `<main>`.
-19. **The top navbar names the selected roadmap.** The shell's top navbar carries
-    one thing: the name of the roadmap whose data the current page shows. Every
-    page but the roadmap index is scoped to a single roadmap — its dashboard, its
-    sprints, one of those sprints, its tasks, one of those tasks, its audit log, or its knowledge
-    graph — and the name
-    is what tells one roadmap's pages from another's at a glance. The sidebar's own
-    per-roadmap section label collapses out of sight behind the off-canvas menu on
-    a small viewport (rule 5), so the top navbar is the one region that names the
-    selected roadmap at every viewport width.
+19. **The top navbar holds the roadmap switcher.** The shell's top navbar
+    carries one thing on every page, the roadmap index included: the roadmap
+    switcher, a Tabler dropdown that names the roadmap whose data the current page
+    shows and lists every roadmap, each item leading to the corresponding view
+    of that roadmap (see **Switch target** below). Every page but the roadmap index is scoped to a single roadmap — its
+    dashboard, its sprints, one of those sprints, its tasks, one of those tasks,
+    its audit log, or its knowledge graph — and the name is what tells one
+    roadmap's pages from another's at a glance. The sidebar's own per-roadmap
+    section label collapses out of sight behind the off-canvas menu on a small
+    viewport (rule 5), so the top navbar is the one region that names the selected
+    roadmap at every viewport width. The sidebar carries no entry listing the
+    roadmaps: the sidebar brand, a link to `/`, is the way to the roadmap index
+    (rules 11 and 14).
 
-    The name is rendered prominently and with vendored Tabler classes only: the
-    name alone, carrying Tabler's `h3` type utility, inside the
-    `navbar-nav flex-row` / `nav-item` idiom Tabler uses for the top navbar's own
-    content. Because the top `<header>` carries no `navbar-expand-*` class (rule 12),
-    the vendored `.navbar-nav` rule lays the list out as a column, and the
-    `flex-row` utility is what keeps it a row. **No glyph precedes it.** An icon here would be the same on every
-    page of every roadmap, so it would distinguish nothing, while the sidebar
-    already gives each of the roadmap's views its own distinguishing glyph; a
-    roadmap is identified by its name, which is what the URL, the sidebar label,
-    and the document title all use (see [Document Title](#document-title)). A long name is truncated with Tabler's `text-truncate`
-    rather than wrapped or allowed to overflow, so the navbar keeps its height and
-    the page never scrolls horizontally because of it (see
-    [Responsive and Mobile-First Design](#responsive-and-mobile-first-design)). The
-    name shown is the validated roadmap segment of the request path — the same
-    value that selected the database (see [Routes and Pages](#routes-and-pages)) —
-    rendered through `html/template` as text, so it is escaped exactly like every
-    other value the interface shows.
+    **Markup.** The switcher is the last child of the top navbar's `container-xl`
+    (rule 17) and sits at its right edge. It follows the Tabler dropdown
+    component as the Tabler documentation specifies it
+    (<https://docs.tabler.io/ui/components/dropdown>): a `<div class="dropdown">`
+    wrapping a `btn dropdown-toggle` trigger that carries
+    `data-bs-toggle="dropdown"`, followed by its `dropdown-menu`. The markup is
+    exactly:
 
-    **The roadmap index page names no roadmap.** `/` lists the roadmaps and belongs
-    to none of them, so its top navbar renders nothing at all: no name and no
-    placeholder text. The region is simply empty, exactly as the sidebar's
-    per-roadmap section is absent on that page.
+    ```html
+    <div class="ms-auto min-w-0">
+      <div class="dropdown">
+        <button type="button" class="btn dropdown-toggle mw-100" data-bs-toggle="dropdown" data-role="roadmap-switcher">
+          <span class="visually-hidden">Current roadmap: </span><span class="text-truncate" data-role="active-roadmap">NAME</span>
+        </button>
+        <div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable">
+          <span class="dropdown-header">Roadmaps</span>
+          <a class="dropdown-item text-wrap text-break" href="TARGET">NAME</a>
+        </div>
+      </div>
+    </div>
+    ```
+
+    - **The toggle.** The trigger is a `<button type="button">`: the
+      documentation's accessibility notes require the trigger to be a button or
+      a link with an `href`, and the switcher's trigger opens a menu and
+      navigates nowhere. The served markup carries no `aria-expanded`
+      attribute on it: the same notes state that Bootstrap toggles
+      `aria-expanded` on the trigger and that it is not set by hand. On a
+      roadmap-scoped page the toggle holds the visually hidden prefix
+      `Current roadmap: ` followed by the
+      `<span class="text-truncate" data-role="active-roadmap">` holding the
+      selected roadmap's name, so assistive technology announces the control as
+      `Current roadmap: <name>`. On the roadmap index page, which belongs to no
+      roadmap, the toggle holds no visually hidden prefix, and its
+      `data-role="active-roadmap"` span holds the text `Select roadmap`. The name
+      shown is the validated roadmap segment of the request path — the same value
+      that selected the database (see [Routes and Pages](#routes-and-pages)) —
+      rendered through `html/template` as text, so it is escaped exactly like
+      every other value the interface shows. The toggle carries the vendored
+      `btn` class's own size, border, and padding, and no other type, size, or
+      spacing utility: in particular no `h3`. **No glyph precedes the name.** An
+      icon here would be the same on every page of every roadmap, so it would
+      distinguish nothing, while the sidebar already gives each of the roadmap's
+      views its own distinguishing glyph; a roadmap is identified by its name,
+      which is what the URL, the sidebar label, and the document title all use
+      (see [Document Title](#document-title)). The caret the vendored
+      `dropdown-toggle` class draws is the only mark beside the text. A long name
+      is truncated by `text-truncate` rather than wrapped or allowed to overflow:
+      the `min-w-0` utility on the outer element lets it shrink below the width of
+      the name, and `mw-100` keeps the button within it, so the navbar keeps its
+      height and the page never scrolls horizontally because of it (see
+      [Responsive and Mobile-First Design](#responsive-and-mobile-first-design)).
+    - **The menu.** The menu holds, first, the
+      `<span class="dropdown-header">Roadmaps</span>` header, and then one
+      `<a class="dropdown-item text-wrap text-break">` per roadmap, whose text is
+      the roadmap's name, escaped as above, and whose `href` is the switch target
+      below. A long name wraps inside its item and breaks where it must, so no
+      item widens the menu beyond the viewport. The items list every roadmap
+      discovered under `~/.roadmaps/`, by the discovery rule of
+      [Roadmap Index Page](#roadmap-index-page), in the same order as the roadmap
+      index page lists them. On a roadmap-scoped page the item of the selected
+      roadmap carries the `active` class and `aria-current="true"`, and no other
+      item carries either; on the roadmap index page no item carries either.
+      `aria-current="true"` marks the current item of a set, which is what the
+      selected roadmap is: the item does not necessarily lead to the page being
+      shown (rule 14 reserves `aria-current="page"` for that). `dropdown-menu-end`
+      aligns the menu's right edge with the toggle's, so the menu opens inward
+      from the navbar's right edge, and `dropdown-menu-scrollable` caps the
+      menu's height at the vendored `--tblr-dropdown-scrollable-height` and
+      scrolls a list longer than that.
+    - **No roadmap.** When no roadmap exists, which only the roadmap index page
+      can show, the menu holds the header followed by exactly one non-interactive
+      line, `<span class="dropdown-item disabled">No roadmaps</span>`, and no
+      `<a>` element. The vendored `.dropdown-item.disabled` rule mutes it and
+      removes it from pointer interaction, and, not being a link or a button, it
+      takes no keyboard focus.
+    - **Recorded deviation from the upstream model.** The documentation offers
+      the `dropdown-menu-arrow` style, a pointer towards the trigger; the
+      switcher's menu MUST NOT carry it, because the arrow is drawn outside the
+      menu's box and `dropdown-menu-scrollable` clips it.
+    - **Menu placement is Tabler's default.** The vendored distribution's
+      `.navbar .dropdown-menu` rule keeps the menu absolutely positioned inside
+      the top navbar, so Bootstrap places it with Popper and its default offset
+      of `0` along the toggle and `2px` away from it, aligned to the toggle's end
+      by `dropdown-menu-end`. The open menu may therefore overlap the bottom edge
+      of the navbar. The switcher carries no `data-bs-offset`, no
+      `data-bs-reference`, no `data-bs-display`, and no other attribute or project
+      stylesheet rule that changes that placement.
+    - **Nothing clips the menu.** The top `<header>` stays
+      `<header class="navbar d-print-none">` and gains no `navbar-expand-*`
+      class, which would hide the vertical sidebar (rule 12). No element that
+      encloses the switcher carries `overflow-hidden` or any other rule that
+      clips its overflow, because the open menu extends below the navbar and such
+      a rule would clip it.
+
+    **Behaviour.** The switcher is driven by the Bootstrap dropdown data API
+    alone, through its `data-bs-toggle="dropdown"` attribute, in the vendored
+    `/static/vendor/tabler/tabler.min.js` every page already loads. It adds no
+    script file, no inline script, no `style` attribute, and no
+    Content-Security-Policy change (see [Security Headers](#security-headers)),
+    and every class it uses is one the vendored distribution ships (rule 10). Its
+    keyboard behaviour is Bootstrap's: Enter or Space on the toggle opens the
+    menu, ArrowDown and ArrowUp move the focus among its items, Escape closes the
+    menu and returns the focus to the toggle, and Enter on a focused item follows
+    its link. The toggle shows the focus indicator of rule 21. Selecting an item
+    is an ordinary link navigation: the server renders the destination page, and
+    no script carries any state across.
+
+    **Switch target.** The server computes each item's `href` from the page
+    being rendered and the item's roadmap, `{target}`, as the table below fixes.
+    The target keeps the current view where that view exists in every roadmap; a
+    sprint or a task identifier belongs to its own roadmap and names nothing in
+    another, so a record page leads to the parent list of its view instead. The
+    query string and the fragment of the current request are never carried over:
+    no `href` contains a `?` or a `#`. The selected roadmap's own item follows the
+    same mapping, so on a record page it leads to that roadmap's parent list.
+
+    | Page being rendered | `href` of the item of roadmap `{target}` |
+    |---|---|
+    | Roadmap Index (`/`) | `/roadmaps/{target}` |
+    | Roadmap Dashboard (`/roadmaps/{name}`) | `/roadmaps/{target}` |
+    | Roadmap Sprints (`/roadmaps/{name}/sprints`) | `/roadmaps/{target}/sprints` |
+    | Roadmap Sprint (`/roadmaps/{name}/sprints/{id}`) | `/roadmaps/{target}/sprints` |
+    | Roadmap Tasks (`/roadmaps/{name}/tasks`) | `/roadmaps/{target}/tasks` |
+    | Roadmap Task (`/roadmaps/{name}/tasks/{id}`) | `/roadmaps/{target}/tasks` |
+    | Roadmap Audit Log (`/roadmaps/{name}/audit`) | `/roadmaps/{target}/audit` |
+    | Roadmap Knowledge-Graph (`/roadmaps/{name}/graph`) | `/roadmaps/{target}/graph` |
+
+    `{target}` is the roadmap's name as discovered, which the discovery rule has
+    already judged by `COMMANDS.md § Existing Roadmap Name Resolution`,
+    percent-encoded as one path segment
+    ([Routes and Pages](#routes-and-pages), path-parameter rule 6), and it is
+    written into the `href` through `html/template`; the item's text is the name
+    itself. For the roadmap `Q4 Planning`, on the roadmap index, the item reads
+    `Q4 Planning` and its `href` is `/roadmaps/Q4%20Planning`. No error response renders
+    the shell — each is answered with the plain body its own rule fixes — so the
+    switcher appears on the eight pages of the table and nowhere else.
+
+    **The roadmap list is read per request.** Each page reads the roadmap list
+    afresh when it is rendered, through the same discovery the roadmap index page
+    uses, so a roadmap created or removed while the server runs appears in, or
+    disappears from, the switcher on the next page load. A failure to read the
+    list is handled exactly as the roadmap index page handles it: the page is not
+    rendered, the request is answered HTTP `500` with the opaque
+    `internal server error` body, and the server writes exactly one `ERROR`
+    record (see [What Is Logged](#what-is-logged)). The page is never rendered
+    with an empty or partial switcher in place of the list it could not read.
 
     **The navbar carries no read-only indicator.** It MUST NOT carry a badge,
     label, or icon declaring the interface read-only. That the interface never
@@ -6178,10 +6609,11 @@ timestamp references this section and does not restate it.
     variation. Below the `lg` breakpoint the sidebar collapses to the off-canvas
     menu (rule 5) and this rule does not apply.
 21. **Keyboard focus is clearly visible on the header actions, the sidebar
-    links, the tasks list, the sprint board, and the scrollable tables.** The back link of a record page's header actions column — `Back to
+    links, the roadmap switcher, the tasks list, the sprint board, and the scrollable tables.** The back link of a record page's header actions column — `Back to
     tasks` on the Roadmap Task Page and the link back to the roadmap's sprints page
     on the Roadmap Sprint Page, both rendered in the page-header idiom of rule 16 —
-    and every `nav-link` of the sidebar show a clearly visible focus indicator
+    every `nav-link` of the sidebar, and the `btn` toggle of the top navbar's
+    roadmap switcher (rule 19) show a clearly visible focus indicator
     whenever they match `:focus-visible` (WCAG 2.2 Success Criterion 2.4.7, Focus
     Visible). The indicator is a solid outline at least `2px` thick drawn around
     the element, and its colour has a contrast ratio of at least 3:1 against every
@@ -6193,7 +6625,12 @@ timestamp references this section and does not restate it.
     short of it, the project override stylesheet sets the indicator on the
     element's `:focus-visible` state (rule 10); it is not shown for a pointer
     focus that does not match `:focus-visible`, and no template carries a `style`
-    attribute for it.
+    attribute for it. For the roadmap switcher's toggle this means: the vendored
+    `.btn:focus-visible` focus ring satisfies the rule only if it is a visible
+    outline meeting the thickness and contrast above; where it does not, the
+    project override stylesheet sets the indicator on the toggle's
+    `:focus-visible` state. The requirement is on the indicator the user sees,
+    whichever stylesheet draws it.
 
     The same indicator, with the same thickness and the same 3:1 contrast against
     every colour adjacent to it, is required of every element that can take
@@ -6928,7 +7365,8 @@ experience is the baseline that larger viewports enhance.
 11. **Usable task page on narrow screens.** The roadmap task page lays its cards
     out in two columns at Tabler's `lg` breakpoint (`992px`) and wider, and below
     it stacks them into one column: the Sprint card and the Details card first,
-    then the four Markdown field cards, then the Comments card (see
+    then the four Markdown field cards, then the Relationships card, then the
+    Comments card (see
     [Roadmap Task Page](#roadmap-task-page), **Layout**). At every viewport width
     the page produces no horizontal overflow (rule 2), including between `992px`
     and `1056px`, where the side column is narrowest: the Details card's datagrid
@@ -7024,7 +7462,7 @@ states explicitly.
 | Level | Meaning | Examples |
 |-------|---------|----------|
 | `ERROR` | The server failed. The condition is answered with HTTP 500 and is a fault of the server or of the environment it cannot recover from. | A roadmap's database cannot be read; a page template fails to execute; a response body fails to encode; a roadmap's derived socket path is over the platform's bound, so no graph server can ever listen there. |
-| `WARN` | The server did not fail, but an operator needs to know what happened. The condition is caused by the client or by the environment and leaves the server serving. | A query-bar request refused for an invalid limit or for an `EXPLAIN` or `PROFILE` prefix, or whose statement failed in the engine (HTTP 400); a request refused for the host it names or for the site it comes from (HTTP 403); **a graph data request for a roadmap with no graph server running (HTTP 503)**; a roadmap skipped by the startup schema migration; the interface bound to a non-loopback address. |
+| `WARN` | The server did not fail, but an operator needs to know what happened. The condition is caused by the client or by the environment and leaves the server serving. | A query-bar request refused for an invalid limit or for an `EXPLAIN` or `PROFILE` prefix, or whose statement failed in the engine, returned a result over the received result ceiling, or returned a single row larger than the client accepts in one message (HTTP 400); a request refused for the host it names or for the site it comes from (HTTP 403); **a graph data request for a roadmap with no graph server running (HTTP 503)**; a roadmap skipped by the startup schema migration; the interface bound to a non-loopback address. |
 | `INFO` | Nothing failed and nothing calls for action, but the record states how a request ended. A successful request and a successful startup write no record. | A request abandoned by its client before the server answered it (HTTP 499; see [Requests Abandoned by the Client](#requests-abandoned-by-the-client)). |
 
 ### What Is Logged
@@ -7077,13 +7515,14 @@ original meaning and its original scope: a fault the server cannot recover from.
 | any route, and the helpers | the request was abandoned by its client before the server answered it ([Requests Abandoned by the Client](#requests-abandoned-by-the-client)) | `INFO` | 499 |
 | any roadmap-scoped route | the roadmap's existence check fails with an I/O error | `ERROR` | 500 |
 | `GET /` | the roadmap list cannot be read | `ERROR` | 500 |
+| every roadmap-scoped page route | the roadmap list the roadmap switcher shows cannot be read ([UI Framework](#ui-framework), rule 19) | `ERROR` | 500 |
 | `GET /roadmaps/{name}` | the dashboard cannot be loaded | `ERROR` | 500 |
 | `GET /roadmaps/{name}/sprints` | the sprints view cannot be loaded | `ERROR` | 500 |
 | `GET /roadmaps/{name}/tasks` | the task list cannot be loaded | `ERROR` | 500 |
 | `GET /roadmaps/{name}/audit` | the audit page cannot be loaded | `ERROR` | 500 |
 | `GET /roadmaps/{name}/sprints/{id}` | the sprint cannot be loaded for a reason other than not-found | `ERROR` | 500 |
 | `GET /roadmaps/{name}/tasks/{id}` | the task page cannot be loaded for a reason other than not-found | `ERROR` | 500 |
-| `GET /roadmaps/{name}/graph/data` | the request's limit was invalid, its statement carried an `EXPLAIN` or `PROFILE` prefix, or its statement failed in the engine | `WARN` | 400 |
+| `GET /roadmaps/{name}/graph/data` | the request's limit was invalid, its statement carried an `EXPLAIN` or `PROFILE` prefix, or its statement failed in the engine, returned a result over the received result ceiling, or returned a single row larger than the client accepts in one message | `WARN` | 400 |
 | `GET /roadmaps/{name}/graph/data` | no graph server is listening for the roadmap, or a server answered but could not be reached | `WARN` | 503 |
 | `GET /roadmaps/{name}/graph/data` | the roadmap's derived socket path is over the platform's bound, or the graph cannot be reached for any other reason | `ERROR` | 500 |
 | HTML rendering | the page template fails to execute | `ERROR` | 500 |
@@ -7413,13 +7852,17 @@ Rules:
    so there is nothing for it to create.
 5. **No arbitrary filesystem serving; path-traversal guard.** The static handler
    serves only assets from the embedded asset set, never an arbitrary host
-   filesystem path. Roadmap names taken from the URL path are validated against
-   the roadmap-name rules (regex `^[a-z0-9_-]+$`, maximum 50 characters) **before**
-   they are used to build any filesystem path, so a crafted `{name}` cannot
-   traverse outside `~/.roadmaps/`. A name that fails validation is rejected with
-   HTTP `404` and never reaches the filesystem (see
-   [Routes and Pages](#routes-and-pages)). This mirrors the central roadmap-name
-   validation gate the CLI applies (see `ARCHITECTURE.md § Security Guarantees`).
+   filesystem path. Roadmap names taken from the URL path, once percent-decoded,
+   are judged by the existing-roadmap name rule
+   (`COMMANDS.md § Existing Roadmap Name Resolution`) **before** they are used to
+   build any filesystem path, so a crafted `{name}` cannot traverse outside
+   `~/.roadmaps/`: a name holding a separator or NUL, `.`, `..`, a hidden name, a
+   control character, or invalid UTF-8 is rejected with HTTP `404` and never
+   reaches the filesystem, and any other name selects a roadmap only when it
+   equals the name of a roadmap directory the listing of `~/.roadmaps/` already
+   holds (see [Routes and Pages](#routes-and-pages)). This mirrors the central
+   roadmap-name gate the CLI applies to `-r` (see
+   `ARCHITECTURE.md § Security Guarantees`).
 6. **Self-contained assets, no CDN, no external calls.** Every asset a page loads
    is served from the local server's embedded assets, and the deliverable is the
    single `rmp` binary with zero external runtime dependency. No page references a
@@ -7806,7 +8249,7 @@ Rules:
    links to. The page's only form is its filter bar, which submits by `GET` and changes
    no data; the page contains no form, button, or link that submits a change.
    `GET /roadmaps/{name}/tasks` for a non-existent roadmap, or a request whose `{name}`
-   violates the roadmap-name rules, returns HTTP 404 without touching the filesystem
+   is a form the existing-roadmap name rule refuses, returns HTTP 404 without touching the filesystem
    outside `~/.roadmaps/`. Acceptance Criteria 81, 84 to 88, 90 to 93, 128, 232, 233,
    and 244 define the list itself; Acceptance Criteria 100 to 107, 112 to 119, 121,
    122, 129, 152 to 155, 234 to 238, 243, and 248 define the filter bar and the search;
@@ -7818,7 +8261,7 @@ Rules:
    list's `table-responsive` container a named, focusable region; and Acceptance Criteria 94 to 99 and 221 to 231 fix the task page the
    rows link to.
 10. `GET /roadmaps/{name}` for a non-existent roadmap returns HTTP 404, and a
-    request whose `{name}` violates the roadmap-name rules (for example
+    request whose `{name}` is a form the existing-roadmap name rule refuses (for example
     `../etc`) returns HTTP 404 without touching the filesystem outside
     `~/.roadmaps/`.
 11. On the roadmap sprints page, the roadmap's sprints are presented as three tabs
@@ -7961,13 +8404,16 @@ Rules:
     tag, and no page loads a CSS framework or reset from a remote origin; the
     Tabler CSS framework in use is vendored and served from `/static/...`.
 30. Every page renders in the Tabler admin-shell layout — a navigation sidebar
-    (listing the roadmaps and, within a roadmap, that roadmap's Dashboard,
-    Sprints, Tasks, Audit, and Graph views), a top navbar naming the selected
-    roadmap, and a page header — using Tabler cards, tables, and badges, and the interface renders in
+    (listing, within a roadmap, that roadmap's Dashboard,
+    Sprints, Tasks, Audit, and Graph views), a top navbar holding the roadmap
+    switcher, and a page header — using Tabler cards, tables, and badges, and the interface renders in
     Tabler's dark theme.
-31. On a small phone-sized viewport, the admin-shell navigation sidebar is not
+31. On a small phone-sized viewport, the admin-shell navigation sidebar of every
+    roadmap-scoped page is not
     shown expanded inline; it collapses to an off-canvas (hamburger) menu that the
-    user can open, so each page stays usable without horizontal overflow.
+    user can open, so each page stays usable without horizontal overflow. The
+    roadmap index page, whose sidebar holds the brand alone, offers no such menu
+    (Acceptance Criterion 324).
 32. Multi-line free-text that the interface shows as plain text renders preserving
     its source line breaks: a property value shown in the knowledge-graph detail
     panel displays the author's newlines rather than collapsing them, while the text
@@ -8231,7 +8677,7 @@ Rules:
     first). The table is read-only: it has no clickable row action, no modal, and no
     edit affordance, and the page contains no form, button, or link that submits a
     change. `GET /roadmaps/{name}/audit` for a non-existent roadmap, or a request
-    whose `{name}` violates the roadmap-name rules, returns HTTP 404 without touching
+    whose `{name}` is a form the existing-roadmap name rule refuses, returns HTTP 404 without touching
     the filesystem outside `~/.roadmaps/` (see
     [Roadmap Audit Log Page](#roadmap-audit-log-page)).
 58. The audit log page is paginated at a fixed page size of 100 entries per page,
@@ -8309,7 +8755,7 @@ Rules:
     read-only nature of the interface and the content shown are unchanged (see
     [UI Framework](#ui-framework), rule 11).
 64. The task page renders the task's comments as a timeline in its Comments card,
-    placed after the `Completion summary` card and last in the main column. For a
+    placed after the `Relationships` card and last in the main column. For a
     task with comments, the card contains a `<ul class="timeline">` whose
     `<li class="timeline-event">` items appear oldest first, in the same order
     `rmp task comment-list` returns for that task, and every comment of the task is
@@ -8384,18 +8830,19 @@ Rules:
     left edge lies at the sidebar's right edge. No page renders a `<footer>` element: the page body is the last region
     inside `<div class="page-wrapper">` on every page, including the knowledge-graph
     page (see [UI Framework](#ui-framework), rule 12).
-75. The sidebar's collapsible region carries `class="collapse navbar-collapse"` and
+75. On every roadmap-scoped page the sidebar's collapsible region carries `class="collapse navbar-collapse"` and
     `id="sidebar-menu"`, is rendered as a `<nav>` element with `aria-label="Sidebar"`,
     and lives inside the sidebar `<aside>`. Exactly one `navbar-toggler` in the
     rendered page targets `#sidebar-menu`, and it lives inside that same `<aside>`;
     the top navbar carries neither a second toggler for `#sidebar-menu` nor a second
-    brand, so each page renders exactly one `navbar-brand` element (see
+    brand. The roadmap index page renders neither the toggler nor the collapse
+    (Acceptance Criterion 324). Each page, the roadmap index included, renders
+    exactly one `navbar-brand` element (see
     [UI Framework](#ui-framework), rules 11 and 13).
 76. The active navigation entry is marked twice: its `<li class="nav-item">` carries
     the `active` class and the `<a class="nav-link">` inside it carries
-    `aria-current="page"`. This holds for the sidebar's roadmap-index entry and for
-    the active view among a roadmap's Dashboard, Sprints, Tasks, Audit, and Graph
-    links (see
+    `aria-current="page"`. This holds for the active view among a roadmap's
+    Dashboard, Sprints, Tasks, Audit, and Graph links (see
     [UI Framework](#ui-framework), rule 14).
 77. The audit log page's `<ul class="pagination">` list sits inside a `<nav>` element
     carrying a descriptive `aria-label`. The pagination structure and behaviour
@@ -8590,7 +9037,7 @@ Rules:
     headers of the `GET` and no body (see
     [Roadmap Task Page](#roadmap-task-page)).
 95. The task page enforces the same path-parameter discipline as every other
-    roadmap route: a request whose `{name}` violates the roadmap-name rules, or
+    roadmap route: a request whose `{name}` is a form the existing-roadmap name rule refuses, or
     names a roadmap that does not exist, returns HTTP 404 without touching the
     filesystem outside `~/.roadmaps/`; a non-integer `{id}` returns HTTP 404; and an
     integer `{id}` that is a task of some other roadmap, or of no roadmap, returns
@@ -8716,11 +9163,15 @@ Rules:
 108. The top navbar of every roadmap-scoped page — the roadmap's dashboard page,
     the roadmap's sprints page, a
     sprint's own page, the tasks page, a task's own page, the audit log page, and
-    the knowledge-graph page — shows the name of the roadmap in the request path, rendered prominently
-    with the vendored Tabler `h3` type utility and with no glyph or other element
-    beside it, and a long name is truncated rather than wrapped or overflowing.
-    The roadmap index page, which belongs to no roadmap, renders that region
-    empty: no name and no placeholder text. No page's top navbar carries a badge,
+    the knowledge-graph page — holds the roadmap switcher, whose
+    `data-role="active-roadmap"` span holds the name of the roadmap in the request
+    path, at the vendored `btn` class's own size with no `h3` or other type
+    utility, and with no
+    glyph beside it other than the caret of the `dropdown-toggle` class; a long
+    name is truncated rather than wrapped or overflowing. The roadmap index page,
+    which belongs to no roadmap, holds the same switcher with the text
+    `Select roadmap` in that span (Acceptance Criteria 312 to 323). No page's top
+    navbar carries a badge,
     label, or icon declaring the interface read-only. The name is HTML-escaped
     through `html/template` like every other value, the markup uses only classes
     the vendored Tabler distribution ships, and no template carries a `style`
@@ -10326,22 +10777,25 @@ Rules:
     `ellipsis`. The datagrid
     carries no `ID`, `Title`, or `Status` field, because the page header states
     them (see [Roadmap Task Page](#roadmap-task-page), **Details card**).
-225. **The long fields and the comments fill the main column, in order.** The
+225. **The long fields, the relationships, and the comments fill the main
+    column, in order.** The
     task page's page body holds one `row row-cards` of two columns. The first in
     the document carries `col-12 col-lg-4` and `order-lg-last` and holds the
     Sprint card followed by the Details card; the second carries `col-12 col-lg-8`
     and holds, in this order, the cards titled `Functional requirements`,
     `Technical requirements`, `Acceptance criteria`, and `Completion summary`,
-    followed by the Comments card, which is the last card of the column. Each of
+    followed by the card titled `Relationships`, followed by the Comments card,
+    which is the last card of the column. Each of
     the four field cards is present for every task, a field that is empty or null
     showing the em dash. In a browser at a viewport width of `1440px`, the side
     column's left edge lies to the right of the main column's right edge (see
     [Roadmap Task Page](#roadmap-task-page), **Layout**).
 226. **The task page's read cost is fixed.** An instrumented count of the queries
-    the task page issues is at most five for a task that belongs to a sprint and
-    three for a task that belongs to no sprint, and it is the same for a task with
-    no comment and for a task with fifty, and for a sprint of one member task and
-    a sprint of fifty. The page issues exactly one comment-listing query, for this
+    the task page issues is at most six for a task that belongs to a sprint and
+    four for a task that belongs to no sprint, and it is the same for a task with
+    no comment and for a task with fifty, for a sprint of one member task and
+    a sprint of fifty, and for a task with no related task and for a task with
+    twelve dependencies, twelve dependants, and twelve subtasks. The page issues exactly one comment-listing query, for this
     task's comments, and no comment query for any other task. Serving the page
     produces no audit-log entry (Acceptance Criterion 20 continues to hold; see
     [Roadmap Task Page](#roadmap-task-page), **Read cost**).
@@ -10350,7 +10804,8 @@ Rules:
     `acceptance_criteria` holds a table of twelve columns, whose `depends_on`
     lists twelve tasks, and which belongs to a sprint, the page produces no
     horizontal overflow of `<body>`; the two columns stack into one, so the Sprint
-    card, the Details card, the four field cards, and the Comments card appear from
+    card, the Details card, the four field cards, the Relationships card, and the
+    Comments card appear from
     top to bottom in that order, each spanning the width of the page body; the
     title wraps within the page header; and the table scrolls horizontally inside
     its own box. The `Back to tasks` link and the Sprint card's sprint link each
@@ -10902,7 +11357,7 @@ Rules:
     the column classes [Roadmap Dashboard Page](#roadmap-dashboard-page),
     **Layout**, fixes. Every roadmap link of the roadmap index page points to
     `/roadmaps/{name}`. `GET /roadmaps/{name}` for a non-existent roadmap, or with
-    a `{name}` that violates the roadmap-name rules, returns HTTP 404, and every
+    a `{name}` that is a form the existing-roadmap name rule refuses, returns HTTP 404, and every
     response of the route carries `Cache-Control: no-store`.
 266. **The sidebar lists five views, the dashboard first.** On every
     roadmap-scoped page the sidebar's per-roadmap section holds exactly five
@@ -11326,6 +11781,330 @@ Rules:
     criterion 301. The hostname is still read once, for the document titles (see
     [Security and Constraints](#security-and-constraints), rule 13, and
     [Document Title](#document-title), rule 4).
+304. **A point a node holds is published by the graph data endpoint as the
+    point object, in two and in three dimensions.** On a graph holding one node
+    `(:Place {key: 'office', at: point({x: 1.5, y: -2})})` and one node
+    `(:Place {key: 'summit', at: point({longitude: 12.5, latitude: 55.25, height: 30})})`,
+    a `GET` of `/roadmaps/<roadmap>/graph/data` whose `q` is
+    `MATCH (p:Place) RETURN p` is answered HTTP `200`, and the `at` property of
+    the two nodes is exactly `{"srid": 7203, "x": 1.5, "y": -2}`, with no `z`
+    member, and exactly `{"srid": 4979, "x": 12.5, "y": 55.25, "z": 30}`. Each
+    object is member for member the one `rmp graph client` publishes for the same
+    property, which the criterion MUST assert by comparing the two surfaces'
+    values for the same node (see `DATA_FORMATS.md § Graph View Data`, rule 2,
+    and `GRAPH.md § Acceptance Criteria`, criterion 101).
+305. **The node-limit decision reads the statement's top level only, form by
+    form.** For every row of the form table under **The decision reads the top
+    level only** in [Graph Data Endpoint](#graph-data-endpoint), the endpoint
+    injects or does not inject exactly as the row states, and the criterion MUST
+    assert both halves. On a graph holding 120 `Bulk` nodes, each joined by a
+    `HAS` relationship to one other node, a request carrying `limit=50` and
+    `MATCH (b:Bulk) CALL { WITH b MATCH (b)-[:HAS]->(c) RETURN c AS child LIMIT 1 } RETURN b`
+    returns exactly 50 `Bulk` nodes, not 120. A request carrying
+    `MATCH (t) CALL { WITH t RETURN t.n AS d } SET t.d = d` is answered HTTP
+    `200`, not `400`, and on a read-back every node that carries `n` carries a `d`
+    equal to it. The
+    `COUNT { ... }`, `EXISTS { ... }` and `COLLECT { ... }` rows that carry no
+    top-level `RETURN` are each answered `200` and carry out their write; the
+    rows of each that do carry one return no more nodes than the limit. The
+    batched `CALL { ... } IN TRANSACTIONS` row is answered `200` and its nodes
+    are present on a read-back (see `GRAPH.md § Dependency Maturity Risk`,
+    mitigation 5).
+306. **A batched statement that stops before completing is answered with what
+    remains committed, and is not re-sent.** On a graph holding no `Probe` node, a
+    `GET` of `/roadmaps/<roadmap>/graph/data` whose `q` is
+    `UNWIND [1, 2, 3, 0, 5] AS i CALL { WITH i CREATE (:Probe {v: 10 / i}) } IN TRANSACTIONS OF 1 ROWS`
+    is answered HTTP `400` with `kind` `execution`, and its `error` is the
+    batched-statement line stating that some batches may have been committed and
+    that their number is unknown. A read-back through `rmp graph client` finds
+    exactly three `Probe` nodes, carrying `v` values `10`, `5` and `3`, which
+    establishes that the endpoint did not re-send the statement. With a batched
+    statement whose third batch loses a serialisation conflict against a
+    concurrent writer, produced deterministically by a fixture under the test's
+    control, the request is answered HTTP `400` with `kind` `execution`, its
+    `error` is the batched-statement line stating that `2` batches remain
+    committed, and a read-back finds the nodes of the two committed batches
+    exactly once each (see [Query-Bar Error Handling](#query-bar-error-handling),
+    rule 13, and `GRAPH.md § Acceptance Criteria`, criteria 103 and 104).
+307. **A revoked snapshot is retried by the graph data endpoint, and an
+    exhausted retry of it is answered with the revoked-snapshot line.** Against
+    a server whose engine's MVCC retention budget is forced to one byte, a `GET`
+    of `/roadmaps/<roadmap>/graph/data` whose `q` is a read-only statement,
+    sent while a concurrent writer commits so that at least one attempt meets a
+    revoked snapshot, is answered HTTP `200` with the graph the statement
+    reads. This first half is met as criterion 306 is: the revocation by the
+    real engine is proven by the graph server's own tests (`GRAPH.md §
+    Acceptance Criteria`, criteria 106 and 109), and the endpoint is tested
+    against a scripted server that answers its first attempt with
+    `Neo.TransientError.Transaction.Outdated` and the generic message the
+    engine's server forwards for a revoked snapshot, and its second with
+    success; the request is answered HTTP `200` with the graph that second
+    attempt read, and the server receives exactly two `RUN` messages. Against
+    a server that answers every attempt with
+    `Neo.TransientError.Transaction.Outdated` and the generic message the
+    engine's server forwards for a revoked snapshot, the same request is
+    answered HTTP `400` with `kind` `execution`, and its `error` is exactly the
+    revoked-snapshot line of `COMMANDS.md § Client Error Cases`, compared
+    character for character; it is not the contention line. The read-back
+    that finds the graph's content unchanged applies to the test against the
+    real engine only, as it does for `GRAPH.md § Acceptance Criteria`,
+    criterion 107: a scripted server holds no graph to read back. Against a
+    server that answers every attempt with that code and the message the real
+    engine forwards for a lost serialisation conflict, the request's `error` is
+    the contention line and not the revoked-snapshot line (see
+    [Query-Bar Error Handling](#query-bar-error-handling), rules 11 and 14, and
+    `GRAPH.md § Acceptance Criteria`, criteria 106 to 109).
+308. **A result over the received result ceiling is answered `400` and renders
+    nothing.** Over a graph of 2000 `P` nodes, each carrying a key `k` of 200
+    characters, a `GET` of `/roadmaps/<roadmap>/graph/data` whose `q` is
+    `MATCH (a:P), (b:P), (c:P) RETURN a, b, c LIMIT 100000000` — a statement
+    carrying its own `LIMIT`, so the endpoint injects none — is answered HTTP
+    `400` with `kind` `execution`, and its `error` is exactly
+    `query failed to execute: ` followed by the ceiling line of
+    `COMMANDS.md § Client Error Cases` taken from `graph result exceeded` to its
+    end, compared character for character. The body carries no `nodes` and no
+    `edges` member. Which `error` was written is the observable that establishes
+    the bound: it is written only when the client stopped receiving at the
+    ceiling, and it is neither the budget's nor the unanswered server's, so the
+    criterion reads no resident-memory figure
+    (`BUILD.md § No Benchmarks and No Performance-Measurement Tests`). `rmp web`
+    goes on serving: a following request for the same roadmap's graph with the
+    default query is answered HTTP `200`. Against a scripted server whose
+    records total exactly the ceiling, the request is answered HTTP `200` (see
+    [Query-Bar Error Handling](#query-bar-error-handling), rule 15, and
+    `GRAPH.md § Received Result Ceiling`, rules 4 and 6).
+309. **The endpoint pulls a result in batches of 1000 rows, as the CLI does.**
+    Driven against the recording scripted server of
+    `GRAPH.md § Acceptance Criteria`, criterion 113, answering with 2500 rows in
+    three batches, a
+    `GET` of the graph data endpoint makes the server receive exactly three
+    `PULL` messages, each with `n` equal to `1000`, and no `PULL` whose `n` is
+    `-1`, because the endpoint receives through the client the CLI uses (see
+    `GRAPH.md § Received Result Ceiling`, rule 1).
+310. **A row larger than the client accepts in one message is answered `400`
+    and renders nothing.** Against a running graph server, a `GET` of
+    `/roadmaps/<roadmap>/graph/data` whose `q` is
+    `RETURN reduce(s = 'x', i IN range(1, 24) | s + s) AS s`, whose one row
+    carries a string of 16,777,216 characters, is answered HTTP `400` with
+    `kind` `execution`, and its `error` is `query failed to execute: ` followed
+    by the single-row line of `COMMANDS.md § Client Error Cases` taken from
+    `graph result has a single row` to its end: everything up to and including
+    `Narrow the RETURN to fewer or smaller values: ` is compared character for
+    character, and what follows is the protocol library's error text. The body
+    carries no `nodes` and no `edges` member, and the `error` is not the
+    lost-connection text of rule 10. `rmp web` goes on serving: a following
+    request for the same roadmap's graph with the default query is answered
+    HTTP `200` (see [Query-Bar Error Handling](#query-bar-error-handling),
+    rule 16, and `GRAPH.md § Received Result Ceiling`, rule 4).
+311. **The task page's Relationships card lists the related tasks in its
+    non-empty blocks.** In a roadmap named `payments`, task `40` depends on tasks
+    `12` and `7`, tasks `51` and `44` depend on task `40`, and tasks `63` and `58`
+    have `parent_task_id` `40`, while task `58` has a subtask of its own, task
+    `70`; task `95` has a `depends_on` field of `[7, 12]`, no task depends on it,
+    and it has no subtask; task `90` depends on no task, no task depends on it,
+    and it has no subtask. The page of task `40` holds exactly one element carrying
+    `data-role="task-relationships-card"`; it is a Tabler `card`, placed after
+    the `Completion summary` card and before the Comments card, and its
+    `card-header` holds a `card-title` reading `Relationships`. The card body
+    holds exactly three `list-group` elements, whose `list-group-header`
+    elements read, in this order, `Blocks`, `Depends`, and `Sub-tasks`, each
+    followed by a badge carrying `bg-secondary-lt` whose text is `2`. The rows
+    of `Blocks` are tasks `44` and `51`, and those of `Depends` tasks `7` and
+    `12`, each in the order the task's `blocks` and `depends_on` fields list
+    them; the rows of `Sub-tasks` are tasks `58` and `63`, in `id` ascending
+    order, and task `70` appears in no block. Each row holds, in this order,
+    the text `#<id>`; the task's `type` exactly as the `TaskType` enum spells
+    it, not as a badge; the task's `title` as an `<a>` element whose `href` is
+    `/roadmaps/payments/tasks/<id>` and which carries no `target` and no `rel`;
+    and a badge whose text is the task's `status` and whose colour class is the
+    one the task status mapping assigns to that value (see
+    [Status, Priority, and Severity Badge Colours](#status-priority-and-severity-badge-colours)).
+    On the page of task `95` the card body holds exactly one `list-group`
+    element, whose `list-group-header` reads `Depends` followed by a badge
+    carrying `bg-secondary-lt` whose text is `2`, and whose rows are tasks `7`
+    and `12`, in that order; no `list-group-header` reads `Blocks` or
+    `Sub-tasks`. On the page of task `90` the card is present, with its
+    `data-role` and its `card-title` reading `Relationships`, and its body holds
+    no `list-group` element and exactly one element carrying `text-secondary`,
+    whose text is exactly `No related tasks`. The Details card of all three pages
+    still holds its thirteen fields (see [Roadmap Task Page](#roadmap-task-page),
+    **Relationships card**).
+312. **The sidebar lists no roadmaps.** On each of the eight pages — the roadmap
+    index, and, for a roadmap named `payments`, its dashboard, sprints, sprint,
+    tasks, task, audit log, and knowledge-graph pages — the sidebar's
+    `<ul class="navbar-nav">` holds no element whose text is `Roadmaps` and no
+    `<a>` element whose `href` is `/`; the one link to `/` in the sidebar is the
+    sidebar brand's. On the roadmap index page the sidebar renders no such list
+    (Acceptance Criterion 324). On each roadmap-scoped page its first
+    item is the `<li class="nav-section-title">` holding `payments`, followed by
+    exactly five `nav-item` elements whose links read `Dashboard`, `Sprints`,
+    `Tasks`, `Audit`, and `Graph`, in that order (see
+    [UI Framework](#ui-framework), rules 14 and 19).
+313. **The roadmap switcher's markup.** On each of the eight pages of criterion
+    312 the top `<header>`'s `class` attribute is exactly `navbar d-print-none`,
+    and the last child of its `container-xl` is a
+    `<div class="ms-auto min-w-0">` holding exactly one `<div class="dropdown">`.
+    That element holds, in this order, a `<button>` whose `class` attribute is
+    exactly `btn dropdown-toggle mw-100`, carrying `type="button"`,
+    `data-bs-toggle="dropdown"`, and `data-role="roadmap-switcher"`, and no
+    `aria-expanded`, `data-bs-offset`, `data-bs-reference`, or `data-bs-display`
+    attribute in the served HTML, and a
+    `<div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable">`,
+    whose first child is `<span class="dropdown-header">Roadmaps</span>`. No
+    element of the switcher carries `dropdown-menu-arrow`, `navbar-nav`,
+    `nav-item`, or `nav-link`; the button holds no `<svg>` element and no element
+    carrying a class that begins with `h` followed by a digit; and neither the
+    `<header>`, its `container-xl`, nor any element of the switcher carries
+    `overflow-hidden`. Every class the switcher uses is present in the vendored
+    `tabler.min.css`. In a browser at a viewport width of `992px` or wider the
+    sidebar `<aside>` is displayed (Acceptance Criterion 74 continues to hold);
+    the button shows the border the vendored `btn` class gives it (a computed
+    `border-style` of `solid` and a `border-width` greater than `0` on each side),
+    and its computed `padding-left` and `padding-right` are each greater than `0`,
+    so its text never touches that border; and opening the menu shows it whole,
+    with a computed `position` of `absolute`, carrying
+    `data-popper-placement="bottom-end"`, and with its right edge aligned with the
+    button's right edge: no part of it is clipped by the top navbar (see
+    [UI Framework](#ui-framework), rules 12 and 19).
+314. **The switcher lists every roadmap, in the index order.** With
+    `~/.roadmaps/` holding the roadmaps `checkout-platform`, `groadmap`, and
+    `payments`, a directory `archive` holding no `project.db`, and a directory
+    `.archive` holding a `project.db`, whose name
+    `COMMANDS.md § Existing Roadmap Name Resolution` refuses as hidden, the menu of each of
+    the eight pages of criterion 312 holds exactly three
+    `<a class="dropdown-item text-wrap text-break">` elements, after its header,
+    whose texts are `checkout-platform`, `groadmap`, and `payments` in the order
+    the roadmap index page lists those three roadmaps; neither skipped directory
+    is named anywhere in the menu.
+315. **The selected roadmap is marked.** On each roadmap-scoped page of
+    `payments`, with the roadmaps of criterion 314, the item reading `payments`
+    carries the `active` class and `aria-current="true"`, and the items reading
+    `checkout-platform` and `groadmap` carry neither. The switcher's button holds,
+    in this order, `<span class="visually-hidden">Current roadmap: </span>` and
+    `<span class="text-truncate" data-role="active-roadmap">payments</span>`, so its
+    accessible name is `Current roadmap: payments`.
+316. **The index page marks no roadmap.** On `GET /`, with the roadmaps of
+    criterion 314, no item of the menu carries the `active` class or an
+    `aria-current` attribute, and the switcher's button holds no
+    `visually-hidden` element and exactly one
+    `<span class="text-truncate" data-role="active-roadmap">` whose text is
+    `Select roadmap`.
+317. **A view page switches to the same view.** With the roadmaps of criterion
+    314, the three items' `href` values are, in the menu's order:
+    `/roadmaps/checkout-platform`, `/roadmaps/groadmap`, and `/roadmaps/payments`
+    on `GET /roadmaps/payments`; `/roadmaps/<roadmap>/sprints` on
+    `GET /roadmaps/payments/sprints`; `/roadmaps/<roadmap>/tasks` on
+    `GET /roadmaps/payments/tasks`; `/roadmaps/<roadmap>/audit` on
+    `GET /roadmaps/payments/audit`; and `/roadmaps/<roadmap>/graph` on
+    `GET /roadmaps/payments/graph`, where `<roadmap>` is the item's own text, the
+    item of `payments` included (see [UI Framework](#ui-framework), rule 19,
+    **Switch target**).
+318. **A record page switches to the parent list.** With the roadmaps of
+    criterion 314, sprint `7` and task `42` being records of `payments`, every
+    item's `href` on `GET /roadmaps/payments/sprints/7` is
+    `/roadmaps/<roadmap>/sprints`, and every item's `href` on
+    `GET /roadmaps/payments/tasks/42` is `/roadmaps/<roadmap>/tasks`, where
+    `<roadmap>` is the item's own text; the item of `payments` leads to
+    `/roadmaps/payments/sprints` and `/roadmaps/payments/tasks` respectively, and
+    no `href` in either menu contains `/sprints/7` or `/tasks/42`.
+319. **The index page switches to the dashboard.** With the roadmaps of
+    criterion 314, the three items' `href` values on `GET /` are
+    `/roadmaps/checkout-platform`, `/roadmaps/groadmap`, and
+    `/roadmaps/payments`, in that order.
+320. **The query string and the fragment are never carried over.** With the
+    roadmaps of criterion 314, every item's `href` on
+    `GET /roadmaps/payments/tasks?q=signing&status=DOING&type=BUG&page=2&size=50`
+    is exactly `/roadmaps/<roadmap>/tasks`, and every item's `href` on
+    `GET /roadmaps/payments/audit?page=3` is exactly `/roadmaps/<roadmap>/audit`,
+    where `<roadmap>` is the item's own text. On every page of criterion 312, no
+    item's `href` contains `?` or `#`.
+321. **With no roadmap, the menu says so.** With `~/.roadmaps/` holding no
+    roadmap, `GET /` is answered HTTP `200`, the switcher's button holds the
+    `Select roadmap` span of criterion 316, and the menu holds, in this order,
+    `<span class="dropdown-header">Roadmaps</span>` and exactly one
+    `<span class="dropdown-item disabled">No roadmaps</span>`, and no `<a>`
+    element.
+322. **The roadmap list is read on every page load, and its failure is the
+    index page's.** While `rmp web` runs, creating the roadmap `billing` with
+    `rmp roadmap create billing` makes the next `GET /roadmaps/payments/tasks`
+    list it in the switcher, and removing it with `rmp roadmap remove billing`
+    makes the next one omit it, with no restart. When `~/.roadmaps/` is then given
+    the mode `0100`, the server running as a user other than root, so that its entries can still be reached but the directory
+    can no longer be listed, `GET /roadmaps/payments/tasks` and `GET /` are each
+    answered HTTP `500` with the opaque `internal server error` body, and each
+    request produces exactly one `ERROR` record on the server's log (see
+    [UI Framework](#ui-framework), rule 19, and [What Is Logged](#what-is-logged)).
+323. **The switcher works from the keyboard, with no new script.** In a browser,
+    on `GET /roadmaps/payments/tasks` with the roadmaps of criterion 314, moving
+    keyboard focus with Tab onto the switcher's button gives it the focus
+    indicator Acceptance Criterion 229 requires of a sidebar `nav-link`; pressing
+    Enter opens the menu and sets the button's `aria-expanded` to `true`; pressing
+    ArrowDown moves the focus onto the item reading `checkout-platform`, and
+    pressing it again onto the item reading `groadmap`; pressing Escape closes the
+    menu and returns the focus to the button; and pressing Space on the button
+    opens the menu again. On every page of criterion 312 the switcher adds no
+    `<script>` element, no inline script, and no `style` attribute, the scripts
+    each page loads are unchanged, and the Content-Security-Policy remains exactly
+    the value fixed in Acceptance Criterion 33 (see
+    [UI Framework](#ui-framework), rules 19 and 21).
+324. **The roadmap index page's sidebar holds the brand alone.** With the
+    roadmaps of criterion 314, the sidebar `<aside>` of `GET /` holds exactly one
+    `navbar-brand` element, whose link's `href` is `/`, and no other element: it
+    holds no `navbar-toggler`, no element whose `id` is `sidebar-menu`, no element
+    carrying `navbar-collapse`, no `<nav>` element, and no `<ul class="navbar-nav">`.
+    In a browser at a viewport width of `375px` and at one of `992px` the brand is
+    displayed, and no control on the page opens an off-canvas menu. Each
+    roadmap-scoped page of `payments` still renders exactly one `navbar-toggler`
+    targeting `#sidebar-menu` and the `<nav class="collapse navbar-collapse"
+    id="sidebar-menu" aria-label="Sidebar">` inside the `<aside>`, as Acceptance
+    Criterion 75 states (see [UI Framework](#ui-framework), rule 13).
+325. **An existing roadmap whose name the creation rule refuses is served.**
+    With `~/.roadmaps/` holding the roadmap `payments` and a directory `kgA634`
+    holding a `project.db` made outside the CLI, `GET /` lists `kgA634` with a
+    link whose `href` is `/roadmaps/kgA634`, and the switcher's menu on `GET /`
+    and on every roadmap-scoped page of `payments` holds an item whose text is
+    `kgA634`. `GET /roadmaps/kgA634`, `GET /roadmaps/kgA634/sprints`,
+    `GET /roadmaps/kgA634/tasks`, and `GET /roadmaps/kgA634/audit` each return
+    HTTP `200` and render that roadmap's data, the switcher's button reading
+    `Current roadmap: kgA634`; `GET /roadmaps/kgA634/graph/data` is answered as
+    for any roadmap, `503` while no graph server is listening for it. No
+    directory under `~/.roadmaps/` is renamed (see
+    [Routes and Pages](#routes-and-pages), path-parameter rules 1 and 2).
+326. **Letter case is significant.** In the state of criterion 325, on a
+    filesystem that distinguishes letter case and on one that folds it alike,
+    `GET /roadmaps/kga634` and `GET /roadmaps/KGA634/tasks` each return HTTP `404`,
+    open no database, and write no log record.
+327. **A directory without `project.db` is not a roadmap.** With
+    `~/.roadmaps/drafts/` holding no `project.db`, neither `GET /` nor the
+    switcher of any page names `drafts`, and `GET /roadmaps/drafts` returns HTTP
+    `404`.
+328. **A name with a space is listed and its links are percent-encoded.** With
+    `~/.roadmaps/Q4 Planning/project.db` and `~/.roadmaps/notes%2026/project.db`
+    present, `GET /` lists both under the texts `Q4 Planning` and `notes%2026`,
+    with links whose `href` values are `/roadmaps/Q4%20Planning` and
+    `/roadmaps/notes%252026`, and the switcher's items on `GET /` carry the same
+    texts and the same `href` values. `GET /roadmaps/Q4%20Planning/tasks` returns
+    HTTP `200`, its document title begins `Q4 Planning - Tasks - `, every sidebar
+    link and every switcher item that leads to a page of `Q4 Planning` carries
+    `/roadmaps/Q4%20Planning` as its path prefix, and no `href` on the page holds
+    a literal space. `GET /roadmaps/notes%252026` returns HTTP `200` for the
+    roadmap `notes%2026`, and `GET /roadmaps/notes%2026` returns HTTP `404`,
+    because the router decodes its segment to `notes 26`, which no directory
+    holds (see [Routes and Pages](#routes-and-pages),
+    path-parameter rule 6, and [UI Framework](#ui-framework), rule 19).
+329. **Each refused form is not found and touches nothing.** With a directory
+    `~/.roadmaps/.archive/` holding a `project.db`, `GET /roadmaps/.archive`,
+    `GET /roadmaps/%2E%2E/tasks`, `GET /roadmaps/a%2Fb`, `GET /roadmaps/a%5Cb`,
+    `GET /roadmaps/a%00b`, `GET /roadmaps/a%07b`, `GET /roadmaps/a%7Fb`, and
+    `GET /roadmaps/a%FFb` each return HTTP `404` with the same body as an unknown
+    roadmap, open no database, build no path under `~/.roadmaps/`, and write no
+    log record; and neither `GET /` nor any switcher names `.archive`.
+330. **The startup schema migration follows the same rule.** With
+    `~/.roadmaps/` holding `kgA634`, `Q4 Planning`, and `.archive`, each holding a
+    `project.db` at a schema version behind the current one, starting `rmp web`
+    brings the databases of `kgA634` and `Q4 Planning` to the current schema
+    version before the listener is bound, and leaves the database of `.archive`
+    unopened and unchanged (see [Startup Schema Migration](#startup-schema-migration)).
 
 ## See Also
 
