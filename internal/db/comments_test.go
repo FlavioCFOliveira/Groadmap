@@ -918,7 +918,7 @@ func TestCommentWriteErrorClassification(t *testing.T) {
 			wantMessage:  `invalid comment type "TEST" for a sprint comment`,
 		},
 		{
-			name: "check (275): a body over the 4096-character cap",
+			name: "check (275): a body over the 16384-character cap",
 			mutate: func(tx *sql.Tx) error {
 				_, err := InsertTaskCommentTx(tx, &models.TaskComment{
 					TaskID: taskID, Type: models.CommentNote,
@@ -927,7 +927,7 @@ func TestCommentWriteErrorClassification(t *testing.T) {
 				return err
 			},
 			wantSentinel: utils.ErrFieldTooLarge,
-			wantMessage:  "body exceeds maximum length of 4096 characters",
+			wantMessage:  "body exceeds maximum length of 16384 characters",
 		},
 		{
 			name: "check (275): an oversized body on an edit",
@@ -936,7 +936,7 @@ func TestCommentWriteErrorClassification(t *testing.T) {
 				return UpdateTaskCommentTx(tx, id, &CommentUpdate{Body: &oversized}, now)
 			},
 			wantSentinel: utils.ErrFieldTooLarge,
-			wantMessage:  "body exceeds maximum length of 4096 characters",
+			wantMessage:  "body exceeds maximum length of 16384 characters",
 		},
 		{
 			name: "check (275): an invalid type on an edit",
@@ -999,7 +999,7 @@ func TestCommentWriteErrorNotNullMapping(t *testing.T) {
 // TestCommentBodyIsStoredTrimmed proves the stored body is the value the domain
 // layer validates: NormalizeCommentBody's output. Storing the untrimmed text after
 // validating the trimmed one would let a body whose trimmed form fits the
-// 4096-character cap fail the schema CHECK, surfacing as an opaque database error.
+// 16384-character cap fail the schema CHECK, surfacing as an opaque database error.
 func TestCommentBodyIsStoredTrimmed(t *testing.T) {
 	db, cleanup := setupTestDB(t)
 	defer cleanup()

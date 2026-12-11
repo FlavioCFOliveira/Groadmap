@@ -256,8 +256,9 @@ func instrumentMigrations(t *testing.T, records *[]stepRecord, failAt string) {
 	for i, m := range original {
 		m := m
 		wrapped[i] = Migration{
-			Version: m.Version,
-			Name:    m.Name,
+			Version:        m.Version,
+			Name:           m.Name,
+			RebuildsTables: m.RebuildsTables,
 			Apply: func(tx *sql.Tx) error {
 				var from string
 				if err := tx.QueryRow("SELECT value FROM _metadata WHERE key = 'schema_version'").Scan(&from); err != nil {
@@ -362,6 +363,17 @@ func TestMigrationChain_FromEveryReleasedSchemaVersion(t *testing.T) {
 			}
 			settled := snapshotDatabase(t, database.DB)
 			for _, m := range migrations {
+				if m.RebuildsTables {
+					// A rebuild needs foreign-key enforcement off on its own
+					// connection (SPEC/DATABASE.md § Table Rebuild Procedure);
+					// applied in a pool transaction it would cascade. It is the
+					// newest migration, so the version it records is the one
+					// already recorded.
+					if err := database.runMigration(m); err != nil {
+						t.Errorf("re-applying migration %s to the migrated database failed: %v", m.Version, err)
+					}
+					continue
+				}
 				tx, err := database.Begin()
 				if err != nil {
 					t.Fatal(err)

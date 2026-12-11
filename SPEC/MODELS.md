@@ -231,10 +231,10 @@ Maps to the `tasks` table and `Task` JSON object.
 
 **Field Length Constraints:**
 - `Title`: Maximum 255 characters
-- `FunctionalRequirements`: Maximum 4096 characters
-- `TechnicalRequirements`: Maximum 4096 characters
-- `AcceptanceCriteria`: Maximum 4096 characters
-- `CompletionSummary`: Maximum 4096 characters (optional, set only on close)
+- `FunctionalRequirements`: Maximum 16384 characters
+- `TechnicalRequirements`: Maximum 16384 characters
+- `AcceptanceCriteria`: Maximum 16384 characters
+- `CompletionSummary`: Maximum 16384 characters (optional, set only on close)
 - `CommitOpen`: 7 to 64 hexadecimal characters, lowercase (optional, set only on entry into `DOING`)
 - `CommitClose`: 7 to 64 hexadecimal characters, lowercase (optional, set only on entry into `COMPLETED`)
 
@@ -597,16 +597,16 @@ type Task struct {
     Title                  string     `json:"title"`                    // Task title/summary, max 255 chars
     Status                 TaskStatus `json:"status"`                   // Current status
     Type                   TaskType   `json:"type"`                     // Task type classification
-    FunctionalRequirements string     `json:"functional_requirements"`  // Why: functional requirements, max 4096 chars
-    TechnicalRequirements  string     `json:"technical_requirements"`   // How: technical description, max 4096 chars
-    AcceptanceCriteria     string     `json:"acceptance_criteria"`      // How to verify: completion criteria, max 4096 chars
+    FunctionalRequirements string     `json:"functional_requirements"`  // Why: functional requirements, max 16384 chars
+    TechnicalRequirements  string     `json:"technical_requirements"`   // How: technical description, max 16384 chars
+    AcceptanceCriteria     string     `json:"acceptance_criteria"`      // How to verify: completion criteria, max 16384 chars
     CreatedAt              string     `json:"created_at"`               // ISO 8601 UTC, auto-set on creation
 
     // Group 2: Nullable tracking fields - lifecycle timestamps, commit hashes, and parent link (56 bytes: 7 x 8)
     StartedAt          *string `json:"started_at"`           // ISO 8601 UTC, auto-set on DOING transition
     TestedAt           *string `json:"tested_at"`            // ISO 8601 UTC, auto-set on TESTING transition
     ClosedAt           *string `json:"closed_at"`            // ISO 8601 UTC, auto-set on COMPLETED transition
-    CompletionSummary  *string `json:"completion_summary"`   // Optional summary of work done, settable only on TESTING → COMPLETED, max 4096 chars
+    CompletionSummary  *string `json:"completion_summary"`   // Optional summary of work done, settable only on TESTING → COMPLETED, max 16384 chars
     CommitOpen         *string `json:"commit_open"`          // Git commit hash the task was started from; mandatory on every transition into DOING, 7-64 lowercase hex chars
     CommitClose        *string `json:"commit_close"`         // Git commit hash the task was concluded at; mandatory on every transition into COMPLETED, 7-64 lowercase hex chars
     ParentTaskID       *int    `json:"parent_task_id"`       // NULL for top-level tasks; non-NULL links to parent task
@@ -671,7 +671,7 @@ Maps to the `task_comments` table and the `TaskComment` JSON object.
 A `TaskComment` is one entry in the durable log attached to a task. The log records exclusively the work carried out within the scope of that task: findings, hypotheses raised and tested, tests run, decisions taken, progress, the reason behind a change to the task's definition, and notes. Read oldest-first, the log shows how the work on that task progressed.
 
 **Field Length Constraints:**
-- `Body`: Required, minimum 1 character after trimming, maximum 4096 characters (`models.MaxCommentBody`). Both bounds are measured on the trimmed value (Free-Text Emptiness and Trimming Constraint above).
+- `Body`: Required, minimum 1 character after trimming, maximum 16384 characters (`models.MaxCommentBody`). Both bounds are measured on the trimmed value (Free-Text Emptiness and Trimming Constraint above).
 
 ```go
 // TaskComment represents one comment attached to a task.
@@ -679,7 +679,7 @@ A `TaskComment` is one entry in the durable log attached to a task. The log reco
 type TaskComment struct {
     UpdatedAt *string     `json:"updated_at"`  // ISO 8601 UTC; null until the comment is first edited
     Type      CommentType `json:"type"`        // Mandatory classification; one of the seven task values
-    Body      string      `json:"body"`        // Comment text, 1-4096 chars
+    Body      string      `json:"body"`        // Comment text, 1-16384 chars
     CreatedAt string      `json:"created_at"`  // ISO 8601 UTC, auto-set on creation, never changed
     ID        int         `json:"id"`          // Primary key, unique within task_comments only
     TaskID    int         `json:"task_id"`     // Owning task
@@ -689,7 +689,7 @@ type TaskComment struct {
 #### Task Comment Field Constraints
 
 - `Type`: Required. One of `ValidTaskCommentTypes`. There is no default: a comment without a type is rejected before it reaches the database. See [Comment Type](#comment-type).
-- `Body`: Required, maximum 4096 characters. Subject to the Free-Text Control-Character Constraint, the Free-Text UTF-8 Encoding Constraint, and the Free-Text Emptiness and Trimming Constraint above, so the body may contain TAB, LF, and CR but no other control character, its bytes must be valid UTF-8, a value that is empty after trimming counts as absent, and the value stored is the trimmed one. The `Body` is the one required free-text field whose refusal of an empty value is not exit code 6: it is refused with exit code 2, under a rule of its own that predates this constraint (see `COMMANDS.md § Comment Body Input Source and Precedence`).
+- `Body`: Required, maximum 16384 characters. Subject to the Free-Text Control-Character Constraint, the Free-Text UTF-8 Encoding Constraint, and the Free-Text Emptiness and Trimming Constraint above, so the body may contain TAB, LF, and CR but no other control character, its bytes must be valid UTF-8, a value that is empty after trimming counts as absent, and the value stored is the trimmed one. The `Body` is the one required free-text field whose refusal of an empty value is not exit code 6: it is refused with exit code 2, under a rule of its own that predates this constraint (see `COMMANDS.md § Comment Body Input Source and Precedence`).
 - `CreatedAt`: Set by the application when the comment is created and never modified afterwards.
 - `UpdatedAt`: `null` while the comment has never been edited. Every edit sets it to the edit's timestamp, so a reader can see that the stored text is no longer the text originally written. The previous text is not retained and is not recoverable; the audit log records that the edit happened, not what was replaced (see `DATABASE.md § audit Table`).
 - `ID`: Unique within `task_comments` only. Task comment ids and sprint comment ids are independent sequences.
@@ -707,7 +707,7 @@ Maps to the `sprint_comments` table and the `SprintComment` JSON object.
 A `SprintComment` is one entry in the durable log attached to a sprint. The log records only the progression of the work during the sprint's development: findings, decisions, progress, and the reason behind a change to the sprint's definition. Detailed per-task work belongs in that task's own comments.
 
 **Field Length Constraints:**
-- `Body`: Required, minimum 1 character after trimming, maximum 4096 characters (`models.MaxCommentBody`). Both bounds are measured on the trimmed value (Free-Text Emptiness and Trimming Constraint above).
+- `Body`: Required, minimum 1 character after trimming, maximum 16384 characters (`models.MaxCommentBody`). Both bounds are measured on the trimmed value (Free-Text Emptiness and Trimming Constraint above).
 
 ```go
 // SprintComment represents one comment attached to a sprint.
@@ -715,7 +715,7 @@ A `SprintComment` is one entry in the durable log attached to a sprint. The log 
 type SprintComment struct {
     UpdatedAt *string     `json:"updated_at"`  // ISO 8601 UTC; null until the comment is first edited
     Type      CommentType `json:"type"`        // Mandatory classification; one of the four sprint values
-    Body      string      `json:"body"`        // Comment text, 1-4096 chars
+    Body      string      `json:"body"`        // Comment text, 1-16384 chars
     CreatedAt string      `json:"created_at"`  // ISO 8601 UTC, auto-set on creation, never changed
     ID        int         `json:"id"`          // Primary key, unique within sprint_comments only
     SprintID  int         `json:"sprint_id"`   // Owning sprint

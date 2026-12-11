@@ -167,10 +167,10 @@ func parseCommentType(s, entity string, lookup map[string]CommentType, validList
 const (
 	// MaxCommentBody is the maximum length of a comment body, counted in
 	// characters. The unit is deliberate: the database enforces the same cap
-	// with CHECK(length(body) <= 4096), and SQLite's length() counts characters
+	// with CHECK(length(body) <= 16384), and SQLite's length() counts characters
 	// on a TEXT value, so counting bytes here would make this layer stricter
 	// than the schema for any multi-byte body.
-	MaxCommentBody = 4096
+	MaxCommentBody = 16384
 )
 
 // TaskComment represents one comment attached to a task.
@@ -178,7 +178,7 @@ const (
 type TaskComment struct {
 	UpdatedAt *string     `json:"updated_at"` // ISO 8601 UTC; null until the comment is first edited
 	Type      CommentType `json:"type"`       // Mandatory classification; one of the seven task values
-	Body      string      `json:"body"`       // Comment text, 1-4096 chars
+	Body      string      `json:"body"`       // Comment text, 1-16384 chars
 	CreatedAt string      `json:"created_at"` // ISO 8601 UTC, auto-set on creation, never changed
 	ID        int         `json:"id"`         // Primary key, unique within task_comments only
 	TaskID    int         `json:"task_id"`    // Owning task
@@ -189,7 +189,7 @@ type TaskComment struct {
 type SprintComment struct {
 	UpdatedAt *string     `json:"updated_at"` // ISO 8601 UTC; null until the comment is first edited
 	Type      CommentType `json:"type"`       // Mandatory classification; one of the four sprint values
-	Body      string      `json:"body"`       // Comment text, 1-4096 chars
+	Body      string      `json:"body"`       // Comment text, 1-16384 chars
 	CreatedAt string      `json:"created_at"` // ISO 8601 UTC, auto-set on creation, never changed
 	ID        int         `json:"id"`         // Primary key, unique within sprint_comments only
 	SprintID  int         `json:"sprint_id"`  // Owning sprint
@@ -336,7 +336,7 @@ const commentBodyReadChunk = 4096
 // # Why this is not io.ReadAll
 //
 // The previous implementation drained the stream to EOF and only then measured
-// it against the 4096-character cap, so the process buffered whatever a hostile
+// it against the character cap, so the process buffered whatever a hostile
 // writer chose to send before rejecting it. Measured on this program: 64 MiB of
 // input produced 246 MB of peak RSS, 256 MiB produced 868 MB, and 512 MiB
 // produced 1.27 GB — an amplification of roughly 2.5x to 4x (io.ReadAll's

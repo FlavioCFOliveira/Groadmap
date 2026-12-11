@@ -35,7 +35,7 @@ const wantEncodingRefusal = "validation error: body: the value is not valid UTF-
 
 // wantLengthRefusal is the message that must win when a body is BOTH oversized
 // and malformed, on either input path.
-const wantLengthRefusal = "field exceeds maximum size: body exceeds maximum length of 4096 characters"
+const wantLengthRefusal = "field exceeds maximum size: body exceeds maximum length of 16384 characters"
 
 // readBodyThroughEveryChunking resolves raw through ReadCommentBody as a single
 // buffer and as 1-, 3- and 7-byte chunks, and returns the value the reader

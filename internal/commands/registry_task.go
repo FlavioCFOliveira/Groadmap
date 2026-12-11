@@ -1,15 +1,21 @@
 // Package commands — task family registry entries.
 package commands
 
+import (
+	"strconv"
+
+	"github.com/FlavioCFOliveira/Groadmap/internal/models"
+)
+
 // taskTextFlags returns the shared title / requirements flag set used
 // by `task create` (all required) and `task edit` (all optional). The
 // caller flips Required as appropriate.
 func taskTextFlags(required bool) []Flag {
 	return []Flag{
 		{Long: "--title", Short: "-t", Type: "string", Required: required, MaxLength: 255, Description: "Task title."},
-		{Long: "--functional-requirements", Short: "-fr", Type: "string", Required: required, MaxLength: 4096, Description: "Why? Functional requirements."},
-		{Long: "--technical-requirements", Short: "-tr", Type: "string", Required: required, MaxLength: 4096, Description: "How? Technical description."},
-		{Long: "--acceptance-criteria", Short: "-ac", Type: "string", Required: required, MaxLength: 4096, Description: "How to verify? Completion criteria."},
+		{Long: "--functional-requirements", Short: "-fr", Type: "string", Required: required, MaxLength: models.MaxTaskFunctionalRequirements, Description: "Why? Functional requirements."},
+		{Long: "--technical-requirements", Short: "-tr", Type: "string", Required: required, MaxLength: models.MaxTaskTechnicalRequirements, Description: "How? Technical description."},
+		{Long: "--acceptance-criteria", Short: "-ac", Type: "string", Required: required, MaxLength: models.MaxTaskAcceptanceCriteria, Description: "How to verify? Completion criteria."},
 	}
 }
 
@@ -293,7 +299,7 @@ func buildTaskCommand() Command {
 					sharedRoadmapFlag(),
 					{Long: "--commit-open", Short: "-co", Type: "string", MinLength: 7, MaxLength: 64, Description: "Git commit hash the work starts from, 7 to 64 hexadecimal characters, accepted in any letter case and stored lowercase. Mandatory when new-status is DOING and rejected for every other target status, so it is not required for the subcommand as a whole."},
 					{Long: "--commit-close", Short: "-cc", Type: "string", MinLength: 7, MaxLength: 64, Description: "Git commit hash the work is concluded at, 7 to 64 hexadecimal characters, accepted in any letter case and stored lowercase. Mandatory when new-status is COMPLETED and rejected for every other target status, so it is not required for the subcommand as a whole."},
-					{Long: "--summary", Short: "-s", Type: "string", MaxLength: 4096, Description: "Completion summary (only when new-status is COMPLETED; optional there)."},
+					{Long: "--summary", Short: "-s", Type: "string", MaxLength: models.MaxTaskCompletionSummary, Description: "Completion summary (only when new-status is COMPLETED; optional there)."},
 					helpFlag(),
 				},
 				Output:      SuccessOutput{Kind: "empty"},
@@ -326,7 +332,7 @@ func buildTaskCommand() Command {
 						"The target is DOING and --commit-open is absent, or the target is COMPLETED and --commit-close is absent.",
 						"--commit-open was supplied on a target other than DOING, or --commit-close on a target other than COMPLETED.",
 						"A commit hash is not 7 to 64 hexadecimal characters.",
-						"--summary was supplied on a target other than COMPLETED, or exceeds 4096 characters, or is not valid UTF-8.",
+						"--summary was supplied on a target other than COMPLETED, or exceeds "+strconv.Itoa(models.MaxTaskCompletionSummary)+" characters, or is not valid UTF-8.",
 						"The target is COMPLETED and a named task has a declared dependency that is not itself COMPLETED.",
 						"An id in the list falls outside 1-2147483647.",
 					),
@@ -702,7 +708,7 @@ func taskCommentAddSubcommand() Subcommand {
 		Flags: []Flag{
 			sharedRoadmapFlag(),
 			commentTypeFlag("TaskCommentType", "REQUIRED. Comment type. "+taskCommentTypeDescription, true),
-			commentBodyFlag("Comment text, max 4096 characters. When the flag is absent the body is read from standard input under a bounded read; supplying neither is an error (exit code 2)."),
+			commentBodyFlag("Comment text, max " + strconv.Itoa(models.MaxCommentBody) + " characters. When the flag is absent the body is read from standard input under a bounded read; supplying neither is an error (exit code 2)."),
 			helpFlag(),
 		},
 		Output:      SuccessOutput{Kind: "object", Schema: `{"id": <int>} — the id of the created comment.`, Example: `{"id":12}`},
@@ -730,7 +736,7 @@ func taskCommentAddSubcommand() Subcommand {
 			),
 			ec(6,
 				"--type carries a value that is not a member of TaskCommentType.",
-				"The body exceeds 4096 characters, is not valid UTF-8, or carries a control character.",
+				"The body exceeds "+strconv.Itoa(models.MaxCommentBody)+" characters, is not valid UTF-8, or carries a control character.",
 			),
 		},
 		Examples: []Example{
@@ -820,7 +826,7 @@ func taskCommentEditSubcommand() Subcommand {
 		Flags: []Flag{
 			sharedRoadmapFlag(),
 			commentTypeFlag("TaskCommentType", "New comment type. "+taskCommentTypeDescription, false),
-			commentBodyFlag("New comment text, max 4096 characters. When --body is absent AND --type is absent, the new body is read from standard input under a bounded read; when --type is present and --body is absent, the body is left unchanged: a terminal on standard input is not read, so a type-only edit typed at a terminal never waits for input, and a standard input that carries data is refused with exit code 2 rather than ignored."),
+			commentBodyFlag("New comment text, max " + strconv.Itoa(models.MaxCommentBody) + " characters. When --body is absent AND --type is absent, the new body is read from standard input under a bounded read; when --type is present and --body is absent, the body is left unchanged: a terminal on standard input is not read, so a type-only edit typed at a terminal never waits for input, and a standard input that carries data is refused with exit code 2 rather than ignored."),
 			helpFlag(),
 		},
 		Output:      SuccessOutput{Kind: "empty"},
@@ -849,7 +855,7 @@ func taskCommentEditSubcommand() Subcommand {
 			),
 			ec(6,
 				"--type carries a value that is not a member of TaskCommentType.",
-				"The new body exceeds 4096 characters, is not valid UTF-8, or carries a control character.",
+				"The new body exceeds "+strconv.Itoa(models.MaxCommentBody)+" characters, is not valid UTF-8, or carries a control character.",
 			),
 		},
 		Examples: []Example{

@@ -12,9 +12,9 @@ Returned by `task list/get/next/subtasks/blockers/blocking` (as array elements),
 | `title` | ≤ 255 chars |
 | `status` | One of `BACKLOG`, `SPRINT`, `DOING`, `TESTING`, `COMPLETED` |
 | `type` | One of `USER_STORY`, `TASK`, `BUG`, `SUB_TASK`, `EPIC`, `REFACTOR`, `CHORE`, `SPIKE`, `DESIGN_UX`, `IMPROVEMENT` (`FEATURE` does not exist) |
-| `functional_requirements` | Why? (≤ 4096). For a `BUG`, holds the reproduction steps |
-| `technical_requirements` | How? (≤ 4096) |
-| `acceptance_criteria` | How to verify? (≤ 4096) |
+| `functional_requirements` | Why? (≤ 16384). For a `BUG`, holds the reproduction steps |
+| `technical_requirements` | How? (≤ 16384) |
+| `acceptance_criteria` | How to verify? (≤ 16384) |
 | `priority` / `severity` | 0–9 each (0 = lowest, 9 = highest / most critical) |
 | `parent_task_id` | Parent's id when created with `--parent`, else `null`. Independent of `type` — a child is not automatically `SUB_TASK` |
 | `subtask_count` | Number of direct subtasks. Any non-zero value blocks `task remove` |
@@ -38,7 +38,7 @@ Returned by `task comment-list` and `sprint comment-list` (array), and reference
 | `id` | The comment's **own** id — what `comment-edit`/`comment-remove` take. Task and sprint comment ids are separate sequences |
 | `task_id` / `sprint_id` | The parent entity (whichever family the comment belongs to) |
 | `type` | Task: `FINDING`, `HYPOTHESIS`, `TEST`, `DECISION`, `PROGRESS`, `UPDATE`, `NOTE`. Sprint: `FINDING`, `DECISION`, `PROGRESS`, `UPDATE` only |
-| `body` | ≤ 4096 chars |
+| `body` | ≤ 16384 chars |
 | `created_at` | ISO 8601 UTC |
 | `updated_at` | `null` until the first `comment-edit`, then the edit's timestamp |
 
@@ -114,7 +114,7 @@ The full operation vocabulary — including the four LEGACY operations that only
 - `--limit`: task/backlog 1–100 (default 100; 0 or 101 → exit 6); audit 1–500 (default 100; 600 → exit 6).
 - Positional counts: `task next [N]` default 1, `backlog show-next [N]` default 5 — both silently clamped to 100.
 - Commit hashes: 7–64 hexadecimal characters, any case, stored lowercase.
-- Text: title ≤ 255; sprint description ≤ 2048; `-fr`/`-tr`/`-ac`/`--summary`/comment `--body` ≤ 4096; roadmap name ≤ 50 matching `^[a-z0-9_-]+$`.
+- Text: title ≤ 255; sprint description ≤ 2048; `-fr`/`-tr`/`-ac`/`--summary`/comment `--body` ≤ 16384; roadmap name ≤ 50 matching `^[a-z0-9_-]+$`.
 
 ## State machines — full
 

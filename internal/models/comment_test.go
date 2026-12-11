@@ -19,7 +19,7 @@ const (
 	wantTaskTypeMsgFmt   = `validation error: invalid comment type %q for a task comment; valid types: FINDING, HYPOTHESIS, TEST, DECISION, PROGRESS, UPDATE, NOTE`
 	wantSprintTypeMsgFmt = `validation error: invalid comment type %q for a sprint comment; valid types: FINDING, DECISION, PROGRESS, UPDATE`
 
-	wantBodyTooLargeMsg = "field exceeds maximum size: body exceeds maximum length of 4096 characters"
+	wantBodyTooLargeMsg = "field exceeds maximum size: body exceeds maximum length of 16384 characters"
 	wantBodyControlMsg  = "validation error: body: control characters are not allowed"
 )
 
@@ -360,38 +360,38 @@ func acceptedAndSizeBodyCases() []bodyCase {
 		},
 
 		// The length cap, in characters. The database enforces the same cap with
-		// CHECK(length(body) <= 4096) and SQLite counts characters, so a
+		// CHECK(length(body) <= 16384) and SQLite counts characters, so a
 		// byte-based check here would reject bodies the schema accepts.
 		{
-			name:       "exactly 4096 ASCII characters",
+			name:       "exactly 16384 ASCII characters",
 			body:       strings.Repeat("a", MaxCommentBody),
 			wantStored: strings.Repeat("a", MaxCommentBody),
-			why:        "4096 is the cap itself, not one past it",
+			why:        "16384 is the cap itself, not one past it",
 		},
 		{
-			name:    "4097 ASCII characters",
+			name:    "16385 ASCII characters",
 			body:    strings.Repeat("a", MaxCommentBody+1),
 			wantMsg: wantBodyTooLargeMsg,
 		},
 		{
-			name:       "exactly 4096 two-byte characters",
+			name:       "exactly 16384 two-byte characters",
 			body:       strings.Repeat(multiByte, MaxCommentBody),
 			wantStored: strings.Repeat(multiByte, MaxCommentBody),
-			why:        "8192 bytes but 4096 characters: the cap counts characters, matching the schema",
+			why:        "32768 bytes but 16384 characters: the cap counts characters, matching the schema",
 		},
 		{
-			name:    "4097 two-byte characters",
+			name:    "16385 two-byte characters",
 			body:    strings.Repeat(multiByte, MaxCommentBody+1),
 			wantMsg: wantBodyTooLargeMsg,
 		},
 		{
-			name:       "exactly 4096 four-byte characters",
+			name:       "exactly 16384 four-byte characters",
 			body:       strings.Repeat(fourByte, MaxCommentBody),
 			wantStored: strings.Repeat(fourByte, MaxCommentBody),
-			why:        "16384 bytes but 4096 characters",
+			why:        "65536 bytes but 16384 characters",
 		},
 		{
-			name:    "4097 four-byte characters",
+			name:    "16385 four-byte characters",
 			body:    strings.Repeat(fourByte, MaxCommentBody+1),
 			wantMsg: wantBodyTooLargeMsg,
 		},
@@ -729,13 +729,13 @@ func TestCommentTypeIsMandatory(t *testing.T) {
 
 // TestCommentFieldLimits pins the constant the SPEC names.
 func TestCommentFieldLimits(t *testing.T) {
-	if MaxCommentBody != 4096 {
-		t.Errorf("MaxCommentBody is %d; SPEC/MODELS.md and the database CHECK both state 4096", MaxCommentBody)
+	if MaxCommentBody != 16384 {
+		t.Errorf("MaxCommentBody is %d; SPEC/MODELS.md and the database CHECK both state 16384", MaxCommentBody)
 	}
 }
 
 // truncate keeps a failure message readable when the value under test is a
-// 4096-character body.
+// 16384-character body.
 func truncate(s string) string {
 	const limit = 60
 	runes := []rune(s)

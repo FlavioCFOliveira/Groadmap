@@ -90,7 +90,7 @@ func TestCommentTablesShape(t *testing.T) {
 			// The CHECK constraints must be in the stored DDL, so they are
 			// enforced by the engine and not only by the Go layer.
 			for _, want := range []string{
-				"CHECK(length(body) <= 4096)",
+				"CHECK(length(body) <= 16384)",
 				"ON DELETE CASCADE",
 			} {
 				if !strings.Contains(createSQL, want) {
@@ -218,7 +218,7 @@ func TestCommentTypeCheckRejectsForeignValues(t *testing.T) {
 }
 
 // TestCommentBodyAndParentConstraints proves the remaining database-level
-// constraints on both comment tables: the 4096-character body cap (which counts
+// constraints on both comment tables: the 16384-character body cap (which counts
 // CHARACTERS, not bytes), the NOT NULL on the body and on the parent key, and the
 // foreign key that rejects a comment addressed to a parent that does not exist.
 func TestCommentBodyAndParentConstraints(t *testing.T) {
@@ -236,20 +236,20 @@ func TestCommentBodyAndParentConstraints(t *testing.T) {
 			now := utils.NowISO8601()
 
 			// Exactly at the cap: accepted.
-			if _, err := db.Exec(insert, parentID[fx.table], validType, strings.Repeat("a", 4096), now); err != nil {
-				t.Errorf("%s rejected a 4096-character body, which is exactly the cap: %v", fx.table, err)
+			if _, err := db.Exec(insert, parentID[fx.table], validType, strings.Repeat("a", 16384), now); err != nil {
+				t.Errorf("%s rejected a 16384-character body, which is exactly the cap: %v", fx.table, err)
 			}
 
 			// One character over the cap: rejected by the CHECK.
-			_, err := db.Exec(insert, parentID[fx.table], validType, strings.Repeat("a", 4097), now)
-			assertRejected(t, fx.table+" body of 4097 characters", err, sqliteConstraintCheck)
+			_, err := db.Exec(insert, parentID[fx.table], validType, strings.Repeat("a", 16385), now)
+			assertRejected(t, fx.table+" body of 16385 characters", err, sqliteConstraintCheck)
 
-			// SQLite length() on TEXT counts characters, so 4096 multi-byte
-			// characters (8192 bytes) are within the cap. Tasks #161/#162 must
+			// SQLite length() on TEXT counts characters, so 16384 multi-byte
+			// characters (32768 bytes) are within the cap. Tasks #161/#162 must
 			// validate the same way (runes, not bytes) or the Go layer and the
 			// database will disagree on the boundary.
-			if _, err := db.Exec(insert, parentID[fx.table], validType, strings.Repeat("ç", 4096), now); err != nil {
-				t.Errorf("%s rejected 4096 multi-byte characters; the CHECK counts characters, not bytes: %v", fx.table, err)
+			if _, err := db.Exec(insert, parentID[fx.table], validType, strings.Repeat("ç", 16384), now); err != nil {
+				t.Errorf("%s rejected 16384 multi-byte characters; the CHECK counts characters, not bytes: %v", fx.table, err)
 			}
 
 			// Empty body: accepted by the database. The comment body is required
@@ -644,6 +644,13 @@ func TestRunMigrationsTwiceIsANoOpOnDisk(t *testing.T) {
 // CHECK constraints included. The DDL is intentionally duplicated between
 // CreateSchema and migrateV1_8_0_toV1_9_0 (a migration is a historical record),
 // so this test is what stops the two copies drifting apart.
+//
+// Migration 1.17.0 → 1.18.0 later widened the body cap from 4096 to 16384
+// characters by rebuilding both tables, and the 1.9.0 migration is frozen at
+// 4096. The comparison is therefore against the fresh DDL with that one value
+// restored: every other byte of the two copies must still agree. The structure
+// a database reaches after the whole chain is compared with a fresh one by the
+// 1.18.0 migration tests.
 func TestMigratedAndFreshCommentTablesAreIdentical(t *testing.T) {
 	commentSchemaOf := func(t *testing.T, build func(*DB) error) string {
 		t.Helper()
@@ -685,9 +692,14 @@ func TestMigratedAndFreshCommentTablesAreIdentical(t *testing.T) {
 		return tx.Commit()
 	})
 
-	if fresh != migrated {
+	// The fresh DDL as it stood before 1.18.0 widened the body cap.
+	freshBefore1180 := strings.ReplaceAll(fresh, "16384", "4096")
+	if freshBefore1180 == fresh {
+		t.Fatal("the fresh comment DDL carries no 16384 cap; the restoration above restores nothing")
+	}
+	if freshBefore1180 != migrated {
 		t.Errorf("the migration builds different comment tables than CreateSchema does.\n"+
-			"fresh:\n%s\nmigrated:\n%s", fresh, migrated)
+			"fresh (cap restored to 4096):\n%s\nmigrated:\n%s", freshBefore1180, migrated)
 	}
 }
 

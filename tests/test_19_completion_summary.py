@@ -285,20 +285,20 @@ class TestCompletionSummaryValidation:
 
         print("✓ --summary on SPRINT target rejected; task unchanged")
 
-    def test_summary_4097_chars_fails(self):
-        """--summary with 4097 characters is rejected with non-zero exit code."""
+    def test_summary_16385_chars_fails(self):
+        """--summary with 16385 characters is rejected with non-zero exit code."""
         roadmap = self.test.create_roadmap()
         task_id = _create_feature_task(self.test, roadmap)
         _advance_to_testing(self.test, roadmap, task_id)
 
-        oversized_summary = "A" * 4097
+        oversized_summary = "A" * 16385
 
         exit_code, _, stderr = self.test.run_cmd(
             ["task", "stat", "-r", roadmap, str(task_id), "COMPLETED", "--commit-close", "8007175",
              "--summary", oversized_summary],
             check=False,
         )
-        assert exit_code != 0, "4097-char summary should be rejected"
+        assert exit_code != 0, "16385-char summary should be rejected"
 
         # Task must remain in TESTING — no partial write
         task = _get_task(self.test, roadmap, task_id)
@@ -309,15 +309,15 @@ class TestCompletionSummaryValidation:
             "completion_summary must not be written when validation fails"
         )
 
-        print("✓ 4097-char summary rejected; task unchanged in TESTING")
+        print("✓ 16385-char summary rejected; task unchanged in TESTING")
 
-    def test_summary_exactly_4096_chars_accepted(self):
-        """--summary with exactly 4096 characters is accepted at the boundary."""
+    def test_summary_exactly_16384_chars_accepted(self):
+        """--summary with exactly 16384 characters is accepted at the boundary."""
         roadmap = self.test.create_roadmap()
         task_id = _create_feature_task(self.test, roadmap)
         _advance_to_testing(self.test, roadmap, task_id)
 
-        boundary_summary = "B" * 4096
+        boundary_summary = "B" * 16384
 
         self.test.run_cmd([
             "task", "stat", "-r", roadmap, str(task_id), "COMPLETED", "--commit-close", "8a82583",
@@ -326,13 +326,13 @@ class TestCompletionSummaryValidation:
 
         task = _get_task(self.test, roadmap, task_id)
         assert task.get("status") == "COMPLETED", (
-            f"4096-char summary should be accepted; task status: {task.get('status')}"
+            f"16384-char summary should be accepted; task status: {task.get('status')}"
         )
         assert task.get("completion_summary") == boundary_summary, (
             f"Boundary summary not stored correctly (length={len(task.get('completion_summary', '') or '')})"
         )
 
-        print("✓ 4096-char summary accepted at exact boundary")
+        print("✓ 16384-char summary accepted at exact boundary")
 
 
 # ---------------------------------------------------------------------------

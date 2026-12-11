@@ -79,9 +79,9 @@ Creates a new task. The task lands in `BACKLOG` status.
 |------------|-----------|------|------------|-------------|
 | `-r` | `--roadmap` | string | 50 | Roadmap name (required) |
 | `-t` | `--title` | string | 255 | Task title |
-| `-fr` | `--functional-requirements` | string | 4096 | Functional requirements (Why?) |
-| `-tr` | `--technical-requirements` | string | 4096 | Technical requirements (How?) |
-| `-ac` | `--acceptance-criteria` | string | 4096 | Acceptance criteria (How to verify?) |
+| `-fr` | `--functional-requirements` | string | 16384 | Functional requirements (Why?) |
+| `-tr` | `--technical-requirements` | string | 16384 | Technical requirements (How?) |
+| `-ac` | `--acceptance-criteria` | string | 16384 | Acceptance criteria (How to verify?) |
 
 **Optional Flags:**
 | Short Flag | Long Flag | Type | Default | Description |
@@ -181,9 +181,9 @@ Edits one or more fields of an existing task. Only specified fields are updated.
 |------------|-----------|------|--------------------|-------------|
 | `-r` | `--roadmap` | string | 50 | Roadmap name (required) |
 | `-t` | `--title` | string | 255 | New title |
-| `-fr` | `--functional-requirements` | string | 4096 | New functional requirements |
-| `-tr` | `--technical-requirements` | string | 4096 | New technical requirements |
-| `-ac` | `--acceptance-criteria` | string | 4096 | New acceptance criteria |
+| `-fr` | `--functional-requirements` | string | 16384 | New functional requirements |
+| `-tr` | `--technical-requirements` | string | 16384 | New technical requirements |
+| `-ac` | `--acceptance-criteria` | string | 16384 | New acceptance criteria |
 | `-y` | `--type` | enum | - | New task type (one of the 10 task types) |
 | `-p` | `--priority` | int | 0-9 | New priority |
 | N/A | `--severity` | int | 0-9 | New severity |
@@ -247,7 +247,7 @@ Changes the status of one or more tasks (manual transitions). Rejected transitio
 | `-r` | `--roadmap` | string | 50 | Roadmap name (required) |
 | `-co` | `--commit-open` | string | 64 | Git commit hash the work starts from. **Mandatory** when the target status is `DOING`, rejected on every other target status |
 | `-cc` | `--commit-close` | string | 64 | Git commit hash the work is concluded at. **Mandatory** when the target status is `COMPLETED`, rejected on every other target status |
-| `-s` | `--summary` | string | 4096 | Completion summary; valid only when the target status is COMPLETED |
+| `-s` | `--summary` | string | 16384 | Completion summary; valid only when the target status is COMPLETED |
 
 **Status Flow:**
 ```
@@ -561,7 +561,7 @@ Adds one comment to a task's work log. The comment is stored with its type, its 
 |------------|-----------|------|------------|-------------|
 | `-r` | `--roadmap` | string | 50 | Roadmap name (required) |
 | `-y` | `--type` | enum | - | Comment type (required, no default); one of the seven task comment types |
-| `-b` | `--body` | string | 4096 | Comment text. When the flag is absent, the body is read from standard input (see below) |
+| `-b` | `--body` | string | 16384 | Comment text. When the flag is absent, the body is read from standard input (see below) |
 
 **Body from standard input:** when `--body` is absent, the whole of standard input is read to EOF and used as the body. On `comment-add` no other change is ever possible, so an absent `--body` always means "read standard input". Leading and trailing whitespace is trimmed before validation and before storage; interior line breaks are preserved, so a multi-line body survives intact. Two cases fail with exit code 2: standard input that is empty, whitespace only, or not connected when the body must come from it; and a `--body` whose value is empty, whitespace only, or missing (no following token, or the following token is itself a flag) — the command does not fall back to standard input in that case.
 
@@ -581,7 +581,7 @@ rmp task comment-add -r project1 42 --type DECISION < decision.txt
 {"id": 12}
 ```
 
-An absent `--type` is rejected (exit 2); a value outside the seven task comment types is rejected (exit 6). A body longer than 4096 characters, or one containing control characters, is rejected (exit 6). An unknown task id is rejected (exit 4).
+An absent `--type` is rejected (exit 2); a value outside the seven task comment types is rejected (exit 6). A body longer than 16384 characters, or one containing control characters, is rejected (exit 6). An unknown task id is rejected (exit 4).
 
 ---
 
@@ -649,7 +649,7 @@ Changes the type and/or the body of one existing task comment, identified by the
 |------------|-----------|------|------------|-------------|
 | `-r` | `--roadmap` | string | 50 | Roadmap name (required) |
 | `-y` | `--type` | enum | - | New comment type; one of the seven task comment types |
-| `-b` | `--body` | string | 4096 | New comment text. Read from standard input when this flag is absent **and** `--type` is absent too (see below) |
+| `-b` | `--body` | string | 16384 | New comment text. Read from standard input when this flag is absent **and** `--type` is absent too (see below) |
 
 **Body from standard input:** standard input is the new body only when neither `--type` nor `--body` is given. When `--type` is present and `--body` is absent, the body is left unchanged, and what happens to standard input depends on what it is:
 
@@ -745,15 +745,15 @@ The only alias for `task remove` is `rm`. The `delete` alias exists for `roadmap
 |-------|----------|--------------------|-------------|
 | `roadmap` | Yes | The exact name of an existing roadmap directory under `~/.roadmaps/` (case-sensitive) | Target roadmap name |
 | `title` | Yes (on create) | 255 chars | Task title/summary |
-| `functional-requirements` | Yes (on create) | 4096 chars | Why: functional requirements |
-| `technical-requirements` | Yes (on create) | 4096 chars | How: technical description |
-| `acceptance-criteria` | Yes (on create) | 4096 chars | How to verify: completion criteria |
-| `summary` | No | 4096 chars | Completion summary (only on COMPLETED transition) |
+| `functional-requirements` | Yes (on create) | 16384 chars | Why: functional requirements |
+| `technical-requirements` | Yes (on create) | 16384 chars | How: technical description |
+| `acceptance-criteria` | Yes (on create) | 16384 chars | How to verify: completion criteria |
+| `summary` | No | 16384 chars | Completion summary (only on COMPLETED transition) |
 | `type` | No | one of 10 task types | Task type (default: TASK) |
 | `priority` | No | 0-9 | Priority level (default: 0) |
 | `severity` | No | 0-9 | Severity level (default: 0) |
 | `type` (comment) | Yes (on `comment-add`) | one of 7 comment types | Comment classification; no default |
-| `body` | Yes (on `comment-add`) | 4096 chars | Comment text; supplied through `--body` or on standard input |
+| `body` | Yes (on `comment-add`) | 16384 chars | Comment text; supplied through `--body` or on standard input |
 
 ### Task Status Values
 
@@ -824,7 +824,7 @@ All commands follow these conventions:
 | 2 | Misuse: missing required flag, bad syntax, or an invalid id argument (a `<task-id>`, `<task-ids>`, `<blocker-id>`, or `<comment-id>` that is not an integer is rejected by the parser before any database access). It also covers a `--priority`, `--severity` or `--limit` value, or a `prio`/`sev` positional value, that is not an integer. On the comment subcommands it also covers a missing `--type` on `comment-add`, a body supplied by neither `--body` nor standard input, a `comment-edit` that requests no change at all, and a type-only `comment-edit` whose standard input carries data |
 | 3 | No roadmap specified (`-r` missing) |
 | 4 | Roadmap not found (including a `~/.roadmaps/<name>` that is a regular file or a directory without `project.db`), or task or comment not found (a syntactically valid id that does not exist) |
-| 6 | Validation error: bad `--type`/`--status`/enum value, out-of-range number, oversized field, a date filter value that is malformed or outside 1970-01-01 through 9999-12-31, invalid state transition (including `stat SPRINT`, and `stat BACKLOG` on a sprint member), `reopen` of a task whose sprint is CLOSED, subtask/dependency guard, or dependency cycle. On `stat` it also covers a missing, misplaced, or malformed `--commit-open`/`--commit-close`. On the comment subcommands it covers a comment type outside the seven task values, a body over 4096 characters, and a body containing control characters. On every subcommand it covers a `-r`/`--roadmap` name refused by the existing-roadmap name rule (empty, hidden, or holding a path separator, a control character, or invalid UTF-8) |
+| 6 | Validation error: bad `--type`/`--status`/enum value, out-of-range number, oversized field, a date filter value that is malformed or outside 1970-01-01 through 9999-12-31, invalid state transition (including `stat SPRINT`, and `stat BACKLOG` on a sprint member), `reopen` of a task whose sprint is CLOSED, subtask/dependency guard, or dependency cycle. On `stat` it also covers a missing, misplaced, or malformed `--commit-open`/`--commit-close`. On the comment subcommands it covers a comment type outside the seven task values, a body over 16384 characters, and a body containing control characters. On every subcommand it covers a `-r`/`--roadmap` name refused by the existing-roadmap name rule (empty, hidden, or holding a path separator, a control character, or invalid UTF-8) |
 | 127 | Unknown subcommand |
 
 Note the distinction: an id that is not an integer (for example `abc`, or a lone `-`) is an exit-code-2 syntax error; an integer outside 1-2147483647 (for example `0`) is an exit-code-6 range error, and exit code 2 on the comment subcommands; and a well-formed id for a task or a comment that does not exist is an exit-code-4 not-found error. An invalid `--type` or target status value is an exit-code-6 validation error.

@@ -109,6 +109,31 @@ both is therefore a trap and is forbidden.
 reopening, and applies to every connection, so it is set once with a single `Exec`
 after the database is opened and MUST NOT be carried in the DSN.
 
+**The one exception to foreign-key enforcement: a table-rebuild migration.** Every
+connection enforces foreign keys, with one bounded exception. A migration that
+rebuilds a table (`DATABASE.md § Table Rebuild Procedure`) switches enforcement off
+on one dedicated connection that it holds for its whole duration, because dropping
+a referenced table with enforcement on fires its `ON DELETE CASCADE` actions and
+deletes the rows the migration preserves. The exception is bounded in three ways:
+
+- **One connection.** Only the connection that runs the rebuild has enforcement
+  off. Every other connection of the pool keeps the DSN setting, and no statement
+  outside the migration runs on the dedicated connection while enforcement is off.
+- **The migration's duration.** Enforcement is switched off with
+  `PRAGMA foreign_keys = OFF` immediately before the migration's transaction
+  begins, and switched back on with `PRAGMA foreign_keys = ON` immediately after it
+  ends, whether it committed or rolled back. The PRAGMA cannot act inside a
+  transaction, which is why these two statements stand outside it.
+- **Verified both ways.** `PRAGMA foreign_keys` is read back after each switch. A
+  read that does not return `0` after the first switch stops the migration before
+  it changes anything. A failed restoration, or a read that does not return `1`
+  after it, closes and discards the connection instead of returning it to the
+  pool.
+
+`PRAGMA foreign_key_check` returning no row is a condition of the migration's
+`COMMIT`, so the references that enforcement did not check during the rebuild are
+checked before anything becomes durable.
+
 ### Transaction Lock Mode
 
 A read-write open MUST carry the driver DSN parameter `_txlock=immediate`, so
@@ -788,7 +813,7 @@ across distinct nodes the remedy rather than reducing the writer count.
 1. **Lazy loading**: SQLite connections only opened when needed.
 2. **Prepared statements**: Pre-compiled SQLite queries for repeated operations.
 3. **WAL Mode**: Use `PRAGMA journal_mode=WAL;` to improve concurrency for read/write operations.
-4. **Foreign Keys**: Explicitly enable `PRAGMA foreign_keys=ON;` on every connection to enforce constraints and cascading actions.
+4. **Foreign Keys**: Explicitly enable `PRAGMA foreign_keys=ON;` on every connection to enforce constraints and cascading actions. The one bounded exception, the dedicated connection of a table-rebuild migration, is stated in [Where Each PRAGMA Is Applied](#where-each-pragma-is-applied).
 5. **Bulk Operations**: Encapsulate multiple updates in a single transaction. Batch ID lists larger than 500 to avoid SQLite variable limits.
 6. **Streaming Output, in one pass**: A command result written to `stdout` as JSON is encoded in a single pass that applies the indentation as it encodes; no second pass re-indents bytes already encoded. The bytes written are fixed by `DATA_FORMATS.md § Implementation Notes` and by these rules, which the encoder MUST reproduce exactly: two-space indentation and no prefix; one trailing newline; `<`, `>` and `&` written literally, not escaped; U+2028 and U+2029 escaped as `\u2028` and `\u2029`; an invalid UTF-8 byte in a string replaced by U+FFFD; an empty array written as `[]`. The `--ai-help` contract is produced by its own generator and is outside this rule (`DATA_FORMATS.md § AI Agent Contract`).
 7. **Concurrency**: Leverage Go's concurrency for independent read operations, but ensure writes are strictly sequential per roadmap file.

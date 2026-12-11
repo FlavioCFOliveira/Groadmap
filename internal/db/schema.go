@@ -8,7 +8,7 @@ import (
 )
 
 // SchemaVersion is the current database schema version.
-const SchemaVersion = "1.17.0"
+const SchemaVersion = "1.18.0"
 
 // The DDL of each table and its indexes, one raw string literal per table.
 // Without the newline that opens it, each literal is byte-identical to the block
@@ -26,16 +26,16 @@ CREATE TABLE IF NOT EXISTS tasks (
     title TEXT NOT NULL CHECK(length(title) <= 255),                    -- Task title/summary, max 255 chars
     status TEXT NOT NULL DEFAULT 'BACKLOG' CHECK(status IN ('BACKLOG', 'SPRINT', 'DOING', 'TESTING', 'COMPLETED')),
     type TEXT NOT NULL DEFAULT 'TASK' CHECK(type IN ('USER_STORY', 'TASK', 'BUG', 'SUB_TASK', 'EPIC', 'REFACTOR', 'CHORE', 'SPIKE', 'DESIGN_UX', 'IMPROVEMENT')),
-    functional_requirements TEXT NOT NULL CHECK(length(functional_requirements) <= 4096),    -- Why: functional requirements, max 4096 chars
-    technical_requirements TEXT NOT NULL CHECK(length(technical_requirements) <= 4096),   -- How: technical description, max 4096 chars
-    acceptance_criteria TEXT NOT NULL CHECK(length(acceptance_criteria) <= 4096),      -- How to verify: completion criteria, max 4096 chars
+    functional_requirements TEXT NOT NULL CHECK(length(functional_requirements) <= 16384),    -- Why: functional requirements, max 16384 chars
+    technical_requirements TEXT NOT NULL CHECK(length(technical_requirements) <= 16384),   -- How: technical description, max 16384 chars
+    acceptance_criteria TEXT NOT NULL CHECK(length(acceptance_criteria) <= 16384),      -- How to verify: completion criteria, max 16384 chars
     created_at TEXT NOT NULL,               -- ISO 8601 UTC, set on task creation
 
     -- Group 2: Nullable tracking fields - lifecycle timestamps
     started_at TEXT,                        -- ISO 8601 UTC, set when task moves to DOING
     tested_at TEXT,                         -- ISO 8601 UTC, set when task moves to TESTING
     closed_at TEXT,                         -- ISO 8601 UTC, set when task moves to COMPLETED
-    completion_summary TEXT CHECK(completion_summary IS NULL OR length(completion_summary) <= 4096),  -- Optional summary of work done, set only on TESTING → COMPLETED
+    completion_summary TEXT CHECK(completion_summary IS NULL OR length(completion_summary) <= 16384),  -- Optional summary of work done, set only on TESTING → COMPLETED
     -- Git commit hashes bracketing the work. Stored lowercase; the CHECK rejects any other case
     -- because GLOB is case-sensitive in SQLite, so it backs the application's lowercase normalisation.
     commit_open TEXT CHECK(commit_open IS NULL OR (length(commit_open) BETWEEN 7 AND 64 AND commit_open NOT GLOB '*[^0-9a-f]*')),    -- Commit the task was started from, set on every transition into DOING
@@ -176,7 +176,7 @@ CREATE TABLE IF NOT EXISTS task_comments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id INTEGER NOT NULL,               -- Owning task
     type TEXT NOT NULL CHECK(type IN ('FINDING', 'HYPOTHESIS', 'TEST', 'DECISION', 'PROGRESS', 'UPDATE', 'NOTE')),
-    body TEXT NOT NULL CHECK(length(body) <= 4096),  -- Comment text, max 4096 chars
+    body TEXT NOT NULL CHECK(length(body) <= 16384),  -- Comment text, max 16384 chars
     created_at TEXT NOT NULL,               -- ISO 8601 UTC, set when the comment is created
     updated_at TEXT,                        -- ISO 8601 UTC, NULL until the comment is edited
     FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
@@ -195,7 +195,7 @@ CREATE TABLE IF NOT EXISTS sprint_comments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sprint_id INTEGER NOT NULL,             -- Owning sprint
     type TEXT NOT NULL CHECK(type IN ('FINDING', 'DECISION', 'PROGRESS', 'UPDATE')),
-    body TEXT NOT NULL CHECK(length(body) <= 4096),  -- Comment text, max 4096 chars
+    body TEXT NOT NULL CHECK(length(body) <= 16384),  -- Comment text, max 16384 chars
     created_at TEXT NOT NULL,               -- ISO 8601 UTC, set when the comment is created
     updated_at TEXT,                        -- ISO 8601 UTC, NULL until the comment is edited
     FOREIGN KEY (sprint_id) REFERENCES sprints(id) ON DELETE CASCADE
