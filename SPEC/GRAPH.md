@@ -3293,20 +3293,27 @@ Rules:
     would apply the committed batches a second time.
 
     **The line reports the committed batches whenever the engine transmits their
-    number.** The failure crosses the protocol as a code and a message, and the
-    engine's server forwards its own description of the failure, which states how
-    many batches remain committed, only for some causes; for the others it
-    forwards a generic message naming the server session and nothing else. The
-    client therefore writes one of two lines, both of them `rmp`'s own text up to
-    the engine's diagnostic, which ends each line so that the session it names
-    can be found in the server's diagnostics:
+    number, and the pinned engine transmits it for every cause.** The failure
+    crosses the protocol as a code and a message. For every cause of the failure,
+    the message the pinned engine's server forwards begins with the engine's own
+    description of it, which names the batch that failed — or states that the
+    failure came after the last batch — and states how many earlier batches
+    remain committed, and continues with the cause, sanitised as the server
+    sanitises every failure: a cause internal to the engine is replaced by a
+    generic message naming the server session and nothing else. The client
+    writes one of two lines, both of them `rmp`'s own text up to the engine's
+    diagnostic, which ends each line so that the cause, or the session a generic
+    cause names, can be found in it:
 
     - when the forwarded diagnostic states the number of batches that remain
       committed, the line states that number, and says that the statement
-      stopped before completing and was not retried;
+      stopped before completing and was not retried; against the pinned engine
+      this is the line written;
     - when it does not, the line states that some batches may have been committed
       before the failure and that their number is unknown, and says the same of
-      completion and retry.
+      completion and retry. This line is the fallback for a diagnostic that
+      carries no description in the form the client reads — an engine that
+      reworded or withheld it.
 
     Each line tells the caller to read the graph back before running the statement
     again. The number is taken from the forwarded diagnostic and from nothing
@@ -7421,13 +7428,13 @@ read the model; they measure nothing
      one of them or more than one. The test is shown to bite: given a kind it
      cannot map, it fails naming that kind (see
      `DATA_FORMATS.md § One Realisation of the Mapping`).
-103. **A batched statement whose batch fails is reported as partially committed,
-     with its number unknown, and is not retried.** On a graph holding no
+103. **A batched statement whose batch fails is reported with the number of
+     committed batches, and is not retried.** On a graph holding no
      `Probe` node,
      `UNWIND [1, 2, 3, 0, 5] AS i CALL { WITH i CREATE (:Probe {v: 10 / i}) } IN TRANSACTIONS OF 1 ROWS`
-     exits 1, writes nothing to stdout, and writes the second batched-statement
-     line of `COMMANDS.md § Client Error Cases` — some batches may have been
-     committed and their number is unknown — and not the parse-or-execution
+     exits 1, writes nothing to stdout, and writes the first batched-statement
+     line of `COMMANDS.md § Client Error Cases`, with `N` equal to `3`, and
+     neither the second batched-statement line nor the parse-or-execution
      line. A read-back in a separate invocation finds exactly three `Probe`
      nodes, carrying `v` values `10`, `5` and `3`: the batches before the
      failing one, each once, and nothing from the failing batch or after it.

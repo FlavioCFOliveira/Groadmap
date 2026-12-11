@@ -4691,16 +4691,19 @@ canonical for the two codes and for why no wider match is allowed.
 **The two batched-statement lines are hybrid lines, reached by one code.** The
 part `rmp` fixes is everything up to and including
 `Read the graph back before running the statement again: `, and the engine's
-diagnostic ends the line, because for most causes it is a generic message whose
-only content is the server session to look up in the server's diagnostics. Both
-lines are selected by the failure code the engine's server gives a batched
-statement that stopped, and by nothing else. Which of the two is written depends
-only on whether that diagnostic states the number of batches that remain
-committed: the engine's server forwards that statement for some causes, a lost
-serialisation conflict among them, and replaces it with the generic message for
-the others. `N` is that number, read from the diagnostic; where the diagnostic
-does not state it, the second line is written, so the first line never carries a
-number the engine did not report. A statement that commits in batches meets
+diagnostic ends the line, because only the engine knows the cause: the
+diagnostic is the engine's description of the failure — the batch that failed,
+or that the failure came after the last batch, and how many earlier batches
+remain committed — followed by the cause, and a cause internal to the engine is
+a generic message whose only content is the server session to look up in the
+server's diagnostics. Both lines are selected by the failure code the engine's
+server gives a batched statement that stopped, and by nothing else. Which of the
+two is written depends only on whether that diagnostic states the number of
+batches that remain committed: the pinned engine's server forwards that
+description for every cause, so against it the first line is written. `N` is
+that number, read from the diagnostic; where the diagnostic does not state it in
+the form the client reads, the second line is written, so the first line never
+carries a number the engine did not report. A statement that commits in batches meets
 neither the budget line, the conflict line nor the field-length line: each of
 those conditions, met inside a batch, arrives under the batched code.
 `GRAPH.md § Error Handling and Exit Codes`, rule 13, is canonical for the

@@ -40,7 +40,15 @@ func TestGraphBatchedWrite_MatchesThePublishedLines(t *testing.T) {
 	const socket = "/home/user/.roadmaps/backend-platform/graph.sock"
 	const conflictDiagnostic = "cypher: CALL { … } IN TRANSACTIONS failed in batch 3, which was rolled " +
 		"back; 2 earlier batch(es) remain committed: mvcc: serialization conflict in node properties"
-	const genericDiagnostic = "An internal error occurred. See server logs for details (session: 199408bb9a751a67)."
+	// internalCauseDiagnostic is what the engine's server forwards for a cause
+	// internal to the engine: its description, then the generic text naming a
+	// session in place of the cause. withoutDescriptionDiagnostic carries no
+	// description in the form the client reads — an engine that reworded or
+	// withheld it — and is the case the unknown-count line exists for.
+	const internalCauseDiagnostic = "cypher: CALL { … } IN TRANSACTIONS failed in batch 4, which was rolled " +
+		"back; 3 earlier batch(es) remain committed: An internal error occurred. See server logs for " +
+		"details (session: 199408bb9a751a67)."
+	const withoutDescriptionDiagnostic = "An internal error occurred. See server logs for details (session: 199408bb9a751a67)."
 
 	cases := []struct {
 		name       string
@@ -50,7 +58,8 @@ func TestGraphBatchedWrite_MatchesThePublishedLines(t *testing.T) {
 	}{
 		{"the engine states the count", 2, conflictDiagnostic, batchedCountHead + "2" + batchedCountTail + conflictDiagnostic},
 		{"the engine states that none committed", 0, conflictDiagnostic, batchedCountHead + "0" + batchedCountTail + conflictDiagnostic},
-		{"the engine does not state the count", -1, genericDiagnostic, batchedUnknownHead + genericDiagnostic},
+		{"an internal cause after the count", 3, internalCauseDiagnostic, batchedCountHead + "3" + batchedCountTail + internalCauseDiagnostic},
+		{"the diagnostic does not state the count", -1, withoutDescriptionDiagnostic, batchedUnknownHead + withoutDescriptionDiagnostic},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

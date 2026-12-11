@@ -139,9 +139,11 @@ const batchedCode = "Neo.DatabaseError.Statement.ExecutionFailed"
 //	cypher: CALL { … } IN TRANSACTIONS failed in batch 3, which was rolled back; 2 earlier batch(es) remain committed: <cause>
 //	cypher: CALL { … } IN TRANSACTIONS failed after the last batch; 4 earlier batch(es) remain committed: <cause>
 //
-// The engine's server forwards that description for some causes only, a lost
-// serialisation conflict among them, and the generic text naming a session for
-// the others (bolt/server/session.go, sanitiseErr). The pattern is written
+// The engine's server forwards that description for every cause, followed by
+// the cause sanitised as it sanitises every failure: a cause internal to the
+// engine is replaced by the generic text naming a session, which still follows
+// the description (bolt/server/session.go, sanitiseErr, through
+// InTransactionsError.Prefix). The pattern is written
 // against the whole of the engine's fixed wording up to the number, so a
 // reworded description withholds the number — the unknown-count line is written
 // instead — and can never make the client report a wrong one
