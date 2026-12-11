@@ -6256,8 +6256,8 @@ class TestWebInterface:
         )
 
     def test_graph_query_over_the_received_result_ceiling_renders_nothing(self):
-        """AC308 (SPEC/WEB.md), against the real engine: over a graph of 2000 P
-        nodes, each carrying a key of 200 characters, a three-way Cartesian read
+        """AC308 (SPEC/WEB.md), against the real engine: over a graph of 200 P
+        nodes, each carrying a key of 20,000 characters, a two-way Cartesian read
         carrying its own LIMIT -- so the endpoint injects none -- is answered
         HTTP 400 with kind execution and exactly the ceiling line, and the body
         carries no nodes and no edges member. Which error was written is the
@@ -6281,19 +6281,23 @@ class TestWebInterface:
         self._run(["roadmap", "create", name])
         self._serve_graph(
             name,
-            "UNWIND range(1, 2000) AS i CREATE (:P {k: 'release-train-' + "
-            "right('0000' + toString(i), 4) + '-' + "
-            "substring(reduce(s = '', x IN range(1, 40) | s + 'abcde'), 0, 181)})",
+            # Two nested reduce levels build the 20,000-character pad once: a
+            # single reduce growing one string to that length copies it at
+            # every step, a quadratic cost.
+            "WITH reduce(t = '', y IN range(1, 200) | "
+            "t + reduce(s = '', x IN range(1, 20) | s + 'abcde')) AS pad "
+            "UNWIND range(1, 200) AS i CREATE (:P {k: 'release-train-' + "
+            "right('0000' + toString(i), 4) + '-' + substring(pad, 0, 19981)})",
         )
         seeded = self._graph(
             "MATCH (n:P) RETURN count(n), min(size(n.k)), max(size(n.k))", roadmap=name)
-        assert seeded["rows"] == [[2000, 200, 200]], seeded
+        assert seeded["rows"] == [[200, 20000, 20000]], seeded
 
         proc, port = self._start(["--port", "0"])
         status, _, body = self._req(
             port,
             self._graph_data(
-                port, q="MATCH (a:P), (b:P), (c:P) RETURN a, b, c LIMIT 100000000",
+                port, q="MATCH (a:P), (b:P) RETURN a, b LIMIT 100000000",
                 limit="100", roadmap=name),
             timeout=30,
         )

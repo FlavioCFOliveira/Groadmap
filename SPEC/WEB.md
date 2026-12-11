@@ -4462,9 +4462,10 @@ of an internal read error, and what the body carries.
    (rule 10) and an exhausted serialisation retry (rule 11) carry `rmp`'s own
    line, because no engine produced either failure and there is no engine
    diagnostic to carry. A batched statement that stopped before completing
-   (rule 13) carries `rmp`'s own line too, as the CLI does, because it must say
-   which batches remain committed, which an engine diagnostic naming only a
-   server session does not. A retry exhausted on revoked snapshots (rule 14) carries
+   (rule 13) carries `rmp`'s own line too, as the CLI does, ending with the
+   engine's diagnostic, because it must say that the statement was not retried
+   and that the graph must be read back before the statement is run again, which
+   the engine's diagnostic does not say. A retry exhausted on revoked snapshots (rule 14) carries
    `rmp`'s own line too, as the CLI does, because the only diagnostic the
    engine's server forwards for it is a generic message naming a server session,
    which tells the reader nothing to act on. A result over the received result
@@ -4652,15 +4653,16 @@ of an internal read error, and what the body carries.
     failure, HTTP `400` with `kind` `execution` — the status rule 4 settles —
     carrying as its `error` the same batched-statement line `rmp` prints for the
     same condition (`COMMANDS.md § Client Error Cases`). That line states the
-    number of batches that remain committed when the engine transmits it, and
-    states that some batches may have been committed and that their number is
-    unknown when it does not; the endpoint selects between the two exactly as the
-    client does, because it reads the failure through the same client. The
+    number of batches that remain committed when the engine transmits it, which
+    the pinned engine does for every cause of the failure, and states that some
+    batches may have been committed and that their number is unknown when it
+    does not; the endpoint selects between the two exactly as the client does,
+    because it reads the failure through the same client. The
     endpoint MUST NOT re-send the statement, under the retry policy or otherwise:
     a re-send would apply the committed batches a second time. A caller who reads
     the page's message therefore learns that the graph shown may no longer be the
-    graph stored, which an engine diagnostic naming only a server session would
-    not tell it. This is the fifth reason the `execution` kind arises, and it
+    graph stored, and that it must be read back before the statement is run
+    again. This is the fifth reason the `execution` kind arises, and it
     changes neither the status nor the kind set rule 4 enumerates.
 
 14. **A retry exhausted on revoked snapshots is an execution failure, and its
@@ -11815,8 +11817,8 @@ Rules:
     `GET` of `/roadmaps/<roadmap>/graph/data` whose `q` is
     `UNWIND [1, 2, 3, 0, 5] AS i CALL { WITH i CREATE (:Probe {v: 10 / i}) } IN TRANSACTIONS OF 1 ROWS`
     is answered HTTP `400` with `kind` `execution`, and its `error` is the
-    batched-statement line stating that some batches may have been committed and
-    that their number is unknown. A read-back through `rmp graph client` finds
+    batched-statement line stating that `3` batches remain committed, not the
+    line stating that their number is unknown. A read-back through `rmp graph client` finds
     exactly three `Probe` nodes, carrying `v` values `10`, `5` and `3`, which
     establishes that the endpoint did not re-send the statement. With a batched
     statement whose third batch loses a serialisation conflict against a
@@ -11855,9 +11857,9 @@ Rules:
     [Query-Bar Error Handling](#query-bar-error-handling), rules 11 and 14, and
     `GRAPH.md § Acceptance Criteria`, criteria 106 to 109).
 308. **A result over the received result ceiling is answered `400` and renders
-    nothing.** Over a graph of 2000 `P` nodes, each carrying a key `k` of 200
+    nothing.** Over a graph of 200 `P` nodes, each carrying a key `k` of 20,000
     characters, a `GET` of `/roadmaps/<roadmap>/graph/data` whose `q` is
-    `MATCH (a:P), (b:P), (c:P) RETURN a, b, c LIMIT 100000000` — a statement
+    `MATCH (a:P), (b:P) RETURN a, b LIMIT 100000000` — a statement
     carrying its own `LIMIT`, so the endpoint injects none — is answered HTTP
     `400` with `kind` `execution`, and its `error` is exactly
     `query failed to execute: ` followed by the ceiling line of

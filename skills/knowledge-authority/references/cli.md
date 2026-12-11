@@ -4,7 +4,7 @@ Everything this skill may touch on the `rmp` CLI. All other `rmp` commands are
 **out of scope**: `task`, `sprint`, `backlog`, `stats`, `audit` and `roadmap`
 belong to the `roadmap-manager` skill, and `web` to neither skill.
 
-Baseline: **Groadmap v1.22.0, graph engine GoGraph v0.18.0** (released 1.22.0
+Baseline: **Groadmap v1.22.0, graph engine GoGraph v0.19.0** (released 1.22.0
 binaries use GoGraph v0.17.2; `go version -m "$(command -v rmp)" | grep GoGraph`
 names a binary's engine). The binary's own machine-readable contract is
 `rmp --ai-help`; run it whenever this reference and observed behaviour disagree —
@@ -129,10 +129,16 @@ Sends **exactly one** Cypher statement and prints what comes back.
   stops the statement; the batches before it stay committed and durable, and the
   statement is **never retried**, not even after a serialisation conflict. It
   exits 1 with `Error: graph engine error: graph batched write stopped before
-  completing and was not retried; …`, which states the number of committed
-  batches when the engine reports it and otherwise says it is unknown. Measured
-  (GoGraph v0.18.0): 25 rows in batches of 10 with a type-constraint violation at
-  row 15 left exactly the first 10 nodes. Read the graph back before running it
+  completing and was not retried; N batch(es) committed before the failure
+  remain committed. Read the graph back before running the statement again:
+  <engine diagnostic>`, and the engine diagnostic names the batch that failed.
+  The engine reports the number for every cause of failure, so this is the line
+  written; the alternative line, `some batches may have been committed before
+  the failure, and their number is unknown`, is only a fallback for a diagnostic
+  the client cannot parse. Measured (GoGraph v0.19.0): 25 rows in batches of 10
+  with a type-constraint violation at row 15 left exactly the first 10 nodes and
+  reported `1 batch(es) committed before the failure remain committed. … failed
+  in batch 2, which was rolled back; …`. Read the graph back before running it
   again.
 - **Maximum statement length 1048576 bytes** → exit 6. Exit 6 has exactly one
   other cause: a `-r` value that breaks the roadmap-name character rule, which
@@ -197,13 +203,16 @@ The operators that decide an index question: **`NodeByLabelScan`** under a filte
 (`Filter` or `ColumnarFilter`; no usable index) versus **`NodeByIndexSeek`** (hash
 index), **`NodeByIndexRangeScan`** (`btree` or `bsi` index) and
 **`DirectedRelationshipIndexSeek`** (relationship property index). Without a
-lookup index, `MATCH ()-[r:T]->()` plans `AllNodesScan` + `Expand`; with one, it
-plans `DirectedRelationshipTypeScan`.
+lookup index, `MATCH ()-[r:T]->()` plans `AllNodesScan` + `Expand`. With one, a
+match that filters on a property of `r` that no property index serves (for
+example `WHERE r.w > 1`) plans `DirectedRelationshipTypeScan`; a bare
+`MATCH ()-[r:T]->()`, and `MATCH (a)-[r:T]->(b)`, still plan
+`AllNodesScan` + `Expand` (measured on GoGraph v0.18.0 and v0.19.0).
 
 ## Schema DDL — the measured support matrix
 
 `client` runs schema statements and listings like any other. What the engine
-actually accepts was probed directly against GoGraph v0.18.0; **every unsupported
+actually accepts was probed directly against GoGraph v0.19.0; **every unsupported
 form fails with exit 1**, most of them with a message naming what is not
 supported.
 
@@ -312,9 +321,13 @@ Issue the two statements as two invocations.
   the GoGraph v0.17.2 builds of released rmp 1.19.0–1.22.0 write — is
   converted by the engine during the first open by a newer `serve`. Before that
   open, `serve` copies the store to `~/.roadmaps/<name>/graph-backup-<T>/`
-  (`<T>` is a UTC instant, `YYYYMMDDTHHMMSSZ`) and logs the path on stderr. Once
-  the conversion succeeds, the same start removes the backup and logs that it
-  did. After that no `rmp` command can return the store to the older format, and
+  (`<T>` is a UTC instant, `YYYYMMDDTHHMMSSZ`) and logs the path on stderr. The
+  engine's conversion of a store in the earlier relationship-property format
+  logs one record of its own on stderr (`recovery: migrated a store written
+  before the single edge-property format …`, at level `INFO`, or `WARN` when
+  the engine counted relationship pairs whose converted state may differ from
+  what the earlier engine read; neither level fails the start). Once the conversion succeeds, the same start removes the backup and
+  logs that it did. After that no `rmp` command can return the store to the older format, and
   an older build refuses it with a **misleading** detail — measured: a GoGraph
   v0.17.2 build over a store a v0.18.0 build had converted exits 1 with
   `graph store unavailable: wal: control file is corrupt`, although nothing is
@@ -326,6 +339,16 @@ Issue the two statements as two invocations.
   command — removing it, or restoring it by hand for an older build, is the
   operator's decision. A `graph-backup-<T>.partial/` is an incomplete copy, never
   a backup.
+- **A second one-way change, with no backup.** A GoGraph v0.19.0 build rewrites
+  the snapshot's `edgehandles.bin` in a newer format (version 5) at the first
+  checkpoint (fold) after a write; opening or reading a store rewrites nothing.
+  No conversion is detected and no backup is taken. From that fold on, a
+  GoGraph v0.18.0 build refuses the store with exit 1 and a **misleading**
+  detail, although nothing is damaged — measured: `graph store unavailable:
+  recovery: snapshot open: snapshot: directory corrupted: snapshot:
+  edgehandles.bin corrupted: unsupported version 5`. A store a v0.19.0 build has
+  only read still opens on v0.18.0. No `rmp` command rewrites the file in its
+  earlier version.
 - The roadmap's SQLite `project.db` is **never** touched by graph commands.
 - `serve` binds `~/.roadmaps/<name>/graph.sock` (mode 0600) and removes it on
   shutdown; it writes to the store's write-ahead log and `snapshot/` on behalf of
@@ -371,7 +394,7 @@ rmp graph client -r "$R" --query "PROFILE MATCH (n:Spec {path:'docs/cypher.md'})
 kill -TERM "$(pgrep -f "rmp graph serve -r $R")"
 ```
 
-## Cypher dialect notes (measured, GoGraph v0.18.0)
+## Cypher dialect notes (measured, GoGraph v0.19.0)
 
 - **Subqueries:** `CALL { WITH x … RETURN … }` (import variables with a leading
   `WITH`; the `CALL (x) { … }` scope form is a parse error), and `COLLECT { … }`,
@@ -384,8 +407,37 @@ kill -TERM "$(pgrep -f "rmp graph serve -r $R")"
   (`EXPLAIN` shows the hinted operator). A hint no predicate can serve is
   refused, exit 1, with `SemanticError.InvalidHint`.
 
-- `||` string concatenation is **not** supported (parse error). Build strings
-  outside the statement, or use `UNWIND` over a literal list.
+- **`||` concatenates** two strings or two lists (GoGraph v0.19.0; a parse
+  error on earlier engines): `'Neo' || '4j'` → `"Neo4j"`, `[1,2] || [3,4]` →
+  `[1,2,3,4]`. A `null` operand yields `null`. It converts nothing: any other
+  operand pair exits 1 with `InvalidArgumentType: operator "||" expects two
+  Strings or two Lists, got String and Integer`.
+- **`+` with a string and a non-string scalar concatenates** through
+  `toString()` (GoGraph v0.19.0; `null` on earlier engines): `'t' + 1` →
+  `"t1"`, `1.5 + 't'` → `"1.5t"`, `'t' + true` → `"ttrue"`,
+  `'d' + date('2024-01-02')` → `"d2024-01-02"`. A `null`, map, node,
+  relationship, path or point operand still yields `null`, and string + list
+  still prepends to the list (`'t' + [1,2]` → `["t",1,2]`).
+- **Stricter argument checks** (GoGraph v0.19.0), each exit 1:
+  - A temporal constructor map (`date()`, `localtime()`, `time()`,
+    `localdatetime()`, `datetime()`) refuses a key outside its component
+    groups with `ArgumentError: InvalidArgumentValue` — e.g.
+    `date({year:2024, month:1, day:2, hour:3})` → `date(): hour is not
+    supported for Date`, `date({year:2024, Month:1})` → `no such temporal
+    component: Month`.
+  - `duration()` refuses a non-numeric map component; the client then shows
+    only `An internal error occurred. See server logs for details (session:
+    …)`, and the server's stderr names the cause (`duration() argument 0: got
+    String, want Integer or Float for component days`). `quarters` is accepted
+    (`duration({quarters:1})` → `"P3M"`); an unparsable duration string still
+    yields `null`.
+  - A list comprehension, quantifier (`any`, `all`, `none`, `single`) or
+    `reduce` over a non-list source fails: at compile time with
+    `SyntaxError.InvalidArgumentType` when the source is known not to be a
+    list (`[x IN 5 | x]`, or a variable bound to a scalar literal), otherwise at
+    run time with `InvalidArgumentType: the iteration source of … must be a
+    List, got Integer` (e.g. over a scalar property). A `null` source still
+    yields `null`.
 - `CALL db.labels()` and `CALL db.relationshipTypes()` work and are the cheapest
   label/edge-type inventory.
 - `MATCH … MATCH …` (two separate clauses) is accepted and is the prescribed way

@@ -8,7 +8,7 @@ package web
 // whose reassembled lengths total exactly the ceiling, which is the boundary the
 // scripted half of criterion 308 names, and only a recording one can count the
 // PULL messages criterion 309 counts. The real engine's half of criterion 308 —
-// a Cartesian read over 2000 nodes stopped at the ceiling — is driven against
+// a Cartesian read over 200 nodes stopped at the ceiling — is driven against
 // the binary by tests/test_35_web_interface.py.
 
 import (

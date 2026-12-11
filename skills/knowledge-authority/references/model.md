@@ -89,7 +89,7 @@ is not re-verification and does not advance it.
 ## Constraints — what the engine can enforce
 
 **The engine supports exactly three kinds, on a single node property**
-(GoGraph v0.18.0; builds on an earlier engine support only the first two):
+(GoGraph v0.18.0 and v0.19.0; builds on an earlier engine support only the first two):
 
 | Kind | DDL | Reported type |
 |---|---|---|
@@ -143,10 +143,12 @@ say so on the entry, before proposing `IS NOT NULL`.
 only; a range predicate (`>`, `<`) ignores it and falls back to a label scan. A
 `btree` index (`OPTIONS {indexType:'btree'}`) serves equality and range on a node
 property, and a `bsi` index the same on an integer node property (GoGraph
-v0.18.0; on GoGraph v0.17.2 the planner used a `btree` index for neither).
-Relationship properties take a `hash` or `btree` index, and
+v0.18.0 and v0.19.0; on GoGraph v0.17.2 the planner used a `btree` index for
+neither). Relationship properties take a `hash` or `btree` index, and
 `CREATE LOOKUP INDEX FOR ()-[r]-() ON EACH type(r)` turns a relationship-type
-match from an all-nodes scan into a type scan (`references/cli.md`). Recommend
+match that filters on a property of the relationship from an all-nodes scan
+into a type scan; a bare `MATCH ()-[r:T]->()` still plans an all-nodes scan
+(`references/cli.md`). Recommend
 the default hash index wherever the skill issues an **equality lookup on one
 property**, which is what every identity lookup in `references/cypher.md` is;
 recommend `btree` only for a range predicate the skill actually issues.

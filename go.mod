@@ -3,7 +3,7 @@ module github.com/FlavioCFOliveira/Groadmap
 go 1.27.4
 
 require (
-	github.com/FlavioCFOliveira/GoGraph v0.18.0
+	github.com/FlavioCFOliveira/GoGraph v0.19.0
 	github.com/alecthomas/chroma/v2 v2.27.0
 	github.com/dlclark/regexp2/v2 v2.14.0
 	github.com/yuin/goldmark v1.8.7

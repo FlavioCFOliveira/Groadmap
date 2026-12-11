@@ -23,10 +23,11 @@ This skill is **transversal**: it is installed at the user-profile level because
 it serves every project, not one. On each invocation it operates on the *current*
 project's graph and model.
 
-> **Contract baseline: rmp 1.22.0, graph engine GoGraph v0.18.0.** The graph
+> **Contract baseline: rmp 1.22.0, graph engine GoGraph v0.19.0.** The graph
 > command was rebuilt as a server/client pair in the 1.17 line. Released 1.22.0
 > binaries are built against GoGraph v0.17.2; builds from later sources are built
-> against v0.18.0, which widens the schema and Cypher surface described here.
+> against v0.18.0 or v0.19.0, which widen the schema and Cypher surface described
+> here.
 > `go version -m "$(command -v rmp)" | grep GoGraph` names the engine a binary is
 > built against. If `rmp --version` reports older, or a behaviour here disagrees
 > with the binary, **the binary wins** — run `rmp --ai-help` and correct this
@@ -317,7 +318,7 @@ statement alone:
   or earlier. Hazards 2, 3 and 4 below are real on them: a write lands on the
   wrong relationship or nowhere, or a read-back misleads.
 - **rmp 1.19.0, 1.20.0, 1.21.0 and 1.22.0**, all built against GoGraph v0.17.2, and **any build
-  against GoGraph v0.16.0 or later** — v0.18.0 included — direct every relationship write to the
+  against GoGraph v0.16.0 or later** — v0.18.0 and v0.19.0 included — direct every relationship write to the
   relationship the statement bound. Hazard 1 remains; hazards 2, 3 and 4 do not
   occur.
 - **Telling them apart:** `go version -m "$(command -v rmp)" | grep GoGraph`
@@ -325,14 +326,18 @@ statement alone:
   or later build holds `wal.control` (`references/cli.md` § Storage & side
   effects), and an older build refuses such a directory. A store a v0.18.0 build
   has served is refused by every earlier build as well, with the misleading
-  `wal: control file is corrupt`. When the engine is unknown, use the forms
+  `wal: control file is corrupt`. A store a v0.19.0 build has written to and
+  checkpointed is refused by a v0.18.0 build, with the equally misleading
+  `edgehandles.bin corrupted: unsupported version 5`, although nothing is
+  damaged; a store a v0.19.0 build has only read still opens on v0.18.0. Both
+  changes are one-way. When the engine is unknown, use the forms
   marked **safe on both engines** — they are correct either way.
 
 The results below were measured against a throwaway roadmap on rmp 1.19.0,
 built against GoGraph v0.17.2; hazards 1, 2 and 3 were re-measured, unchanged,
-against GoGraph v0.18.0. The older engine's results stated beside them come
-from earlier measurements on rmp 1.18.0 and older builds, and were not
-re-measured.
+against GoGraph v0.18.0 and again against v0.19.0, where the read-backs of
+hazard 4 also agreed. The older engine's results stated beside them come from earlier
+measurements on rmp 1.18.0 and older builds, and were not re-measured.
 
 ### 1. `MERGE` over a pattern duplicates a relationship's endpoints (both engines)
 
@@ -467,7 +472,7 @@ and does not advance its stamp.
 ## Schema doctrine — constraints and indexes
 
 The engine supports real schema DDL, and `./knowledge-model.md` is where this
-skill records it. The limits, measured against GoGraph v0.18.0
+skill records it. The limits, measured against GoGraph v0.19.0
 (`references/cli.md` has the full matrix):
 
 - **Constraints: `IS UNIQUE`, `IS NOT NULL` and `IS :: <TYPE>` (also written
@@ -481,7 +486,8 @@ skill records it. The limits, measured against GoGraph v0.18.0
   for equality only), and `bsi` (integer node properties; equality and range).
   A property index may be on a node label or on a relationship type;
   `CREATE LOOKUP INDEX FOR ()-[r]-() ON EACH type(r)` indexes relationships by
-  type. `TEXT`/`RANGE`/`POINT`/`FULLTEXT` forms, a node `LOOKUP` index and a
+  type (the planner uses it for a relationship match that filters on a
+  property, not for a bare one). `TEXT`/`RANGE`/`POINT`/`FULLTEXT` forms, a node `LOOKUP` index and a
   relationship `bsi` index are rejected (exit 1).
 
 **Recommend an index from the query shapes this skill actually issues** — the
@@ -561,8 +567,9 @@ Maintain the graph proactively. The update triggers are:
    form. Missing `-r` is exit 3; an unknown roadmap is exit 4.
 10. **Answer from the graph first.** If you read a file to answer, you owe the
     graph an update — that is not optional.
-11. **`CALL { … } IN TRANSACTIONS` is not atomic** (GoGraph v0.18.0). Each
+11. **`CALL { … } IN TRANSACTIONS` is not atomic** (GoGraph v0.19.0). Each
     batch commits on its own; a failed batch stops the statement, the batches
     before it stay committed, and nothing is retried. The `Error:` line says
-    `graph batched write stopped before completing and was not retried`. Read
-    the graph back before re-running it.
+    `graph batched write stopped before completing and was not retried` and
+    states how many batches remain committed. Read the graph back before
+    re-running it.

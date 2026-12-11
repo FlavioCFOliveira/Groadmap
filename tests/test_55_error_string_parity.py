@@ -1684,10 +1684,10 @@ TAIL_EXEMPT_KEYS = {
     ),
     "Error: graph engine error: graph batched write stopped before completing and was not retried; some batches may have been committed before the failure, and their number is unknown. Read the graph back before running the statement again: <engine diagnostic>": (
         "<engine diagnostic>",
-        "COMMANDS.md § Client Error Cases: the same hybrid line for a cause whose "
-        "description the engine's server replaces with a generic text naming "
-        "only a server session. The head is asserted exactly; the tail is that "
-        "generic text, which names a session identifier no test can predict."
+        "COMMANDS.md § Client Error Cases: the same hybrid line, the fallback "
+        "for a diagnostic that carries no description in the form the client "
+        "reads. The head is asserted exactly; the tail is the diagnostic the "
+        "server sent, here the engine's generic text naming a server session."
     ),
     "Error: graph engine error: graph result has a single row larger than the client accepts in one message; nothing was printed, and any change the statement made was committed. Narrow the RETURN to fewer or smaller values: <protocol diagnostic>": (
         "<protocol diagnostic>",
@@ -5208,33 +5208,42 @@ class TestErrorStringParity:
         """The two batched-statement lines (GRAPH.md "Error Handling and Exit
         Codes", rule 13; criteria 103 and 104), each driven by its condition.
 
-        The unknown-count line is reached against a real server: a batched
-        statement whose fourth batch divides by zero stops after three batches
-        committed, and the engine's server replaces its description of that
-        cause with the generic text, so no number is transmitted. A read-back
-        finds the three batches exactly once, which is what establishes that
-        the statement was not retried.
+        The count line is reached against a real server (criterion 103): a
+        batched statement whose fourth batch divides by zero stops after three
+        batches committed. The engine's server forwards its description for
+        every cause, so N is 3, and the cause follows it. A read-back finds the
+        three batches exactly once, which is what establishes that the
+        statement was not retried.
 
-        The count line is reached against the scripted listener, answering the
-        RUN with the code and the description the engine's server gives a
-        batched statement whose third batch lost a serialisation conflict --
-        measured against a real engine in internal/graphserve
+        The count line is reached a second time against the scripted listener,
+        answering the RUN with the code and the description the engine's
+        server gives a batched statement whose third batch lost a serialisation
+        conflict -- measured against a real engine in internal/graphserve
         (TestServer_ABatchedStatementWhoseBatchLosesAConflictReportsTheCount),
         whose fixture holds the third batch open while a concurrent writer
         commits. The listener counts the RUNs, so a retry would be observed.
+
+        The unknown-count line, the fallback for a diagnostic that carries no
+        description in the form the client reads, is reached against the same
+        listener answering the batched code with the generic text alone, which
+        is what an engine that withheld the description would send.
         """
         r = self.roadmap
         self.test.start_graph_server(r)
+        counted_line = ("Error: graph engine error: graph batched write stopped before completing and was "
+                        "not retried; N batch(es) committed before the failure remain committed. Read the "
+                        "graph back before running the statement again: <engine diagnostic>")
         unknown = ("Error: graph engine error: graph batched write stopped before completing and "
                    "was not retried; some batches may have been committed before the failure, and "
                    "their number is unknown. Read the graph back before running the statement "
                    "again: <engine diagnostic>")
         self.check_head(
-            unknown,
+            counted_line,
             ["graph", "client", "-r", r, "--query",
              "UNWIND [1, 2, 3, 0, 5] AS i CALL { WITH i CREATE (:Probe {v: 10 / i}) } "
              "IN TRANSACTIONS OF 1 ROWS"], 1,
-            ("(session: ",), note="a batch that divides by zero", timeout=60)
+            ("failed in batch 4, which was rolled back; 3 earlier batch(es) remain committed: ",),
+            subs={"N": "3"}, note="a batch that divides by zero", timeout=60)
         rc, out, err = self.test.run_cli(
             ["graph", "client", "-r", r, "--query", "MATCH (p:Probe) RETURN p.v ORDER BY p.v"],
             timeout=60)
@@ -5255,9 +5264,7 @@ class TestErrorStringParity:
             failure_message=diagnostic,
         ) as server:
             self.check_head(
-                "Error: graph engine error: graph batched write stopped before completing and was "
-                "not retried; N batch(es) committed before the failure remain committed. Read the "
-                "graph back before running the statement again: <engine diagnostic>",
+                counted_line,
                 ["graph", "client", "-r", counted, "--query",
                  "UNWIND [1, 2, 3] AS i CALL { WITH i MATCH (h:Release {key: 'train'}) "
                  "SET h.v = i CREATE (:Probe {v: i}) } IN TRANSACTIONS OF 1 ROWS"], 1,
@@ -5266,6 +5273,23 @@ class TestErrorStringParity:
         assert server.runs == 1, (
             f"the listener saw {server.runs} RUN message(s); a batched statement that stopped is "
             f"never retried, because its committed batches would be applied a second time")
+
+        withheld = self._another_roadmap("withheld")
+        withheld_socket = str(self.test.home_dir / ".roadmaps" / withheld / "graph.sock")
+        generic = "An internal error occurred. See server logs for details (session: 6c1f0a9d4e2b7385)."
+        with ConflictingBoltServer(
+            withheld_socket,
+            failure_code="Neo.DatabaseError.Statement.ExecutionFailed",
+            failure_message=generic,
+        ) as server:
+            self.check_head(
+                unknown,
+                ["graph", "client", "-r", withheld, "--query",
+                 "UNWIND [1, 2, 3] AS i CALL { WITH i CREATE (:Probe {v: i}) } IN TRANSACTIONS OF 1 ROWS"],
+                1, (generic,), note="a diagnostic without the engine's description", timeout=60)
+        assert server.runs == 1, (
+            f"the listener saw {server.runs} RUN message(s); a batched statement that stopped is "
+            f"never retried, whatever its diagnostic says")
 
     def _streaming_socket(self, label):
         roadmap = self._another_roadmap(label)

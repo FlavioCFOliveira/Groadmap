@@ -133,16 +133,24 @@ func TestToExprValue_RefusesAMalformedPoint(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 // The engine's own descriptions of a batched statement that stopped, as its
-// server forwards them for a lost serialisation conflict
-// (GoGraph cypher/in_transactions.go, InTransactionsError.Error), and the
-// generic text it forwards for every other cause (bolt/server/session.go).
+// server forwards them: the description (GoGraph cypher/in_transactions.go,
+// InTransactionsError.Prefix), ": ", and the cause sanitised as the server
+// sanitises every failure (bolt/server/session.go, sanitiseErr). A lost
+// serialisation conflict passes through; a cause internal to the engine is
+// replaced by the generic text naming a session, which still follows the
+// description. batchedGenericDiagnostic is that
+// generic text alone, with no description before it: what a diagnostic without
+// the description in the form the client reads looks like, which selects the
+// unknown-count line (SPEC/GRAPH.md § Error Handling and Exit Codes, rule 13).
 const (
 	batchedConflictDiagnostic = "cypher: CALL { … } IN TRANSACTIONS failed in batch 3, which was rolled back; " +
 		"2 earlier batch(es) remain committed: mvcc: serialization conflict in node properties: " +
 		"another transaction committed first"
 	batchedAfterLastDiagnostic = "cypher: CALL { … } IN TRANSACTIONS failed after the last batch; " +
 		"4 earlier batch(es) remain committed: mvcc: serialization conflict in node properties"
-	batchedGenericDiagnostic = "An internal error occurred. See server logs for details (session: 199408bb9a751a67)."
+	batchedGenericDiagnostic       = "An internal error occurred. See server logs for details (session: 199408bb9a751a67)."
+	batchedInternalCauseDiagnostic = "cypher: CALL { … } IN TRANSACTIONS failed in batch 4, which was rolled back; " +
+		"3 earlier batch(es) remain committed: " + batchedGenericDiagnostic
 )
 
 // TestCommittedBatches_ReadsOnlyTheEnginesOwnForm pins that the count is taken
@@ -158,7 +166,8 @@ func TestCommittedBatches_ReadsOnlyTheEnginesOwnForm(t *testing.T) {
 		{"a failure after the last batch", batchedAfterLastDiagnostic, 4},
 		{"the first batch failing", "cypher: CALL { … } IN TRANSACTIONS failed in batch 1, which was rolled back; " +
 			"0 earlier batch(es) remain committed: mvcc: serialization conflict", 0},
-		{"the generic text naming a session", batchedGenericDiagnostic, -1},
+		{"an internal cause replaced by the generic text", batchedInternalCauseDiagnostic, 3},
+		{"the generic text alone, with no description", batchedGenericDiagnostic, -1},
 		{"a reworded description", "cypher: CALL { … } IN TRANSACTIONS stopped in batch 3; 2 batches stay committed", -1},
 		{"a number with no engine prefix", "2 earlier batch(es) remain committed: mvcc: serialization conflict", -1},
 		{"a number too large to hold", "cypher: CALL { … } IN TRANSACTIONS failed in batch 3, which was rolled back; " +
@@ -193,7 +202,8 @@ func TestSend_ClassifiesABatchedStatementByItsCodeAlone(t *testing.T) {
 	}{
 		{"a conflict in batch 3", batchedCode, batchedConflictDiagnostic, FailureBatched, 2},
 		{"a failure after the last batch", batchedCode, batchedAfterLastDiagnostic, FailureBatched, 4},
-		{"a cause the server does not forward", batchedCode, batchedGenericDiagnostic, FailureBatched, -1},
+		{"an internal cause replaced by the generic text", batchedCode, batchedInternalCauseDiagnostic, FailureBatched, 3},
+		{"a diagnostic without the description", batchedCode, batchedGenericDiagnostic, FailureBatched, -1},
 		{"the batched wording under a statement code", "Neo.ClientError.Statement.SyntaxError", batchedConflictDiagnostic, FailureStatement, 0},
 	}
 	for _, c := range cases {
