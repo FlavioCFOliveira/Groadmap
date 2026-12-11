@@ -291,8 +291,8 @@ changes can land without a major-version bump. The following residual risks rema
    change that the newer engine does not read would make an existing graph
    unreadable, and nothing in Groadmap could repair it.
 
-   Four format changes of this kind have occurred, and the engine absorbed all
-   four. In the first, the snapshot's `labels.bin` component moved from format
+   Five format changes of this kind have occurred, and the engine absorbed all
+   five. In the first, the snapshot's `labels.bin` component moved from format
    version 1 to format version 2: the edge record gained a slot field, so that a
    relationship type on parallel edges survives a checkpoint. The engine kept reading format version 1
    as the deliberate upgrade path, and the first fold after the upgrade rewrote the
@@ -353,7 +353,24 @@ changes can land without a major-version bump. The following residual risks rema
    first: [Graph Store Format Migration](#graph-store-format-migration) is
    canonical for both, and for the misleading refusal (rule 11).
 
-   All four migrations are **one-way**. Reverting to an earlier pinned engine after a
+   In the fifth, the snapshot's `edgehandles.bin` component moved to a new
+   format version. The engine still reads every earlier version of the
+   component, and nothing is rewritten by opening or reading a store: a store
+   written by the previous engine that is opened and read, and receives no
+   write, is left byte for byte as it was. The first fold after a write rewrites
+   the component in the new format version, which the older release does not
+   read. The snapshot manifest did not change version, and neither did the
+   write-ahead log, so nothing the engine's own readings of rule 2 of
+   [Graph Store Format Migration](#graph-store-format-migration) report
+   distinguishes a store that holds the component in an earlier version;
+   telling one apart would require Groadmap to parse a file of the store, which
+   that rule forbids. Groadmap therefore takes no backup for this change, as it
+   takes none for the first: the change is documented and not detected. From
+   that fold on, the older release refuses the directory, and it reports the
+   refusal as a corrupted snapshot component although nothing is damaged
+   ([Graph Store Format Migration](#graph-store-format-migration), rule 11).
+
+   All five migrations are **one-way**. Reverting to an earlier pinned engine after a
    successful conversion is not an available recovery step at all. Naming
    these components records the evidence behind mitigation 4 below; the internal
    layout of the graph directory remains owned by GoGraph and is not specified by
@@ -438,13 +455,18 @@ Mitigations required by this specification:
    node count, the same relationship count, the same distribution of relationship
    types, and the same total number of properties carried by relationships; and
    every index the directory declared MUST still be declared. A write MUST then be
-   executed against that same directory and the verification repeated, so that the
-   check covers both reading the old format and rewriting the directory in the new
-   one. The directory MUST hold relationships of more than one type that carry
-   properties, at least one declared index, and an acknowledged write that no
-   snapshot covers, because a format change can rewrite how relationship
-   properties are stored and can migrate the log's history during the open, and a
-   directory without them passes a check that proves nothing about either. Backward compatibility MUST NOT be inferred
+   executed against that same directory, followed by a fold of the write-ahead
+   log, and the verification repeated, so that the check covers both reading the
+   old format and rewriting the directory in the new one: a snapshot component
+   can be rewritten in a new format version at the first fold after a write and
+   at no earlier point (risk 2, the fifth change), so a check that
+   stops before that fold proves nothing about the rewritten component. The
+   demonstration MUST be an automated test. The directory MUST hold relationships
+   of more than one type that carry properties, at least one declared index, and
+   an acknowledged write that no snapshot covers, because a format change can
+   rewrite how relationship properties are stored and can migrate the log's
+   history during the open, and a directory without them passes a check that
+   proves nothing about either. Backward compatibility MUST NOT be inferred
    from release notes alone, because Groadmap has no migration path of its own for a
    graph it can no longer open. An upgrade that fails this check MUST NOT be released.
 
@@ -1351,15 +1373,30 @@ Rules:
     detail that line carries is the earlier engine's, and it names neither the
     format nor the conversion: over a store converted from the earlier
     relationship-property format, an engine that predates that conversion reports
-    `wal: control file is corrupt`, although nothing in the store is damaged. Groadmap cannot change what an earlier build reports.
+    `wal: control file is corrupt`, although nothing in the store is damaged.
+    The fifth change of risk 2 produces a refusal of the same kind without a
+    conversion: once the pinned engine has folded a write into a store, an engine
+    that predates that change refuses the directory with the open-or-recovery
+    line and exit code 1, and the detail it carries is
+    `recovery: snapshot open: snapshot: directory corrupted: snapshot: edgehandles.bin corrupted: unsupported version 5`,
+    although nothing in the store is damaged; a store the pinned engine has only
+    opened and read, without a write and its fold, is still opened by that
+    engine. Groadmap cannot change what an earlier build reports.
     That detail, from an earlier build over a store that a later build has served,
-    means a converted store, not a damaged one; the store is intact for the build
-    that converted it, and rule 12 states what way back remains.
+    means a store written in a later format, not a damaged one; the store is
+    intact for the build that wrote it, and rule 12 states what way back remains.
 12. **There is a way back to an earlier engine only while a backup exists, and
     after a successful conversion there is none.** A conversion that succeeded
     removes its backup (rule 9), so a converted store cannot be returned to an
     engine that reads the earlier format: no `rmp` command restores or re-creates
     an earlier format, and the converted store is the only copy.
+    A store whose snapshot component the pinned engine has rewritten in a later
+    format version at a fold — the fifth change of risk 2 — has no way back
+    either, and never had a backup: no conversion took place, the readings of
+    rule 2 find the store in neither earlier format, and so no backup is taken
+    before the fold that rewrites the component. From that fold on, an engine
+    that predates the change refuses the store (rule 11), and no `rmp` command
+    rewrites the component in its earlier version.
     A backup exists after a conversion or open that failed (rule 9), and after a
     removal that failed or a process that ended before the removal; while one
     does, and only then, the operator can restore it by hand: stop every
