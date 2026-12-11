@@ -21,7 +21,7 @@ three:
    older than the minimum any of its dependencies declares. GoGraph is the dependency this
    floor is recorded for; see `GRAPH.md § Dependency Maturity Risk` for the
    dependency itself.
-2. **Security floor, set by a reachable-advisory requirement.** Fifteen Go
+2. **Security floor, set by a reachable-advisory requirement.** Nineteen Go
    standard library advisories are reachable from Groadmap's own code — the vulnerable
    functions are called, not merely present in the module graph. The `go`
    directive MUST name a stable release that carries the fix for every one of
@@ -36,7 +36,7 @@ three:
    is chosen and not inherited, and Rule 5 requires it to be treated as a change to
    both.
 
-The fifteen advisories item 2 names:
+The nineteen advisories item 2 names:
 
 | Advisory | Package | Defect |
 |----------|---------|--------|
@@ -55,13 +55,19 @@ The fifteen advisories item 2 names:
 | GO-2026-6617 | `net/http` | HTTP/2 server crash from an HPACK encoder race |
 | GO-2026-6809 | `crypto/x509` | Compromised intermediate certificates not distrusted by `Certificate.Verify` |
 | GO-2026-6859 | `net/http` | HTTP/1 server crash from a `MaxBytesReader` header race |
+| GO-2026-7038 | `encoding/json` | Excessive memory consumption from unused decoding errors |
+| GO-2026-7049 | `net/http` | HTTP/2 connection through an HTTPS proxy pooled under the target's authority |
+| GO-2026-7051 | `net/http` | Excessive CPU consumption in IDNA processing |
+| GO-2026-7052 | `net/http` | Excessive CPU consumption when forwarding many HTTP/2 trailers |
 
 `html/template` and `net/http` sit on the `rmp web` request path, which serves
-HTML over HTTP (see `WEB.md`). All fifteen are toolchain
-vulnerabilities rather than module vulnerabilities: the toolchain version alone
-remediates them, and no dependency change can. The last one is fixed in the
-patch release that follows the one the floor previously named, on the same minor
-line, so recording it raises the patch component of the floor and nothing else.
+HTML over HTTP (see `WEB.md`); the skills installer reaches `net/http` as a
+client, and `encoding/json` carries Groadmap's JSON input and output. All
+nineteen are toolchain vulnerabilities rather than module vulnerabilities: the
+toolchain version alone remediates them, and no dependency change can. The last
+four are fixed in the patch release that follows the one the floor previously
+named, on the same minor line, so recording them raises the patch component of
+the floor and nothing else.
 
 **Raising the patch floor changes no Unicode data.** `Unicode Data Rules`, Rule
 5, makes a change of toolchain a change to the tasks page's search and to the key
