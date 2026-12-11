@@ -1763,32 +1763,38 @@ class TestReceivedResultCeiling(GraphServerTestBase):
     """SPEC/GRAPH.md "Received Result Ceiling", against the real engine
     (acceptance criteria 112 and 115).
 
-    Over a graph of 2000 P nodes, each carrying a key of 200 characters, a
-    Cartesian read crosses the 256 MiB ceiling after a few hundred thousand
-    rows. Which line the client writes is the observable that establishes the
-    bound: the ceiling line is written only when the client stopped receiving
-    at the ceiling, so no resident-memory figure is read (SPEC/BUILD.md "No
-    Benchmarks and No Performance-Measurement Tests").
+    Over a graph of 200 P nodes, each carrying a key of 20,000 characters, a
+    Cartesian read crosses the 256 MiB ceiling after a few thousand rows, with
+    little engine work, so the ceiling rather than the statement budget decides
+    the outcome. Which line the client writes is the observable that
+    establishes the bound: the ceiling line is written only when the client
+    stopped receiving at the ceiling, so no resident-memory figure is read
+    (SPEC/BUILD.md "No Benchmarks and No Performance-Measurement Tests").
     """
 
-    NODES = 2000
+    NODES = 200
 
     def _served_ceiling_graph(self, name):
         self.test.create_roadmap(name)
         self.start_server(name)
         rc, out, err = self.run_cli(
             ["graph", "client", "-r", name, "--query",
+             # Two nested reduce levels build the 20,000-character pad once: a
+             # single reduce growing one string to that length copies it at
+             # every step, a quadratic cost.
+             "WITH reduce(t = '', y IN range(1, 200) | "
+             "t + reduce(s = '', x IN range(1, 20) | s + 'abcde')) AS pad "
              f"UNWIND range(1, {self.NODES}) AS i "
              "CREATE (:P {k: 'release-train-' + right('0000' + toString(i), 4) + "
-             "'-' + substring(reduce(s = '', x IN range(1, 40) | s + 'abcde'), 0, 181)})"],
+             "'-' + substring(pad, 0, 19981)})"],
             timeout=60)
         assert rc == EXIT_OK, f"seeding the {self.NODES} P nodes failed ({rc}): {err}"
         rc, out, err = self.run_cli(
             ["graph", "client", "-r", name, "--query",
              "MATCH (n:P) RETURN count(n), min(size(n.k)), max(size(n.k))"], timeout=60)
         assert rc == EXIT_OK, f"reading the seed back failed ({rc}): {err}"
-        assert json.loads(out)["rows"] == [[self.NODES, 200, 200]], (
-            f"the seed must be {self.NODES} P nodes with keys of 200 characters: {out}")
+        assert json.loads(out)["rows"] == [[self.NODES, 20000, 20000]], (
+            f"the seed must be {self.NODES} P nodes with keys of 20,000 characters: {out}")
         return name
 
     def _assert_ceiling_failure(self, label, rc, out, err):
@@ -1801,12 +1807,12 @@ class TestReceivedResultCeiling(GraphServerTestBase):
             assert other not in err, f"{label}: a line other than the ceiling's was written: {err!r}"
 
     def test_a_cartesian_read_is_stopped_at_the_ceiling(self):
-        """Criterion 112: the three-way Cartesian read exits 1 with exactly the
+        """Criterion 112: the two-way Cartesian read exits 1 with exactly the
         ceiling line and an empty stdout, and the server goes on serving."""
         name = self._served_ceiling_graph("ceiling-read")
         rc, out, err = self.run_cli(
             ["graph", "client", "-r", name, "--query",
-             "MATCH (a:P), (b:P), (c:P) RETURN a.k, b.k, c.k"], timeout=60)
+             "MATCH (a:P), (b:P) RETURN a.k, b.k"], timeout=60)
         self._assert_ceiling_failure("the Cartesian read", rc, out, err)
 
         rc, out, err = self.run_cli(
@@ -1824,7 +1830,7 @@ class TestReceivedResultCeiling(GraphServerTestBase):
         rc, out, err = self.run_cli(
             ["graph", "client", "-r", name, "--query",
              "CREATE (m:Marker {k: 'over-ceiling'}) WITH m MATCH (a:P), (b:P) "
-             "RETURN a.k, b.k LIMIT 700000"], timeout=60)
+             "RETURN a.k, b.k LIMIT 7000"], timeout=60)
         self._assert_ceiling_failure("the writing statement", rc, out, err)
         assert "any change the statement made was committed" in err
 

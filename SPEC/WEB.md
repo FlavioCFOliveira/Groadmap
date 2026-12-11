@@ -11857,9 +11857,9 @@ Rules:
     [Query-Bar Error Handling](#query-bar-error-handling), rules 11 and 14, and
     `GRAPH.md § Acceptance Criteria`, criteria 106 to 109).
 308. **A result over the received result ceiling is answered `400` and renders
-    nothing.** Over a graph of 2000 `P` nodes, each carrying a key `k` of 200
+    nothing.** Over a graph of 200 `P` nodes, each carrying a key `k` of 20,000
     characters, a `GET` of `/roadmaps/<roadmap>/graph/data` whose `q` is
-    `MATCH (a:P), (b:P), (c:P) RETURN a, b, c LIMIT 100000000` — a statement
+    `MATCH (a:P), (b:P) RETURN a, b LIMIT 100000000` — a statement
     carrying its own `LIMIT`, so the endpoint injects none — is answered HTTP
     `400` with `kind` `execution`, and its `error` is exactly
     `query failed to execute: ` followed by the ceiling line of

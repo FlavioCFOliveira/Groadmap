@@ -7584,9 +7584,11 @@ read the model; they measure nothing
      in the line is rendered from that declaration (see
      [Received Result Ceiling](#received-result-ceiling), rules 2 to 4).
 112. **A read that would exhaust the receiving process is stopped at the
-     ceiling.** Over a graph of 2000 `P` nodes, each carrying a key `k` of 200
-     characters so that the ceiling is crossed after a few hundred thousand rows,
-     `MATCH (a:P), (b:P), (c:P) RETURN a.k, b.k, c.k` sent through
+     ceiling.** Over a graph of 200 `P` nodes, each carrying a key `k` of 20,000
+     characters so that the ceiling is crossed after a few thousand rows, with
+     little engine work, and the ceiling rather than the statement budget (see
+     [Statement Time Budget](#statement-time-budget)) decides the outcome,
+     `MATCH (a:P), (b:P) RETURN a.k, b.k` sent through
      `rmp graph client` exits 1, writes zero bytes to stdout, and writes on stderr
      exactly the ceiling line, compared character for character. It does not write
      the statement-budget line or the unanswered-server line, and it does not end
@@ -7595,7 +7597,7 @@ read the model; they measure nothing
      the ceiling, so the criterion reads no resident-memory figure
      (`BUILD.md § No Benchmarks and No Performance-Measurement Tests`). The server
      goes on serving: a following `MATCH (n:P) RETURN count(n)` exits 0 and
-     returns `2000` (see [Received Result Ceiling](#received-result-ceiling),
+     returns `200` (see [Received Result Ceiling](#received-result-ceiling),
      rules 4, 6 and 8).
 113. **The result is pulled in batches of 1000 rows.** Driven against a
      recording scripted server that answers a statement with 2500 rows, ending
@@ -7615,7 +7617,7 @@ read the model; they measure nothing
      [Received Result Ceiling](#received-result-ceiling), rules 5 and 6).
 115. **A writing statement over the ceiling fails, and its write stays
      committed.** Over the graph of criterion 112, the statement
-     `CREATE (m:Marker {k: 'over-ceiling'}) WITH m MATCH (a:P), (b:P) RETURN a.k, b.k LIMIT 700000`,
+     `CREATE (m:Marker {k: 'over-ceiling'}) WITH m MATCH (a:P), (b:P) RETURN a.k, b.k LIMIT 7000`,
      whose rows total more than the ceiling, sent through `rmp graph client`,
      exits 1, writes zero bytes to stdout, and writes on stderr exactly the
      ceiling line, which says that any change the statement made was committed.
