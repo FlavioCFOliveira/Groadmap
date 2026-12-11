@@ -1,4 +1,4 @@
-# `rmp` CLI — full reference (binary v1.22.0)
+# `rmp` CLI — full reference (binary v1.23.0)
 
 Load this file when invoking a command not covered by the cheat-sheet in `SKILL.md`, or when you need exact flag semantics. The binary's own `rmp --ai-help` emits the canonical machine-readable JSON contract — prefer it whenever in doubt about a flag, an enum, or an exit code.
 
@@ -68,7 +68,7 @@ rmp roadmap create <name>                     # {"name": "<name>"}        exit 5
 rmp roadmap remove <name>                     # empty (exit 0)            exit 4 if missing — DESTRUCTIVE, confirm first
 ```
 
-Names match `^[a-z0-9_-]+$`, ≤ 50 chars, and are not a reserved Windows device name such as `con` or `com1` (violation → exit 6). Each roadmap lives in `~/.roadmaps/<name>/` (dir mode 0700) with the SQLite database at `~/.roadmaps/<name>/project.db` (mode 0600). `roadmap remove` deletes the whole directory recursively, WAL sidecars and the knowledge graph included.
+Two rules judge a name. **`roadmap create`** requires `^[a-z0-9_-]+$`, ≤ 50 chars, no leading hyphen, and not a reserved name such as `con` or `com1` (violation → exit 6). **Every other use** — `-r`, `roadmap remove`, and `roadmap list`, which lists names exactly as the directories hold them — takes the exact name of an existing roadmap directory, byte for byte and letter case significant, with no character set or length limit: a name that is `.`, `..`, begins with `.`, or holds `/`, `\`, NUL, a control character or invalid UTF-8 → exit 6; no directory of exactly that name → exit 4. Each roadmap lives in `~/.roadmaps/<name>/` (dir mode 0700) with the SQLite database at `~/.roadmaps/<name>/project.db` (mode 0600). `roadmap remove` deletes the whole directory recursively, WAL sidecars and the knowledge graph included.
 
 **A roadmap whose knowledge-graph server is running is not removed:** `roadmap remove` refuses with exit 6 and removes nothing. The server belongs to `knowledge-authority`; ask the user to stop it first.
 

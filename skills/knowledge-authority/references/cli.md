@@ -4,8 +4,9 @@ Everything this skill may touch on the `rmp` CLI. All other `rmp` commands are
 **out of scope**: `task`, `sprint`, `backlog`, `stats`, `audit` and `roadmap`
 belong to the `roadmap-manager` skill, and `web` to neither skill.
 
-Baseline: **Groadmap v1.22.0, graph engine GoGraph v0.19.0** (released 1.22.0
-binaries use GoGraph v0.17.2; `go version -m "$(command -v rmp)" | grep GoGraph`
+Baseline: **Groadmap v1.23.0, graph engine GoGraph v0.19.0** (released 1.23.0
+binaries use GoGraph v0.19.0, and released 1.19.0 to 1.22.0 binaries GoGraph
+v0.17.2; `go version -m "$(command -v rmp)" | grep GoGraph`
 names a binary's engine). The binary's own machine-readable contract is
 `rmp --ai-help`; run it whenever this reference and observed behaviour disagree —
 **the binary is the source of truth**. Setting `AI_AGENT=1` makes every invocation
@@ -35,7 +36,7 @@ path into the store.
 
 | Flag | Applies to | Notes |
 |---|---|---|
-| `-r`, `--roadmap <name>` | both | **Required.** `^[a-z0-9_-]+$`, ≤ 50 chars. Missing → exit 3; unknown → exit 4. |
+| `-r`, `--roadmap <name>` | both | **Required.** The exact name of an existing roadmap directory, letter case significant; no character set or length limit. Missing → exit 3; a name that is `.`, `..`, begins with `.`, or holds `/`, `\`, NUL, a control character or invalid UTF-8 → exit 6; no directory of exactly that name → exit 4. |
 | `-q`, `--query <cypher>` | `client` | The statement. **When absent it is read from stdin.** Neither → exit 2. |
 | `--socket <path>` | both | The path `serve` binds and `client` connects to. Default `~/.roadmaps/<name>/graph.sock` on both, so a server started without it is reached without it. An empty value → exit 2. |
 | *(any flag twice)* | both | No flag is repeatable, under any spelling → exit 2. |

@@ -5,6 +5,336 @@ All notable changes to **Groadmap** (`rmp`) are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.23.0] - 2026-12-11
+
+### Added
+
+- **The task page of `rmp web` has a Relationships card** (`65a6484`, rmp task
+  #677; `7727c3a`, #678; `SPEC/WEB.md § Roadmap Task Page`, criteria 64, 225 to
+  227 and 311; `SPEC/DATABASE.md § List the Related Tasks of One Task`). The card
+  stands in the main column, between the Markdown field cards and the Comments
+  card. It lists the tasks related to the task in up to three blocks, in this
+  order: **Blocks** (the tasks that depend on it), **Depends** (the tasks it
+  depends on) and **Sub-tasks** (its direct subtasks). Each row shows the task
+  reference, its type, its linked title and its status badge. Only a block that
+  lists at least one task is rendered; a task with no relationship shows the card
+  with the single line `No related tasks`. The three relationships are read with
+  one fixed, parameterised query (`db.ListRelatedTasks`), and the page still loads
+  no script.
+- **A roadmap switcher in the top navbar of `rmp web`** (`76a0446`, `65257ae`,
+  #679; `SPEC/WEB.md § UI Framework`, rules 13, 14, 19 and 21, criteria 108 and
+  312 to 324). The navbar names the selected roadmap in a Tabler dropdown button
+  that lists every roadmap, the selected one marked `active` with
+  `aria-current="true"`. Choosing another roadmap keeps the current view; from a
+  sprint's or a task's own page it opens the corresponding list, and from the
+  index it opens the dashboard. Each item's address is computed on the server.
+  The roadmap list is read on every request, and a failure to read it answers
+  the page with HTTP `500`.
+- **Existing roadmap folders are accepted by their exact directory name**
+  (`b48b1c0`, `51f42f7`, #680; `SPEC/COMMANDS.md § Existing Roadmap Name
+  Resolution`, new; `SPEC/ARCHITECTURE.md § Directory Structure`, rule 9). A name
+  given to `-r` / `--roadmap`, to `roadmap remove`, to `graph serve` and `graph
+  client`, or in a `rmp web` address now selects a roadmap when it equals, byte for
+  byte and with letter case significant, the name of a directory under
+  `~/.roadmaps/` that holds `project.db`, whether or not `roadmap create` would
+  accept that name. `roadmap list` lists every such directory under its exact
+  name, and `rmp web` percent-encodes the name in every link. `roadmap create`
+  keeps the creation rule (`^[a-z0-9_-]+$`, at most 50 characters, no reserved
+  name). What this changes for names that were refused before is listed under
+  **What breaks**.
+- **The knowledge graph runs on GoGraph `v0.19.0`, which adds point values and
+  batched transactions to the Cypher `rmp graph` accepts** (`242d9af`, #661;
+  `1dfe033`, #662 to #665; `1c46a22`, #682; `SPEC/GRAPH.md`,
+  `SPEC/DATA_FORMATS.md`, `SPEC/COMMANDS.md § Client Error Cases`). Measured with
+  the `1.22.0` and `1.23.0` binaries against the same statements:
+  - `RETURN point({x: 1.5, y: -2})` fails on `1.22.0` with exit `1` and
+    `unknown function "point"`. On `1.23.0` a point is published as
+    `{"srid": <int>, "x": <float>, "y": <float>}`, with a `"z"` member for a
+    three-dimensional point. A non-finite coordinate is published as `null`, and
+    a point whose structure tag disagrees with the dimension of its SRID is
+    refused.
+  - `CALL { ... } IN TRANSACTIONS` fails to parse on `1.22.0`. On `1.23.0` it
+    commits in batches. It is not atomic: when a batch fails, the batches already
+    committed stay committed, the statement is never retried, and `rmp graph
+    client` exits `1` with
+    `Error: graph engine error: graph batched write stopped before completing and was not retried; N batch(es) committed before the failure remain committed. Read the graph back before running the statement again: <diagnostic>`.
+    When the engine does not transmit the count, the line says that their number
+    is unknown. With GoGraph `v0.19.0` the engine transmits the count for every
+    failure cause, so the count-unknown line remains only as a fallback.
+  - The schema surface follows the engine: relationship-property, `LOOKUP` and
+    `bsi` indexes, property-type constraints, and the `propertyType` column of
+    `SHOW CONSTRAINTS` (#665; `tests/test_64_graph_schema_management.py`).
+  - The engine also supports the `||` operator on strings and lists, and `+`
+    between a string and a scalar concatenates through `toString()` (measured by
+    `41edcae` and recorded in the `knowledge-authority` skill).
+  - The web graph data endpoint answers a failed batched statement with HTTP
+    `400`, kind `execution`, and the same line (`SPEC/WEB.md § Query-Bar Error
+    Handling`, rules 7 and 13).
+- **Three graph failures have their own published lines** instead of a line that
+  misnames them. Each exits `1` under `graph engine error: `, and the web graph
+  data endpoint answers each with HTTP `400`, kind `execution`, and the same
+  line.
+  - **A revoked read snapshot** (`dc478d1`, #666; `SPEC/GRAPH.md § Concurrency
+    Inside the Server`, rules 3 to 5, 8 and 9). The engine reports a read-only
+    statement whose snapshot it revoked under the same code as a write conflict,
+    `Neo.TransientError.Transaction.Outdated`. The client now tells the two apart
+    by the message: a message containing `mvcc: serialization conflict` remains a
+    write conflict, and any other is a revoked snapshot. Both are retried under
+    the same policy, and when every attempt meets a revoked snapshot, the client
+    prints
+    `Error: graph engine error: graph read snapshot revoked: concurrent writes outpaced the read and its snapshot was revoked on every attempt within the <budget> retry budget; nothing was written. The statement is valid — run it again, narrow the read, or run it when writes are quieter.`
+  - **A result above the received result ceiling** (`caf5636`, #675; see
+    **Changed**).
+  - **A single row larger than one Bolt message** (`03eb4ce`, #676; see
+    **Fixed**).
+- **The engine's record of a store conversion is forwarded to the server's
+  stderr before the socket is announced**, for every conversion of a store in the
+  earlier relationship-property format, a store without a snapshot included
+  (`242d9af`, `bd8892a`, #683; `SPEC/GRAPH.md § Graph Store Format Migration`,
+  rule 11, and `§ Server Diagnostics on Stderr`, rule 1).
+
+### Changed
+
+- **The text limits rise from 4096 to 16384 characters** (`3a079f2`, #681;
+  `SPEC/MODELS.md`, `SPEC/COMMANDS.md`, `SPEC/DATABASE.md § Table Rebuild
+  Procedure`, `SPEC/VERSION.md § Migration 1.17.0 → 1.18.0`). The raised fields
+  are a task's `functional_requirements`, `technical_requirements`,
+  `acceptance_criteria` and `completion_summary`, and the body of a task comment
+  and of a sprint comment: the flags `-fr`, `-tr`, `-ac`, `--summary` and
+  `--body`. Measured: a 5000-character `--functional-requirements` is refused by
+  `1.22.0` with exit `6` and accepted by `1.23.0`. Titles (255) and sprint
+  descriptions (2048) are unchanged. The help texts and the AI Agent Contract
+  quote 16384; the contract takes the value from the model constants. The
+  database moves to schema `1.18.0`; see **Database**.
+- **`rmp graph client` and the web graph data endpoint receive results in
+  batches and stop at 256 MiB** (`caf5636`, #675; `SPEC/GRAPH.md § Received Result
+  Ceiling`, functional requirement 18, criteria 111 to 116). The client requests
+  1000 records at a time (`PULL {n: 1000}`), and further batches while the server
+  reports more, never the whole result at once. Only the reassembled `RECORD`
+  messages count toward the ceiling, which restarts with every attempt. **A
+  result that crosses 256 MiB is now refused**: the record that crosses it is
+  dropped unread, the connection is closed, the statement is not retried, nothing
+  is printed, and the client exits `1` with
+  `Error: graph engine error: graph result exceeded the 256 MiB received result ceiling; nothing was printed, and any change the statement made was committed. Add a LIMIT, or narrow the RETURN to fewer or smaller values.`
+  `1.22.0` requested the whole result at once (`PULL {n: -1}`) and received it
+  with no limit. Reaching the
+  ceiling within the 5-second statement budget takes a statement that returns
+  very large values; the test fixture returns 20,000-character strings
+  (`6964128`, #689).
+- **Engine argument checks are stricter in GoGraph `v0.19.0`** (measured by
+  `41edcae`, #685, and recorded in the `knowledge-authority` skill). A temporal
+  constructor map (`date()`, `localtime()`, `time()`, `localdatetime()`,
+  `datetime()`) refuses a key outside its component groups; `duration()` refuses a
+  non-numeric map component, and the client then shows only the engine's generic
+  internal-error text; a list comprehension, quantifier or `reduce` over a source
+  that is not a list fails. Each exits `1`. Statements that `1.22.0` accepted in
+  these forms are refused by `1.23.0`.
+- **A store in any earlier on-disk format is backed up before the engine converts
+  it** (`242d9af`, #661; `SPEC/GRAPH.md § Graph Store Format Migration`, rules 1,
+  2, 6, 9, 11 and 12). Besides the single-file write-ahead log of builds older than
+  GoGraph `v0.16.0`, `rmp graph serve` now detects the earlier
+  relationship-property format, which the GoGraph `v0.17.2` builds of `1.19.0` to
+  `1.22.0` write. It copies the store to `~/.roadmaps/<name>/graph-backup-<T>/`
+  before the open, skips an interrupted conversion, fails the start on a
+  manifest the engine refuses, and removes the backup once the conversion has
+  succeeded. The conversion is one-way; see the upgrade note below.
+- **GoGraph `v0.19.0` rewrites `edgehandles.bin` in format 5** at the first
+  checkpoint after a write (`760e939`, #684; `SPEC/GRAPH.md § Dependency Maturity
+  Risk`, risk 2 and mitigation 4; `§ Graph Store Format Migration`, rules 11 and
+  12). The manifest stays at version 6, so the change is not detected and no
+  backup is taken. A store only read by `1.23.0` is not rewritten.
+- **The README is restructured** (`1d580af`). It keeps a short overview,
+  installation, a five-step quick start and a documentation index. The reference
+  material moves to the new `DOCS/guide.md` (installation details, roadmap
+  selection, commands, conventions, exit codes, project structure), and
+  task-oriented questions to the new `DOCS/faq.md`.
+
+### What breaks
+
+The version is the owner's decision. A strict reading of Semantic Versioning
+2.0.0 gives `MAJOR` for the first three items below; `1.23.0` is published
+instead, as `1.15.0`, `1.15.2` and `1.16.0` were. The minor digit is therefore
+not a promise that nothing breaks.
+
+- **A name given to `-r` / `--roadmap` that breaks the creation rule, outside the
+  forms the open rule refuses, exits `4` instead of `6`** (`b48b1c0`, #680). The
+  `1.22.0` specification stated that such a name "is refused with exit code 6 on
+  every one of them". Measured on `rmp task list -r <name>` with both binaries:
+
+  | `-r` value | `1.22.0` | `1.23.0` |
+  |---|---|---|
+  | `Launchpad` (no such directory) | `6`, `Error: Roadmap name must only contain lowercase letters, numbers, underscores, and hyphens` | `4`, `Error: resource not found: roadmap "Launchpad"` |
+  | `con`, `help` | `6`, `Error: validation error: "con": roadmap name is a reserved system name` | `4`, `Error: resource not found: roadmap "con"` |
+  | a 60-character name | `6`, `Error: Roadmap name must not exceed 50 characters (got 60)` | `4`, `Error: resource not found: roadmap "<name>"` |
+  | `Legacy_Plan` (a directory holding `project.db`) | `6` | `0`, the roadmap is selected |
+
+  `roadmap remove <name>` follows the same rule. A script that tells an invalid
+  name (exit `6`) from a missing roadmap (exit `4`) receives `4` for these names.
+- **The refusal line for the forms still refused with exit `6` is new.** `.`, `..`, a
+  name that begins with `.`, or one that holds `/`,
+  `\`, NUL, a control character or invalid UTF-8 is refused with
+  `Error: Roadmap name must not be empty, hidden, or contain path separators, control characters, or invalid UTF-8`.
+  `1.22.0` printed the character-rule line for these names. Measured on `../x`
+  and `.hidden`. `-r ""` still exits `3` with the no-roadmap-selected line.
+- **`roadmap list` can return more elements.** It lists every directory under
+  `~/.roadmaps/` that holds `project.db` and whose name the open rule accepts.
+  `1.22.0` skipped silently every directory whose name broke the creation rule.
+  The AI Agent Contract records the change: every `--roadmap` flag drops its
+  `max_length` of 50 and its regular expression, and the exit-`6` conditions of
+  the 51 subcommands that take `-r`, and of `roadmap remove`, are rewritten.
+- **A result above 256 MiB is refused** by `rmp graph client` and the web graph
+  data endpoint, where `1.22.0` returned it (see **Changed**). The owner records
+  this as a behaviour change of a safety limit.
+- **Some statements that `1.22.0` accepted are refused by the stricter engine
+  argument checks** (see **Changed**).
+- **A database opened by `1.23.0` and a graph store converted or written by it
+  can no longer be opened by `1.22.0`.** See the upgrade note under **Database**
+  and the store-format items above.
+
+### Fixed
+
+- **A single row larger than one Bolt message is no longer reported as a lost
+  connection** (`03eb4ce`, #676; `SPEC/GRAPH.md § Received Result Ceiling`, rules 4
+  and 8, criteria 117 to 119). When the Bolt library refuses a message after `RUN`
+  because it exceeds its limit on one message or its decoder's budget,
+  `rmp graph client` now exits `1` with
+  `Error: graph engine error: graph result has a single row larger than the client accepts in one message; nothing was printed, and any change the statement made was committed. Narrow the RETURN to fewer or smaller values: <protocol diagnostic>`,
+  instead of the `graph server error: ` line of a lost connection. The exit code
+  is unchanged; the line and its subsystem prefix change. The statement is not
+  retried.
+- **The web graph endpoint judges `LIMIT` and `RETURN` at the top level of the
+  statement only** (`1dfe033`, #664; `SPEC/WEB.md`, criteria 304 to 306). A
+  `LIMIT` or `RETURN` inside a `CALL`, `COUNT`, `EXISTS` or `COLLECT` subquery no
+  longer decides whether the endpoint injects its node limit.
+
+### Changed - dependencies
+
+| Module or tool | `1.22.0` | `1.23.0` | Note |
+|---|---|---|---|
+| Go (`go.mod` floor) | `1.27.4` | `1.27.5` | Release cut; see **Security** |
+| `github.com/FlavioCFOliveira/GoGraph` | `v0.17.2` | `v0.19.0` | `242d9af` (`v0.18.0`), `1c46a22` (`v0.19.0`) |
+| `github.com/klauspost/compress` (indirect) | `v1.19.2`, in the module graph only | `v1.20.5`, recorded in `go.mod` | `242d9af`; the commit records that it fixes GO-2026-6865 |
+
+  No other module changes. chroma stays `v2.27.0`, `modernc.org/sqlite` stays
+  `v1.64.0`, and the `golangci-lint` (`v2.15.0`) and `gosec` (`v2.30.0`) pins are
+  unchanged.
+
+### Security
+
+- **The Go floor `1.27.5` fixes four reachable standard-library advisories**
+  (release cut; `SPEC/BUILD.md § Go Toolchain`, which now lists nineteen).
+  `govulncheck ./...` on go1.27.4 reported them as called and exited `3`:
+  - GO-2026-7052 (`net/http`, excessive CPU when forwarding many HTTP/2
+    trailers), reachable from `rmp web`'s server (`http.Server.Serve`,
+    `http.Server.Shutdown`) and from `rmp skills install`'s HTTP client;
+  - GO-2026-7051 (`net/http`, excessive CPU in IDNA processing) and GO-2026-7049
+    (`net/http`, an HTTP/2 connection through an HTTPS proxy pooled under the
+    target's authority), both reachable from `rmp skills install`'s HTTP client;
+  - GO-2026-7038 (`encoding/json`, excessive memory from unused decoding errors),
+    reachable from `rmp`'s JSON encoding and decoding (`internal/utils/json.go`)
+    and from the reading of the graph snapshot manifest.
+
+  Two further advisories, GO-2026-7037 (`net/http`) and GO-2026-7039
+  (`mime/multipart`), were reported as present but not called. On go1.27.5
+  `govulncheck ./...` reports no vulnerabilities, called or not.
+- **The web graph data endpoint and `rmp graph client` bound the memory a result
+  can take** to the 256 MiB received result ceiling (see **Changed**).
+- **`.gosec.yaml` registers the `#nosec G304` of `findListedEntry`**
+  (`51f42f7`, #680): 81 suppressions, 64 outside test files.
+
+### Database
+
+- **Schema `1.18.0`, migrated on the first open** (`3a079f2`, #681;
+  `SPEC/VERSION.md § Migration 1.17.0 → 1.18.0`). The migration rebuilds `tasks`,
+  `task_comments` and `sprint_comments` with the SQLite twelve-step procedure on
+  one dedicated connection, so that their `CHECK` constraints read
+  `length(...) <= 16384`: foreign keys are switched off before `BEGIN` and
+  verified, `sqlite_sequence` is preserved, `PRAGMA foreign_key_check` runs before
+  `COMMIT`, and foreign keys are restored on every path. Historical migrations are
+  unchanged. **The migration is one-way**: measured, `1.22.0` refuses a migrated
+  database with exit `1` and
+  `Error: database error: <path> has schema version 1.18.0, newer than schema version 1.17.0 supported by this rmp; upgrade rmp to open it`.
+
+### Internal
+
+These change no output of the binary.
+
+- **Agent skills.** `knowledge-authority` is updated for GoGraph `v0.18.0`
+  (`db07a97`, #668) and `v0.19.0` (`41edcae`, #685), every changed statement
+  re-measured on a build of that engine. The shipped skills no longer cite
+  repository paths, and `TestSkills_AlignedWithContract` now reports a path that
+  starts with `SPEC/`, `DOCS/` or `cmd/rmp` (`d6983ac`, #674;
+  `SPEC/SKILLS.md § Enforcement`, item 4). `roadmap-manager` requires complete,
+  self-contained tasks whose titles name the goal in two to six words
+  (`95cd641`). The release cut aligns both skills with `1.23.0`, records that
+  `1.23.0` is built against GoGraph `v0.19.0`, and corrects their description of
+  `-r`, which still gave the creation rule: both skills now state the open rule
+  and its exit codes (`6` for a forbidden form, `4` for no directory of exactly
+  that name), and `roadmap-manager` separates the creation rule of
+  `roadmap create` from the rule of `-r`, `roadmap remove` and `roadmap list`.
+- **Documentation gates follow the restructured README** (`4539be1`, #673;
+  `8743fd7`, #672; `0e64ba1`, #671). The documented-value gates of
+  `internal/aihelp` read `README.md`, `DOCS/guide.md`, `DOCS/faq.md` and
+  `DOCS/commands/*.md`; `tests/test_60` reads the exit-code table from
+  `DOCS/guide.md`; `tests/test_75` copies the files outside `DOCS/` that a `DOCS/`
+  link targets.
+- **Specification.** `SPEC/GRAPH.md § Peak Resident Memory` and `SPEC/WEB.md §
+  Graph Query Time Budget`, rule 9, restate the memory cost of a read as measured
+  on GoGraph `v0.18.0` (`c892685`, #667). `DOCS/commands/web.md` lists the batched
+  failure among execution errors (`4320ae4`, #663).
+- **Tests.** New Go tests cover the related-tasks query and card, the roadmap
+  switcher, the open rule (`internal/utils`, `internal/commands`,
+  `internal/web`), the 1.18.0 migration against the 1.17.0 fixture and every chain
+  fixture, point decoding, batched failures, the revoked snapshot, the received
+  result ceiling, the oversized message, the subquery-aware `LIMIT`, and both
+  store upgrades over fixtures written by GoGraph `v0.17.2` and `v0.18.0` builds.
+  The E2E suites `test_06`, `test_16`, `test_19`, `test_35`, `test_42`,
+  `test_44`, `test_50`, `test_55`, `test_59`, `test_60`, `test_63`, `test_64`,
+  `test_65`, `test_70`, `test_74`, `test_75` and `test_76` follow the changes, and
+  no suite is added; the ceiling fixtures no longer depend on host load
+  (`6964128`, #689).
+
+### Known Issues
+
+- **Node `id()` values jump across a restart of `rmp graph serve`** and are not
+  dense (#634). Identity is the `key` property, never `id()`.
+- **While a write cut by the statement budget runs and rolls back, an unlabelled
+  read can return wrong counts** (#633). On GoGraph `v0.19.0` the measured errors
+  are under-counts and, during the rollback, counts of 0 or partial counts for
+  about a second; the over-counts measured on `v0.18.0` did not occur. Reads
+  anchored on a label stay correct.
+- **A write of a `UNIQUE` value that a concurrent transaction is freeing can be
+  refused** with `Neo.ClientError.Schema.ConstraintValidationFailed`, and the
+  shipped clients do not retry it (#638).
+- **`rmp audit list --help` still says `TASK_STATUS_BACKLOG` carries `null` "from
+  'task stat'"**, which `task stat` cannot produce since `1.18.0`.
+- **`rmp backlog --help` and `rmp backlog list --help` still say no 0-9
+  validation is enforced on `--priority`.** The binary refuses `-p 12` with exit
+  `6`.
+- **`1.23.0` does not re-check sprint membership on open.** The `1.18.0`
+  migration runs `PRAGMA foreign_key_check` only.
+- **`modernc.org/libc` is a later release than `modernc.org/sqlite` requires**
+  (`v1.82.14` against the `v1.80.1` that `modernc.org/sqlite v1.64.0` declares).
+  The project accepts the risk deliberately (`SPEC/BUILD.md § SQLite Driver
+  Rules`).
+- **The web query bar's `EXPLAIN`/`PROFILE` prefix check runs outside the
+  5-second budget**, because the engine's parser takes no context.
+
+### Notes
+
+- **`1.23.0` is published as `MINOR` by the owner's decision.** It adds
+  backward-compatible functionality (the Relationships card, the roadmap
+  switcher, roadmaps selected by their exact directory name, point values,
+  batched transactions, higher text limits) and changes the exit code and the
+  refusal line of `-r` for names outside the open rule, which a strict reading
+  classifies as `MAJOR`. The breakage is listed under **What breaks** rather than
+  argued away.
+- **Upgrading converts data one way.** The database moves to schema `1.18.0` on
+  the first open, a graph store written by `1.19.0` to `1.22.0` is converted on the
+  first `rmp graph serve` (with a temporary backup), and `edgehandles.bin` moves to
+  format 5 at the first checkpoint after a write. Keep a copy of `~/.roadmaps/`
+  if you may need to return to `1.22.0`.
+
 ## [1.22.0] - 2026-12-03
 
 ### Added
@@ -4873,6 +5203,7 @@ behaviour.
   AI-contract E2E suite (`tests/test_30_aihelp_contract.py`) to lock in the
   revised help text and contract invariants.
 
+[1.23.0]: https://github.com/FlavioCFOliveira/Groadmap/compare/v1.22.0...v1.23.0
 [1.22.0]: https://github.com/FlavioCFOliveira/Groadmap/compare/v1.21.0...v1.22.0
 [1.21.0]: https://github.com/FlavioCFOliveira/Groadmap/compare/v1.20.0...v1.21.0
 [1.20.0]: https://github.com/FlavioCFOliveira/Groadmap/compare/v1.19.0...v1.20.0

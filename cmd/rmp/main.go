@@ -45,7 +45,7 @@ import (
 )
 
 const (
-	version = "1.22.0"
+	version = "1.23.0"
 	appName = "Groadmap"
 )
 

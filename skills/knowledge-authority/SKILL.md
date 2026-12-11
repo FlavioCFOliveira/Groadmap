@@ -3,7 +3,7 @@ name: knowledge-authority
 model: inherit
 description: Empirical authority and single source of truth about THIS project's code content, backed by the per-roadmap knowledge graph (`rmp graph`, Cypher over a Label-Property Graph served by a Bolt server) and the project's `./knowledge-model.md`. This is the FIRST place to look for any factual question about the codebase — which file or function implements a feature, which packages/types/functions/tests/dependencies/specs exist, what a component complies with, how the architecture fits together, or the scope and impact of a change — even when the answer looks one `grep` away; consult the graph before reading files. Also use it to sync, refresh, or audit the graph after a commit, on request, or whenever the project files change, and to maintain `./knowledge-model.md` — the label/predicate dictionary, the model's constraints, and its index recommendations, and nothing else — in conformance with the live graph; this file is written exclusively by this skill. Trigger cues: "knowledge authority", "KA", "KG", "knowledge graph", "grafo de conhecimento", "where is X implemented", "what depends on Y", "which tests cover Z", "sync/refresh/audit the graph". Do NOT use for roadmap/sprint/backlog/task-status work (that is the `roadmap-manager` skill); for writing or implementing code; for git operations; or for general programming, Cypher, or graph-algorithm questions unrelated to this repository's content.
 metadata:
-  rmp-version: "1.22.0"
+  rmp-version: "1.23.0"
 ---
 
 # Knowledge Authority
@@ -23,11 +23,11 @@ This skill is **transversal**: it is installed at the user-profile level because
 it serves every project, not one. On each invocation it operates on the *current*
 project's graph and model.
 
-> **Contract baseline: rmp 1.22.0, graph engine GoGraph v0.19.0.** The graph
-> command was rebuilt as a server/client pair in the 1.17 line. Released 1.22.0
-> binaries are built against GoGraph v0.17.2; builds from later sources are built
-> against v0.18.0 or v0.19.0, which widen the schema and Cypher surface described
-> here.
+> **Contract baseline: rmp 1.23.0, graph engine GoGraph v0.19.0.** The graph
+> command was rebuilt as a server/client pair in the 1.17 line. Released 1.23.0
+> binaries are built against GoGraph v0.19.0, and released 1.19.0 to 1.22.0
+> binaries against GoGraph v0.17.2; no released binary is built against v0.18.0.
+> v0.18.0 and v0.19.0 widen the schema and Cypher surface described here.
 > `go version -m "$(command -v rmp)" | grep GoGraph` names the engine a binary is
 > built against. If `rmp --version` reports older, or a behaviour here disagrees
 > with the binary, **the binary wins** — run `rmp --ai-help` and correct this
@@ -134,7 +134,7 @@ socket  = ~/.roadmaps/myproject/graph.sock
 
 | Key | Meaning |
 |---|---|
-| `roadmap` | The rmp roadmap holding this project's graph. Passed as `-r`. Must match `^[a-z0-9_-]+$`, ≤ 50 chars. |
+| `roadmap` | The rmp roadmap holding this project's graph. Passed as `-r`: the exact name of an existing roadmap directory under `~/.roadmaps/`, byte for byte and letter case significant; no character set or length limit applies. |
 | `socket` | The Unix domain socket path. **`serve` binds it and `client` connects to it — both ends read the same key**, which is the point: a server and client that resolve different paths cannot see each other. `~` expands to `$HOME`. |
 
 **Legacy form — still supported and still in use.** A `.rmp` containing no `=` at
@@ -317,8 +317,9 @@ statement alone:
 - **rmp releases up to and including 1.18.0** are built against GoGraph v0.15.0
   or earlier. Hazards 2, 3 and 4 below are real on them: a write lands on the
   wrong relationship or nowhere, or a read-back misleads.
-- **rmp 1.19.0, 1.20.0, 1.21.0 and 1.22.0**, all built against GoGraph v0.17.2, and **any build
-  against GoGraph v0.16.0 or later** — v0.18.0 and v0.19.0 included — direct every relationship write to the
+- **rmp 1.19.0, 1.20.0, 1.21.0 and 1.22.0**, all built against GoGraph v0.17.2,
+  **rmp 1.23.0**, built against GoGraph v0.19.0, and **any build against GoGraph
+  v0.16.0 or later** — v0.18.0 included — direct every relationship write to the
   relationship the statement bound. Hazard 1 remains; hazards 2, 3 and 4 do not
   occur.
 - **Telling them apart:** `go version -m "$(command -v rmp)" | grep GoGraph`
