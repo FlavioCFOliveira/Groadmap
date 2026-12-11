@@ -161,16 +161,19 @@ kg "MATCH ()-[r]->() RETURN count(r) AS rels"
 ```
 
 **Caution — an unlabelled read can be wrong during a rollback.** On GoGraph
-v0.17.2 and v0.18.0, a read that scans every node without a label — the node
-counts and the `labels(n)` census above — may observe uncommitted state while a
-write cut by the 5-second budget is rolling back. Re-measured on GoGraph v0.18.0
-over 600 committed nodes: `MATCH (n) RETURN count(n)` returned 998279, then 0
-for about a second, then 600, and `MATCH (n) WHERE n.i IS NULL RETURN count(n)`
-returned 1866627; reads anchored on a label stayed correct. (On v0.17.2 the
-`labels(n)` census also under-counted a label by 6; on v0.18.0 it stayed correct
-in that run, but it scans every node, so treat it the same.) Do not trust such
-a result taken just after a budget failure: re-run it once that statement's
-rollback is over. This is a limitation of the graph engine `rmp` embeds, not
+v0.17.2, v0.18.0 and v0.19.0, a read that scans every node without a label —
+the node counts and the `labels(n)` census above — may observe uncommitted state
+while a write cut by the 5-second budget is running or rolling back. Re-measured
+on GoGraph v0.19.0 over 600 committed nodes, in four runs of a cut
+Cartesian-product `CREATE`: while the write ran, the `labels(n)` census
+under-counted the label (594 to 599) and `UNWIND keys(n)` under-counted a key
+(593 to 599); during the rollback, `MATCH (n) RETURN count(n)` returned 0 and
+partial counts (90 to 384) for about a second before 600; reads anchored on a
+label stayed correct throughout. (On v0.18.0 the unlabelled `count(n)` also
+returned 998279 and `MATCH (n) WHERE n.i IS NULL RETURN count(n)` returned
+1866627; on v0.19.0 neither over-count occurred, and the `IS NULL` count stayed
+0.) Do not trust such a result taken during or just after a budget failure:
+re-run it once that statement's rollback is over. This is a limitation of the graph engine `rmp` embeds, not
 something `rmp` guarantees or works around; once the rollback completes, every
 read again observes the committed state.
 
@@ -296,8 +299,11 @@ carry the new commit stamp (`$PC`).
 
 ## Dialect notes (measured)
 
-- `||` string concatenation is **not** supported. Build strings in the shell, or
-  `UNWIND` a literal list.
+- `||` concatenates two strings or two lists (GoGraph v0.19.0; a parse error on
+  earlier engines): `'Neo' || '4j'` → `"Neo4j"`, `[1,2] || [3,4]` → `[1,2,3,4]`;
+  a `null` operand yields `null`, and any other operand pair is a type error
+  (exit 1). `'t' + 1` → `"t1"` likewise concatenates on v0.19.0, where earlier
+  engines returned `null` (`references/cli.md` § Cypher dialect notes).
 - `MATCH … MATCH …` as two clauses is accepted, and is the prescribed way to bind
   two existing nodes.
 - `CALL { WITH x … }`, `COLLECT { … }`, `COUNT { … }` and `EXISTS { … }`
