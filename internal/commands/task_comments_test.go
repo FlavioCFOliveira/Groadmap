@@ -434,8 +434,8 @@ func TestTaskCommentAdd_InvalidTypeDoesNotBlockOnStandardInput(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 // TestTaskCommentAdd_BodyLengthBoundary pins the cap at exactly
-// models.MaxCommentBody CHARACTERS: 4096 is accepted, 4097 is exit code 6, and a
-// 4096-rune multi-byte body is accepted even though it is three times that many
+// models.MaxCommentBody CHARACTERS: 16384 is accepted, 16385 is exit code 6, and a
+// 16384-rune multi-byte body is accepted even though it is three times that many
 // bytes — the unit is characters, matching the schema's length() CHECK.
 func TestTaskCommentAdd_BodyLengthBoundary(t *testing.T) {
 	const roadmap = "comment-add-body-length"
@@ -463,7 +463,7 @@ func TestTaskCommentAdd_BodyLengthBoundary(t *testing.T) {
 	if !errors.Is(err, utils.ErrFieldTooLarge) {
 		t.Errorf("error must wrap utils.ErrFieldTooLarge (exit 6); got %v", err)
 	}
-	if want := "body exceeds maximum length of 4096 characters"; !strings.Contains(err.Error(), want) {
+	if want := "body exceeds maximum length of 16384 characters"; !strings.Contains(err.Error(), want) {
 		t.Errorf("message\n got: %q\nwant substring: %q", err.Error(), want)
 	}
 

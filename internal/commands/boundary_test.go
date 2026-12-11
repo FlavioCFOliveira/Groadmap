@@ -704,7 +704,7 @@ func TestHandleTask_Create_Unicode_RTLTitle_RoundTrip(t *testing.T) {
 	}
 }
 
-// ==================== HandleTask CLI — 4096-char field round-trips ====================
+// ==================== HandleTask CLI — maximum-length field round-trips ====================
 
 func TestHandleTask_Create_LongFunctionalRequirements_ExactMax(t *testing.T) {
 	const roadmap = "boundary-fr-exact"

@@ -72,6 +72,7 @@ The SPEC is unversioned. Git is the source of truth for its evolution — recove
 | Audit result-set cap (`MaxAuditLimit`) | `DATABASE.md § Audit Result Limit` |
 | Migration idempotency (ALTER TABLE ADD COLUMN guard) | `DATABASE.md § Migration Idempotency (ALTER TABLE ADD COLUMN)` |
 | Migration idempotency (ALTER TABLE DROP COLUMN guard, what a drop preserves and discards) | `DATABASE.md § Migration Idempotency (ALTER TABLE DROP COLUMN)` |
+| Changing an existing column's constraint by rebuilding the table (the twelve steps, foreign-key enforcement off on one dedicated connection, the `AUTOINCREMENT` counter carried over, the integrity check before commit) | `DATABASE.md § Table Rebuild Procedure` |
 | `graph` command syntax / subcommands (`serve`, `client`), and the names it no longer resolves | `COMMANDS.md § Graph Management` |
 | Dedicated graph server (`rmp graph serve`): socket, permissions, startup, drain, server options, and what it guarantees | `GRAPH.md § The Dedicated Graph Server` |
 | What `rmp graph serve` writes to stderr (structured records rather than plain text, the timestamp every record carries, the ordering of the two startup warnings against the stdout announcement, and the records dropped when the stream stops being read) | `GRAPH.md § Server Diagnostics on Stderr` |

@@ -1,7 +1,9 @@
 package db
 
 import (
+	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"regexp"
@@ -19,6 +21,12 @@ type Migration struct {
 	Apply   MigrationFunc
 	Version string
 	Name    string
+	// RebuildsTables marks a migration that rebuilds at least one table. It
+	// runs under SPEC/DATABASE.md § Table Rebuild Procedure: on one dedicated
+	// connection with foreign-key enforcement switched off around its
+	// transaction, and with PRAGMA foreign_key_check as a condition of its
+	// commit. Every other migration runs on the pool, enforcement on.
+	RebuildsTables bool
 }
 
 // migrations is a list of all available migrations, ordered by version.
@@ -110,6 +118,12 @@ var migrations = []Migration{
 		Name:    "Drop idx_sprints_created_at, the index on sprints(created_at) that serves no statement",
 		Apply:   migrateV1_16_0_toV1_17_0,
 	},
+	{
+		Version:        "1.18.0",
+		Name:           "Raise the cap of six free-text columns from 4096 to 16384 characters by rebuilding tasks, task_comments and sprint_comments",
+		Apply:          migrateV1_17_0_toV1_18_0,
+		RebuildsTables: true,
+	},
 }
 
 // RunMigrations executes all pending migrations in a transaction.
@@ -170,20 +184,39 @@ func compareVersions(a, b string) int {
 	return 0
 }
 
-// runMigration executes a single migration in a transaction.
+// runMigration executes a single migration in a transaction. A migration that
+// rebuilds a table runs on a dedicated connection instead (runRebuildMigration).
 func (db *DB) runMigration(migration Migration) error {
+	if migration.RebuildsTables {
+		return db.runRebuildMigration(migration)
+	}
+
 	tx, err := db.Begin()
 	if err != nil {
 		return fmt.Errorf("beginning transaction: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // deferred rollback, migration error already captured
 
-	// Apply the migration
+	return applyMigrationTx(tx, migration)
+}
+
+// applyMigrationTx applies migration inside tx, records its version in the same
+// transaction, and commits. For a migration that rebuilds a table, the
+// referential-integrity check of SPEC/DATABASE.md § Table Rebuild Procedure,
+// step 10, runs after the migration's own statements and before the commit; it
+// is reported as a step of the migration, so its failure line has the shape of
+// SPEC/DATABASE.md § The failure surface. The caller owns the rollback.
+func applyMigrationTx(tx *sql.Tx, migration Migration) error {
 	if err := migration.Apply(tx); err != nil {
 		return fmt.Errorf("applying migration: %w", err)
 	}
 
-	// Update schema version
+	if migration.RebuildsTables {
+		if err := checkForeignKeysTx(tx); err != nil {
+			return fmt.Errorf("applying migration: %w", err)
+		}
+	}
+
 	if _, err := tx.Exec(
 		"UPDATE _metadata SET value = ? WHERE key = 'schema_version'",
 		migration.Version,
@@ -191,12 +224,152 @@ func (db *DB) runMigration(migration Migration) error {
 		return fmt.Errorf("updating schema version: %w", err)
 	}
 
-	// Commit transaction
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("committing migration: %w", err)
 	}
 
 	return nil
+}
+
+// errForeignKeysNotSwitched is the failure of a PRAGMA foreign_keys switch that
+// the read-back shows did not take effect. SQLite ignores the switch, without an
+// error, inside a pending transaction, so only the read-back can tell.
+var errForeignKeysNotSwitched = errors.New("foreign-key enforcement did not change")
+
+// errForeignKeyCheckFailed opens the detail SPEC/DATABASE.md § Table Rebuild
+// Procedure, step 10, publishes for a PRAGMA foreign_key_check that returned
+// rows. Its text is the first words of that detail.
+var errForeignKeyCheckFailed = errors.New("foreign key check found")
+
+// runRebuildMigration runs a migration that rebuilds a table under
+// SPEC/DATABASE.md § Table Rebuild Procedure, steps 1 to 3, 11 and 12; the
+// migration's own statements are steps 4 to 9 and applyMigrationTx runs step 10.
+//
+// Foreign-key enforcement must be off while a referenced table is dropped: with
+// it on, DROP TABLE deletes the table's rows first and fires every
+// ON DELETE CASCADE that references it, destroying the rows the rebuild
+// preserves. The PRAGMA is connection-scoped and does nothing inside a
+// transaction, so the migration holds one connection for its whole duration,
+// switches enforcement off on it before BEGIN, and switches it back on after the
+// transaction ends, on every path. A connection whose restoration cannot be
+// verified is discarded, never returned to the pool, so no connection with
+// enforcement off ever runs another statement
+// (SPEC/IMPLEMENTATION.md § Where Each PRAGMA Is Applied).
+func (db *DB) runRebuildMigration(migration Migration) error {
+	ctx := context.Background()
+
+	// Step 1.
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("taking a dedicated connection: %w", err)
+	}
+	// Runs last: returns the connection to the pool, or closes it when step 12
+	// marked it bad. The error carries nothing: a discarded connection reports
+	// sql.ErrConnDone here, and a returned one cannot fail.
+	defer conn.Close() //nolint:errcheck // see above
+
+	// Step 12, registered before step 2 is issued so that it runs on every path
+	// that issued step 2, step 2's own failure included, and after the deferred
+	// rollback below.
+	defer func() {
+		if rerr := setForeignKeys(ctx, conn, true); rerr != nil {
+			// Raw marks the connection bad when its function returns
+			// driver.ErrBadConn, and database/sql then closes it on release
+			// instead of returning it to the pool. Raw returns that same error,
+			// which is the requested outcome, not a failure.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn }) //nolint:errcheck // see above
+			// The migration's outcome stands either way: a committed migration
+			// is durable, and a failed one is already reported. The SPEC's remedy
+			// for a failed restoration is the discard, which leaves every
+			// connection the application uses with enforcement on.
+		}
+	}()
+
+	// Step 2.
+	if err := setForeignKeys(ctx, conn, false); err != nil {
+		return fmt.Errorf("switching foreign-key enforcement off: %w", err)
+	}
+
+	// Step 3: BEGIN IMMEDIATE, from the _txlock=immediate of the read-write DSN.
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("beginning transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // deferred rollback, migration error already captured
+
+	// Steps 4 to 11.
+	return applyMigrationTx(tx, migration)
+}
+
+// setForeignKeys switches foreign-key enforcement on conn on or off and reads
+// the setting back, failing with errForeignKeysNotSwitched when the read does
+// not report the requested state.
+func setForeignKeys(ctx context.Context, conn *sql.Conn, on bool) error {
+	statement, want := "PRAGMA foreign_keys = OFF", 0
+	if on {
+		statement, want = "PRAGMA foreign_keys = ON", 1
+	}
+	if _, err := conn.ExecContext(ctx, statement); err != nil {
+		return fmt.Errorf("%s: %w", statement, err)
+	}
+	var got int
+	if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&got); err != nil {
+		return fmt.Errorf("reading PRAGMA foreign_keys: %w", err)
+	}
+	if got != want {
+		return fmt.Errorf("%w: PRAGMA foreign_keys reads %d, want %d", errForeignKeysNotSwitched, got, want)
+	}
+	return nil
+}
+
+// checkForeignKeysTx runs PRAGMA foreign_key_check over the whole database
+// inside tx and fails when it returns any row (SPEC/DATABASE.md § Table Rebuild
+// Procedure, step 10). Every row is read before the function returns, so the
+// caller's rollback follows a complete read, and the detail is composed from
+// the row count and the first row, in the order the PRAGMA returned them:
+//
+//	foreign key check found <n> violation(s); first: table <t> rowid <r> references <p>
+func checkForeignKeysTx(tx *sql.Tx) error {
+	rows, err := tx.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		return fmt.Errorf("checking foreign keys: %w", err)
+	}
+	defer rows.Close()
+
+	var (
+		n                    int
+		firstTable, firstRef string
+		firstRowID           sql.NullInt64
+	)
+	for rows.Next() {
+		var (
+			table, parent string
+			rowID         sql.NullInt64
+			fkID          int
+		)
+		if err := rows.Scan(&table, &rowID, &parent, &fkID); err != nil {
+			return fmt.Errorf("checking foreign keys: %w", err)
+		}
+		if n == 0 {
+			firstTable, firstRowID, firstRef = table, rowID, parent
+		}
+		n++
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("checking foreign keys: %w", err)
+	}
+	if n == 0 {
+		return nil
+	}
+
+	// rowid is NULL only for a WITHOUT ROWID table, which this schema has none
+	// of; the word keeps the detail well-formed should one ever be checked.
+	rowID := "NULL"
+	if firstRowID.Valid {
+		rowID = strconv.FormatInt(firstRowID.Int64, 10)
+	}
+	return fmt.Errorf("checking foreign keys: %w %d violation(s); first: table %s rowid %s references %s",
+		errForeignKeyCheckFailed, n, firstTable, rowID, firstRef)
 }
 
 // safeTableIdentifier is the shape columnExists requires of a table name before
@@ -1233,4 +1406,116 @@ func migrateV1_16_0_toV1_17_0(tx *sql.Tx) error {
 		return fmt.Errorf("dropping idx_sprints_created_at: %w", err)
 	}
 	return nil
+}
+
+// migrateV1_17_0_toV1_18_0 raises the cap of tasks.functional_requirements,
+// tasks.technical_requirements, tasks.acceptance_criteria,
+// tasks.completion_summary, task_comments.body and sprint_comments.body from
+// 4096 to 16384 characters (SPEC/VERSION.md § Migration 1.17.0 → 1.18.0).
+//
+// SQLite cannot change the CHECK constraint of an existing column, so the
+// migration rebuilds the three tables by SPEC/DATABASE.md § Table Rebuild
+// Procedure, steps 4 to 9 for each: create <table>_new with the 1.18.0
+// definition, copy every row naming every column, carry the AUTOINCREMENT
+// counter over exactly, drop the original, rename the replacement, and recreate
+// the indexes. It is registered with RebuildsTables, so the runner holds a
+// dedicated connection with foreign-key enforcement off around its transaction
+// and runs PRAGMA foreign_key_check before the commit; with enforcement on,
+// dropping tasks would cascade into sprint_tasks, task_dependencies and
+// task_comments.
+//
+// The migration changes no value, adds no table, column or trigger, and leaves
+// every rebuilt table with the column order of its fresh definition. The
+// statements are transcribed from the SPEC and frozen at the 1.18.0
+// definitions: a later schema change adds a migration of its own.
+//
+// Idempotent in effect: rebuilding a table that already has the 1.18.0
+// definition yields the same rows, ids, counters, definitions and indexes, and
+// the one transaction leaves no <table>_new behind on failure.
+func migrateV1_17_0_toV1_18_0(tx *sql.Tx) error {
+	for _, step := range rebuild1180Steps {
+		if _, err := tx.Exec(step.statement); err != nil {
+			return fmt.Errorf("%s: %w", step.name, err)
+		}
+	}
+	return nil
+}
+
+// rebuild1180Steps are the statements of migration 1.17.0 → 1.18.0, in the
+// order SPEC/VERSION.md gives them. A step's name is the <step> of the failure
+// line SPEC/DATABASE.md § The failure surface publishes.
+var rebuild1180Steps = []struct {
+	name      string
+	statement string
+}{
+	{name: "creating tasks_new", statement: `CREATE TABLE tasks_new (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL CHECK(length(title) <= 255),
+    status TEXT NOT NULL DEFAULT 'BACKLOG' CHECK(status IN ('BACKLOG', 'SPRINT', 'DOING', 'TESTING', 'COMPLETED')),
+    type TEXT NOT NULL DEFAULT 'TASK' CHECK(type IN ('USER_STORY', 'TASK', 'BUG', 'SUB_TASK', 'EPIC', 'REFACTOR', 'CHORE', 'SPIKE', 'DESIGN_UX', 'IMPROVEMENT')),
+    functional_requirements TEXT NOT NULL CHECK(length(functional_requirements) <= 16384),
+    technical_requirements TEXT NOT NULL CHECK(length(technical_requirements) <= 16384),
+    acceptance_criteria TEXT NOT NULL CHECK(length(acceptance_criteria) <= 16384),
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    tested_at TEXT,
+    closed_at TEXT,
+    completion_summary TEXT CHECK(completion_summary IS NULL OR length(completion_summary) <= 16384),
+    commit_open TEXT CHECK(commit_open IS NULL OR (length(commit_open) BETWEEN 7 AND 64 AND commit_open NOT GLOB '*[^0-9a-f]*')),
+    commit_close TEXT CHECK(commit_close IS NULL OR (length(commit_close) BETWEEN 7 AND 64 AND commit_close NOT GLOB '*[^0-9a-f]*')),
+    parent_task_id INTEGER REFERENCES tasks(id),
+    priority INTEGER NOT NULL DEFAULT 0 CHECK(priority >= 0 AND priority <= 9),
+    severity INTEGER NOT NULL DEFAULT 0 CHECK(severity >= 0 AND severity <= 9)
+)`},
+	{name: "copying the rows of tasks", statement: `INSERT INTO tasks_new (id, title, status, type, functional_requirements, technical_requirements,
+    acceptance_criteria, created_at, started_at, tested_at, closed_at, completion_summary,
+    commit_open, commit_close, parent_task_id, priority, severity)
+SELECT id, title, status, type, functional_requirements, technical_requirements,
+    acceptance_criteria, created_at, started_at, tested_at, closed_at, completion_summary,
+    commit_open, commit_close, parent_task_id, priority, severity
+FROM tasks`},
+	{name: "clearing the counter of tasks_new", statement: `DELETE FROM sqlite_sequence WHERE name = 'tasks_new'`},
+	{name: "carrying the counter of tasks over", statement: `INSERT INTO sqlite_sequence (name, seq) SELECT 'tasks_new', seq FROM sqlite_sequence WHERE name = 'tasks'`},
+	{name: "dropping tasks", statement: `DROP TABLE tasks`},
+	{name: "renaming tasks_new to tasks", statement: `ALTER TABLE tasks_new RENAME TO tasks`},
+	{name: "creating idx_tasks_created_at", statement: `CREATE INDEX idx_tasks_created_at ON tasks(created_at)`},
+	{name: "creating idx_tasks_status_priority", statement: `CREATE INDEX idx_tasks_status_priority ON tasks(status, priority DESC, created_at ASC)`},
+	{name: "creating idx_tasks_type", statement: `CREATE INDEX idx_tasks_type ON tasks(type, priority DESC, created_at ASC)`},
+	{name: "creating idx_tasks_priority_created", statement: `CREATE INDEX idx_tasks_priority_created ON tasks(priority DESC, created_at ASC)`},
+	{name: "creating idx_tasks_severity_priority", statement: `CREATE INDEX idx_tasks_severity_priority ON tasks(severity DESC, priority DESC, created_at ASC)`},
+	{name: "creating idx_tasks_parent_task_id", statement: `CREATE INDEX idx_tasks_parent_task_id ON tasks(parent_task_id)`},
+
+	{name: "creating task_comments_new", statement: `CREATE TABLE task_comments_new (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL,
+    type TEXT NOT NULL CHECK(type IN ('FINDING', 'HYPOTHESIS', 'TEST', 'DECISION', 'PROGRESS', 'UPDATE', 'NOTE')),
+    body TEXT NOT NULL CHECK(length(body) <= 16384),
+    created_at TEXT NOT NULL,
+    updated_at TEXT,
+    FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+)`},
+	{name: "copying the rows of task_comments", statement: `INSERT INTO task_comments_new (id, task_id, type, body, created_at, updated_at)
+SELECT id, task_id, type, body, created_at, updated_at FROM task_comments`},
+	{name: "clearing the counter of task_comments_new", statement: `DELETE FROM sqlite_sequence WHERE name = 'task_comments_new'`},
+	{name: "carrying the counter of task_comments over", statement: `INSERT INTO sqlite_sequence (name, seq) SELECT 'task_comments_new', seq FROM sqlite_sequence WHERE name = 'task_comments'`},
+	{name: "dropping task_comments", statement: `DROP TABLE task_comments`},
+	{name: "renaming task_comments_new to task_comments", statement: `ALTER TABLE task_comments_new RENAME TO task_comments`},
+	{name: "creating idx_task_comments_task_created", statement: `CREATE INDEX idx_task_comments_task_created ON task_comments(task_id, created_at ASC)`},
+
+	{name: "creating sprint_comments_new", statement: `CREATE TABLE sprint_comments_new (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sprint_id INTEGER NOT NULL,
+    type TEXT NOT NULL CHECK(type IN ('FINDING', 'DECISION', 'PROGRESS', 'UPDATE')),
+    body TEXT NOT NULL CHECK(length(body) <= 16384),
+    created_at TEXT NOT NULL,
+    updated_at TEXT,
+    FOREIGN KEY (sprint_id) REFERENCES sprints(id) ON DELETE CASCADE
+)`},
+	{name: "copying the rows of sprint_comments", statement: `INSERT INTO sprint_comments_new (id, sprint_id, type, body, created_at, updated_at)
+SELECT id, sprint_id, type, body, created_at, updated_at FROM sprint_comments`},
+	{name: "clearing the counter of sprint_comments_new", statement: `DELETE FROM sqlite_sequence WHERE name = 'sprint_comments_new'`},
+	{name: "carrying the counter of sprint_comments over", statement: `INSERT INTO sqlite_sequence (name, seq) SELECT 'sprint_comments_new', seq FROM sqlite_sequence WHERE name = 'sprint_comments'`},
+	{name: "dropping sprint_comments", statement: `DROP TABLE sprint_comments`},
+	{name: "renaming sprint_comments_new to sprint_comments", statement: `ALTER TABLE sprint_comments_new RENAME TO sprint_comments`},
+	{name: "creating idx_sprint_comments_sprint_created", statement: `CREATE INDEX idx_sprint_comments_sprint_created ON sprint_comments(sprint_id, created_at ASC)`},
 }

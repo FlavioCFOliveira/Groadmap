@@ -2003,7 +2003,7 @@ Error: validation error: query exceeds maximum length of 1048576 bytes
 The rules are:
 
 1. **The maximum counts bytes, not characters.** This is a real difference from
-   the comment body's cap, which counts 4096 **characters**
+   the comment body's cap, which counts 16384 **characters**
    (`COMMANDS.md § Comment Body Input Source and Precedence`), and the two units
    are each correct for what they measure. A comment body is stored text whose
    length is a property the user reads back, so it is counted in the units the

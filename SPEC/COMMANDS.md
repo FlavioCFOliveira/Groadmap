@@ -296,10 +296,10 @@ The following fields have mandatory length constraints enforced by the applicati
 | Field | Required | Max Length | Description |
 |-------|----------|------------|-------------|
 | `title` | Yes | 255 chars | Task title/summary |
-| `functional_requirements` | Yes | 4096 chars | Why: functional requirements |
-| `technical_requirements` | Yes | 4096 chars | How: technical description |
-| `acceptance_criteria` | Yes | 4096 chars | How to verify: completion criteria |
-| `completion_summary` | No | 4096 chars | Summary of work done; only accepted on `task stat` when target status is `COMPLETED` |
+| `functional_requirements` | Yes | 16384 chars | Why: functional requirements |
+| `technical_requirements` | Yes | 16384 chars | How: technical description |
+| `acceptance_criteria` | Yes | 16384 chars | How to verify: completion criteria |
+| `completion_summary` | No | 16384 chars | Summary of work done; only accepted on `task stat` when target status is `COMPLETED` |
 | `commit_open` | Conditional | 64 chars (minimum 7) | Git commit hash the task was started from; mandatory on `task stat` when the target status is `DOING`, and rejected on every other target status |
 | `commit_close` | Conditional | 64 chars (minimum 7) | Git commit hash the task was concluded at; mandatory on `task stat` when the target status is `COMPLETED`, and rejected on every other target status |
 
@@ -314,7 +314,7 @@ The comment subcommands of the `task` and `sprint` families (`comment-add`, `com
 | Field | Required | Max Length | Description |
 |-------|----------|------------|-------------|
 | `type` | Yes | - | Comment classification. Mandatory, no default. Task comments accept `FINDING`, `HYPOTHESIS`, `TEST`, `DECISION`, `PROGRESS`, `UPDATE`, `NOTE`; sprint comments accept `FINDING`, `DECISION`, `PROGRESS`, `UPDATE`. See `MODELS.md § Comment Type` for the canonical list |
-| `body` | Yes | 4096 chars | Comment text. Supplied through `--body` or, when that flag is absent, read from standard input under the bounded read |
+| `body` | Yes | 16384 chars | Comment text. Supplied through `--body` or, when that flag is absent, read from standard input under the bounded read |
 
 A `type` value outside the set the entity accepts is rejected with exit code 6 and a message naming the valid set for that entity. The `body` is subject to the Control-Character Constraint and the UTF-8 Encoding Constraint below.
 
@@ -336,10 +336,10 @@ The comment `body` is supplied either through the `--body` flag or on standard i
 
    A caller that pipes a body into a `comment-edit` that also carries `--type` means to change both, and an edit that changed the type alone and reported success would report an edit it did not make; the refusal names the remedy, which is to pass the body with `--body`. Reading a non-terminal standard input is a read like any other: a producer that holds the stream open and writes nothing holds the command until it writes or closes the stream. A caller that means a type-only edit and has nothing to send leaves standard input connected to a terminal, or connects it to `/dev/null`. The check runs where the body is resolved — after `--type` has been validated and before the comment is looked up — so a refused invocation never reaches the database. It is the same on `task comment-edit` and `sprint comment-edit`, and `comment-add` never reaches it, because on `comment-add` an absent `--body` always means that standard input is the body (rule 2).
 
-**Bounded standard-input read.** When the body comes from standard input, the command does NOT read the stream to EOF. It reads only until the outcome is already decided, and it never retains more than the 4096-character cap while doing so:
+**Bounded standard-input read.** When the body comes from standard input, the command does NOT read the stream to EOF. It reads only until the outcome is already decided, and it never retains more than the 16384-character cap while doing so:
 
 - While the body read so far still fits within the cap, reading continues.
-- The moment the body cannot fit within the cap, the verdict is fixed, because no later byte can change it. The command stops reading and fails with exit code 6 and the message "Error: field exceeds maximum size: body exceeds maximum length of 4096 characters".
+- The moment the body cannot fit within the cap, the verdict is fixed, because no later byte can change it. The command stops reading and fails with exit code 6 and the message "Error: field exceeds maximum size: body exceeds maximum length of 16384 characters".
 - Peak memory is therefore bounded by the cap and does not grow with the amount the writer sends.
 
 This is a security property and not an implementation detail: an oversized body is refused without ever being buffered, so a producer that writes without limit cannot drive the command's memory. A producer still writing when the command exits observes the usual broken-pipe result. The verdict the user sees is exactly the verdict a read-to-EOF implementation would reach; only the reading and the memory profile differ.
@@ -814,10 +814,10 @@ input exists that both checks could answer for.
 | Task or sprint `title` exceeds 255 characters | 6 | "Error: field exceeds maximum size: title exceeds maximum length of 255 characters" |
 | A required free-text value is empty, or empty once trimmed, on `task edit` or `sprint update`, and on `task create` or `sprint create` when the flag carries text | 6 | "Error: validation error: <field> cannot be empty" |
 | A required free-text flag is absent, or carries the literal empty string, on `task create` or `sprint create` | 2 | "Error: required parameter missing: --<flag>" |
-| A task requirement field exceeds 4096 characters | 6 | "Error: field exceeds maximum size: <field> exceeds maximum length of 4096 characters" |
+| A task requirement field exceeds 16384 characters | 6 | "Error: field exceeds maximum size: <field> exceeds maximum length of 16384 characters" |
 | Sprint `description` exceeds 2048 characters | 6 | "Error: field exceeds maximum size: description exceeds maximum length of 2048 characters" |
-| `completion_summary` exceeds 4096 characters | 6 | "Error: field exceeds maximum size: completion_summary exceeds maximum length of 4096 characters" |
-| Comment body exceeds 4096 chars | 6 | "Error: field exceeds maximum size: body exceeds maximum length of 4096 characters" |
+| `completion_summary` exceeds 16384 characters | 6 | "Error: field exceeds maximum size: completion_summary exceeds maximum length of 16384 characters" |
+| Comment body exceeds 16384 chars | 6 | "Error: field exceeds maximum size: body exceeds maximum length of 16384 characters" |
 | Free-text value is not valid UTF-8 | 6 | "Error: validation error: <field>: the value is not valid UTF-8" |
 | Free-text value carries a forbidden control character | 6 | "Error: validation error: <field>: control characters are not allowed" |
 | Comment body not supplied | 2 | "Error: required parameter missing: no comment body supplied" |
@@ -1310,9 +1310,9 @@ rmp task new -r <name> -t <title> -fr <fr> -tr <tr> -ac <ac>
 
 **Options:**
 - `-t, --title <text>` - Task title (required), maximum 255 characters
-- `-fr, --functional-requirements <text>` - Functional requirements (required), maximum 4096 characters
-- `-tr, --technical-requirements <text>` - Technical requirements (required), maximum 4096 characters
-- `-ac, --acceptance-criteria <text>` - Acceptance criteria (required), maximum 4096 characters
+- `-fr, --functional-requirements <text>` - Functional requirements (required), maximum 16384 characters
+- `-tr, --technical-requirements <text>` - Technical requirements (required), maximum 16384 characters
+- `-ac, --acceptance-criteria <text>` - Acceptance criteria (required), maximum 16384 characters
 - `-y, --type <type>` - Task type (default: `TASK`). See `MODELS.md` — Task Type for the canonical list of 10 valid values.
 - `-p, --priority <0-9>` - Priority (default: 0)
 - `--severity <0-9>` - Severity (default: 0)
@@ -1329,13 +1329,13 @@ Each required free-text field fails in three distinct ways, and the binary print
 | `title` | Exceeds 255 characters | 6 | "Error: field exceeds maximum size: title exceeds maximum length of 255 characters" |
 | `functional_requirements` | Flag absent, or carries the literal empty string | 2 | "Error: required parameter missing: --functional-requirements" |
 | `functional_requirements` | Empty once trimmed | 6 | "Error: validation error: functional_requirements cannot be empty" |
-| `functional_requirements` | Exceeds 4096 characters | 6 | "Error: field exceeds maximum size: functional_requirements exceeds maximum length of 4096 characters" |
+| `functional_requirements` | Exceeds 16384 characters | 6 | "Error: field exceeds maximum size: functional_requirements exceeds maximum length of 16384 characters" |
 | `technical_requirements` | Flag absent, or carries the literal empty string | 2 | "Error: required parameter missing: --technical-requirements" |
 | `technical_requirements` | Empty once trimmed | 6 | "Error: validation error: technical_requirements cannot be empty" |
-| `technical_requirements` | Exceeds 4096 characters | 6 | "Error: field exceeds maximum size: technical_requirements exceeds maximum length of 4096 characters" |
+| `technical_requirements` | Exceeds 16384 characters | 6 | "Error: field exceeds maximum size: technical_requirements exceeds maximum length of 16384 characters" |
 | `acceptance_criteria` | Flag absent, or carries the literal empty string | 2 | "Error: required parameter missing: --acceptance-criteria" |
 | `acceptance_criteria` | Empty once trimmed | 6 | "Error: validation error: acceptance_criteria cannot be empty" |
-| `acceptance_criteria` | Exceeds 4096 characters | 6 | "Error: field exceeds maximum size: acceptance_criteria exceeds maximum length of 4096 characters" |
+| `acceptance_criteria` | Exceeds 16384 characters | 6 | "Error: field exceeds maximum size: acceptance_criteria exceeds maximum length of 16384 characters" |
 | `type` | Not one of the 10 valid values | 6 | "Error: validation error: invalid task type: \"X\"" |
 | `priority` | Outside 0-9 | 6 | "Error: validation error: priority must be between 0 and 9, got N" |
 | `priority` | Not an integer | 2 | "Error: invalid input: invalid value for --priority: \"X\" is not an integer in 0-9" |
@@ -1549,7 +1549,7 @@ rmp task stat -r <name> <ids> COMPLETED -cc 2578d18 -s "Brief description of wha
 
 | Flag | Short | Type | Description |
 |------|-------|------|-------------|
-| `--summary` | `-s` | string | Optional completion summary. Only accepted when target state is `COMPLETED`. Maximum 4096 characters. |
+| `--summary` | `-s` | string | Optional completion summary. Only accepted when target state is `COMPLETED`. Maximum 16384 characters. |
 | `--commit-open` | `-co` | string | Git commit hash the task is started from. **Mandatory** when target state is `DOING`, and rejected for every other target state. 7 to 64 hexadecimal characters; stored lowercase. |
 | `--commit-close` | `-cc` | string | Git commit hash the task is concluded at. **Mandatory** when target state is `COMPLETED`, and rejected for every other target state. 7 to 64 hexadecimal characters; stored lowercase. |
 
@@ -1602,7 +1602,7 @@ All batch operations validate ALL IDs and status transitions before applying any
 | Target state is `BACKLOG` and a task is `COMPLETED` | 6 | **No changes made** | "Error: validation error: invalid status transition from COMPLETED to BACKLOG for task N: a completed task is reopened with 'rmp task reopen'" |
 | Target state is `SPRINT` | 6 | **No changes made** | "Error: validation error: status SPRINT cannot be set by 'task stat'; it is set by 'sprint add-tasks' and 'task reopen'" |
 | `--summary` used with non-COMPLETED state | 6 | **No changes made** | "Error: validation error: --summary is only valid when transitioning to COMPLETED" |
-| `--summary` exceeds 4096 characters | 6 | **No changes made** | "Error: field exceeds maximum size: completion_summary exceeds maximum length of 4096 characters" |
+| `--summary` exceeds 16384 characters | 6 | **No changes made** | "Error: field exceeds maximum size: completion_summary exceeds maximum length of 16384 characters" |
 | `--summary` value is not valid UTF-8 | 6 | **No changes made** | "Error: validation error: completion_summary: the value is not valid UTF-8" |
 | `--commit-open` used with non-DOING state | 6 | **No changes made** | "Error: --commit-open flag is only allowed when transitioning to DOING" |
 | `--commit-close` used with non-COMPLETED state | 6 | **No changes made** | "Error: --commit-close flag is only allowed when transitioning to COMPLETED" |
@@ -1754,9 +1754,9 @@ rmp task edit --roadmap <name> <id> [OPTIONS]
 
 **Options:**
 - `-t, --title <text>` - Maximum 255 characters
-- `-fr, --functional-requirements <text>` - Maximum 4096 characters
-- `-tr, --technical-requirements <text>` - Maximum 4096 characters
-- `-ac, --acceptance-criteria <text>` - Maximum 4096 characters
+- `-fr, --functional-requirements <text>` - Maximum 16384 characters
+- `-tr, --technical-requirements <text>` - Maximum 16384 characters
+- `-ac, --acceptance-criteria <text>` - Maximum 16384 characters
 - `-y, --type <type>` - Task type. See `MODELS.md` — Task Type for the canonical list of 10 valid values.
 - `-p, --priority <0-9>`
 - `--severity <0-9>`
@@ -1778,11 +1778,11 @@ is the kebab-case name listed under **Options** above.
 | `title` | Empty, or empty once trimmed | "Error: validation error: title cannot be empty" | 6 |
 | `title` | Exceeds 255 characters | "Error: field exceeds maximum size: title exceeds maximum length of 255 characters" | 6 |
 | `functional_requirements` | Empty, or empty once trimmed | "Error: validation error: functional_requirements cannot be empty" | 6 |
-| `functional_requirements` | Exceeds 4096 characters | "Error: field exceeds maximum size: functional_requirements exceeds maximum length of 4096 characters" | 6 |
+| `functional_requirements` | Exceeds 16384 characters | "Error: field exceeds maximum size: functional_requirements exceeds maximum length of 16384 characters" | 6 |
 | `technical_requirements` | Empty, or empty once trimmed | "Error: validation error: technical_requirements cannot be empty" | 6 |
-| `technical_requirements` | Exceeds 4096 characters | "Error: field exceeds maximum size: technical_requirements exceeds maximum length of 4096 characters" | 6 |
+| `technical_requirements` | Exceeds 16384 characters | "Error: field exceeds maximum size: technical_requirements exceeds maximum length of 16384 characters" | 6 |
 | `acceptance_criteria` | Empty, or empty once trimmed | "Error: validation error: acceptance_criteria cannot be empty" | 6 |
-| `acceptance_criteria` | Exceeds 4096 characters | "Error: field exceeds maximum size: acceptance_criteria exceeds maximum length of 4096 characters" | 6 |
+| `acceptance_criteria` | Exceeds 16384 characters | "Error: field exceeds maximum size: acceptance_criteria exceeds maximum length of 16384 characters" | 6 |
 | `priority` | Integer outside 0-9 | "Error: validation error: priority must be between 0 and 9, got N" | 6 |
 | `priority` | Not an integer | "Error: invalid input: invalid value for --priority: \"X\" is not an integer in 0-9" | 2 |
 | `severity` | Integer outside 0-9 | "Error: validation error: severity must be between 0 and 9, got N" | 6 |
@@ -2178,7 +2178,7 @@ rmp task comment-add -r <name> <task-id> --type FINDING < finding.txt
 **Options:**
 - `-r, --roadmap <name>` - REQUIRED. Target roadmap.
 - `-y, --type <TYPE>` - REQUIRED. Comment type. One of `FINDING`, `HYPOTHESIS`, `TEST`, `DECISION`, `PROGRESS`, `UPDATE`, `NOTE`. See `MODELS.md § Comment Type` for the canonical list and the meaning of each value.
-- `-b, --body <text>` - Comment text, maximum 4096 characters. When absent, the body is read from standard input under the bounded read (see `Comment Body Input Source and Precedence` above).
+- `-b, --body <text>` - Comment text, maximum 16384 characters. When absent, the body is read from standard input under the bounded read (see `Comment Body Input Source and Precedence` above).
 
 **Validation Rules:**
 
@@ -2188,7 +2188,7 @@ rmp task comment-add -r <name> <task-id> --type FINDING < finding.txt
 | `type` | Present | "Error: required parameter missing: --type" | 2 |
 | `type` | One of the seven task values | "Error: validation error: invalid comment type \"X\" for a task comment; valid types: FINDING, HYPOTHESIS, TEST, DECISION, PROGRESS, UPDATE, NOTE" | 6 |
 | `body` | Supplied via `--body` or stdin | "Error: required parameter missing: no comment body supplied" | 2 |
-| `body` | Max 4096 chars | "Error: field exceeds maximum size: body exceeds maximum length of 4096 characters" | 6 |
+| `body` | Max 16384 chars | "Error: field exceeds maximum size: body exceeds maximum length of 16384 characters" | 6 |
 | `body` | Valid UTF-8 | "Error: validation error: body: the value is not valid UTF-8" | 6 |
 | `body` | No forbidden control characters | "Error: validation error: body: control characters are not allowed" | 6 |
 
@@ -2282,7 +2282,7 @@ rmp task comment-edit -r <name> <comment-id> < revised.txt
 **Options:**
 - `-r, --roadmap <name>` - REQUIRED. Target roadmap.
 - `-y, --type <TYPE>` - New comment type. One of the seven task values.
-- `-b, --body <text>` - New comment text, maximum 4096 characters. When `--body` is absent and `--type` is also absent, the new body is read from standard input under the bounded read. When `--type` is present and `--body` is absent, the body is left unchanged: a terminal on standard input is not read, an empty standard input is accepted, and a standard input that carries data is refused with exit code 2 (see `Comment Body Input Source and Precedence` above, rule 7).
+- `-b, --body <text>` - New comment text, maximum 16384 characters. When `--body` is absent and `--type` is also absent, the new body is read from standard input under the bounded read. When `--type` is present and `--body` is absent, the body is left unchanged: a terminal on standard input is not read, an empty standard input is accepted, and a standard input that carries data is refused with exit code 2 (see `Comment Body Input Source and Precedence` above, rule 7).
 
 **Replacement semantics:** The edit replaces the stored body in place and stamps `updated_at` with the edit's timestamp, so the JSON output of a later listing shows that the comment was altered. The previous text is not retained anywhere and cannot be recovered. This is a deliberate trade-off: the audit log records that an edit happened, not what it replaced.
 
@@ -2295,7 +2295,7 @@ rmp task comment-edit -r <name> <comment-id> < revised.txt
 | stdin | With `--type` present and `--body` absent, standard input is a terminal or carries no data | "Error: invalid input: standard input carries data, but it is not read when --type is given; supply the new body with --body" | 2 |
 | `type` | One of the seven task values | "Error: validation error: invalid comment type \"X\" for a task comment; valid types: FINDING, HYPOTHESIS, TEST, DECISION, PROGRESS, UPDATE, NOTE" | 6 |
 | `body` | `--body` present but empty or whitespace only | "Error: required parameter missing: no comment body supplied" | 2 |
-| `body` | Max 4096 chars | "Error: field exceeds maximum size: body exceeds maximum length of 4096 characters" | 6 |
+| `body` | Max 16384 chars | "Error: field exceeds maximum size: body exceeds maximum length of 16384 characters" | 6 |
 | `body` | Valid UTF-8 | "Error: validation error: body: the value is not valid UTF-8" | 6 |
 | `body` | No forbidden control characters | "Error: validation error: body: control characters are not allowed" | 6 |
 
@@ -3502,7 +3502,7 @@ rmp sprint comment-add -r <name> <sprint-id> --type DECISION < decision.txt
 **Options:**
 - `-r, --roadmap <name>` - REQUIRED. Target roadmap.
 - `-y, --type <TYPE>` - REQUIRED. Comment type. One of `FINDING`, `DECISION`, `PROGRESS`, `UPDATE`. See `MODELS.md § Comment Type` for the canonical list and the meaning of each value.
-- `-b, --body <text>` - Comment text, maximum 4096 characters. When absent, the body is read from standard input under the bounded read (see `Comment Body Input Source and Precedence` above).
+- `-b, --body <text>` - Comment text, maximum 16384 characters. When absent, the body is read from standard input under the bounded read (see `Comment Body Input Source and Precedence` above).
 
 **Validation Rules:**
 
@@ -3512,7 +3512,7 @@ rmp sprint comment-add -r <name> <sprint-id> --type DECISION < decision.txt
 | `type` | Present | "Error: required parameter missing: --type" | 2 |
 | `type` | One of the four sprint values | "Error: validation error: invalid comment type \"X\" for a sprint comment; valid types: FINDING, DECISION, PROGRESS, UPDATE" | 6 |
 | `body` | Supplied via `--body` or stdin | "Error: required parameter missing: no comment body supplied" | 2 |
-| `body` | Max 4096 chars | "Error: field exceeds maximum size: body exceeds maximum length of 4096 characters" | 6 |
+| `body` | Max 16384 chars | "Error: field exceeds maximum size: body exceeds maximum length of 16384 characters" | 6 |
 | `body` | Valid UTF-8 | "Error: validation error: body: the value is not valid UTF-8" | 6 |
 | `body` | No forbidden control characters | "Error: validation error: body: control characters are not allowed" | 6 |
 
@@ -3595,7 +3595,7 @@ rmp sprint comment-edit -r <name> <comment-id> < revised.txt
 **Options:**
 - `-r, --roadmap <name>` - REQUIRED. Target roadmap.
 - `-y, --type <TYPE>` - New comment type. One of the four sprint values.
-- `-b, --body <text>` - New comment text, maximum 4096 characters. The standard-input rules are those of `task comment-edit`: standard input is the new body only when `--type` is also absent, and a type-only edit refuses a standard input that carries data (`Comment Body Input Source and Precedence` above, rule 7).
+- `-b, --body <text>` - New comment text, maximum 16384 characters. The standard-input rules are those of `task comment-edit`: standard input is the new body only when `--type` is also absent, and a type-only edit refuses a standard input that carries data (`Comment Body Input Source and Precedence` above, rule 7).
 
 **Replacement semantics:** identical to `task comment-edit`. The edit replaces the stored body in place and stamps `updated_at`; the previous text is not recoverable.
 
@@ -3608,7 +3608,7 @@ rmp sprint comment-edit -r <name> <comment-id> < revised.txt
 | stdin | With `--type` present and `--body` absent, standard input is a terminal or carries no data | "Error: invalid input: standard input carries data, but it is not read when --type is given; supply the new body with --body" | 2 |
 | `type` | One of the four sprint values | "Error: validation error: invalid comment type \"X\" for a sprint comment; valid types: FINDING, DECISION, PROGRESS, UPDATE" | 6 |
 | `body` | `--body` present but empty or whitespace only | "Error: required parameter missing: no comment body supplied" | 2 |
-| `body` | Max 4096 chars | "Error: field exceeds maximum size: body exceeds maximum length of 4096 characters" | 6 |
+| `body` | Max 16384 chars | "Error: field exceeds maximum size: body exceeds maximum length of 16384 characters" | 6 |
 | `body` | Valid UTF-8 | "Error: validation error: body: the value is not valid UTF-8" | 6 |
 | `body` | No forbidden control characters | "Error: validation error: body: control characters are not allowed" | 6 |
 

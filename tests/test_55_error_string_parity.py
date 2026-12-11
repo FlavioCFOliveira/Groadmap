@@ -2114,15 +2114,15 @@ class TestErrorStringParity:
         self.check("Error: validation error: functional_requirements cannot be empty", args, 6,
                     note="fr empty once trimmed")
 
-        # #8/#31: functional_requirements exceeds 4096 (generic <field> template
+        # #8/#31: functional_requirements exceeds 16384 (generic <field> template
         # and its concrete instance share this one invocation).
-        long_fr = "f" * 4097
+        long_fr = "f" * 16385
         args = ["task", "create", "-r", r, "-t", "Harden payment webhook signature verification",
                 "-fr", long_fr, "-tr", self.TR, "-ac", self.AC]
-        self.check("Error: field exceeds maximum size: <field> exceeds maximum length of 4096 characters",
+        self.check("Error: field exceeds maximum size: <field> exceeds maximum length of 16384 characters",
                     args, 6, subs={"<field>": "functional_requirements"}, note="fr too long (generic)")
         self.check(
-            "Error: field exceeds maximum size: functional_requirements exceeds maximum length of 4096 characters",
+            "Error: field exceeds maximum size: functional_requirements exceeds maximum length of 16384 characters",
             args, 6, note="fr too long (concrete)",
         )
 
@@ -2138,12 +2138,12 @@ class TestErrorStringParity:
         self.check("Error: validation error: technical_requirements cannot be empty", args, 6,
                     note="tr empty once trimmed")
 
-        # #34: technical_requirements exceeds 4096.
-        long_tr = "t" * 4097
+        # #34: technical_requirements exceeds 16384.
+        long_tr = "t" * 16385
         args = ["task", "create", "-r", r, "-t", "Harden payment webhook signature verification",
                 "-fr", self.FR, "-tr", long_tr, "-ac", self.AC]
         self.check(
-            "Error: field exceeds maximum size: technical_requirements exceeds maximum length of 4096 characters",
+            "Error: field exceeds maximum size: technical_requirements exceeds maximum length of 16384 characters",
             args, 6, note="tr too long",
         )
 
@@ -2159,12 +2159,12 @@ class TestErrorStringParity:
         self.check("Error: validation error: acceptance_criteria cannot be empty", args, 6,
                     note="ac empty once trimmed")
 
-        # #37: acceptance_criteria exceeds 4096.
-        long_ac = "c" * 4097
+        # #37: acceptance_criteria exceeds 16384.
+        long_ac = "c" * 16385
         args = ["task", "create", "-r", r, "-t", "Harden payment webhook signature verification",
                 "-fr", self.FR, "-tr", self.TR, "-ac", long_ac]
         self.check(
-            "Error: field exceeds maximum size: acceptance_criteria exceeds maximum length of 4096 characters",
+            "Error: field exceeds maximum size: acceptance_criteria exceeds maximum length of 16384 characters",
             args, 6, note="ac too long",
         )
 
@@ -2518,15 +2518,15 @@ class TestErrorStringParity:
             ["task", "stat", "-r", r, str(backlog_id), "COMPLETED", "--commit-close"], 2,
             note="task stat commit-close with no value",
         )
-        # #10: --summary exceeds 4096 characters. Reachable with the target
+        # #10: --summary exceeds 16384 characters. Reachable with the target
         # task still in BACKLOG: step 3 (summary length/encoding/control)
         # runs before step 5 (existence) and step 6 (transition legality),
         # so an otherwise-illegal BACKLOG -> COMPLETED jump with a valid
         # --commit-close still reaches the length check first.
         self.check(
-            "Error: field exceeds maximum size: completion_summary exceeds maximum length of 4096 characters",
+            "Error: field exceeds maximum size: completion_summary exceeds maximum length of 16384 characters",
             ["task", "stat", "-r", r, str(backlog_id), "COMPLETED", "--commit-close", COMMIT_CLOSE_HASH,
-             "--summary", "s" * 4097], 6, note="task stat summary too long",
+             "--summary", "s" * 16385], 6, note="task stat summary too long",
         )
 
     # ------------------------------------------------------------------
@@ -2941,10 +2941,10 @@ class TestErrorStringParity:
             ["task", "comment-add", "-r", r, str(task_id), "--type", "NOTE", "--body", ""],
             2, note="task comment-add empty body flag",
         )
-        # #11: comment body exceeds 4096 characters.
+        # #11: comment body exceeds 16384 characters.
         self.check(
-            "Error: field exceeds maximum size: body exceeds maximum length of 4096 characters",
-            ["task", "comment-add", "-r", r, str(task_id), "--type", "NOTE", "--body", "b" * 4097],
+            "Error: field exceeds maximum size: body exceeds maximum length of 16384 characters",
+            ["task", "comment-add", "-r", r, str(task_id), "--type", "NOTE", "--body", "b" * 16385],
             6, note="task comment-add body too long",
         )
         # #70: comment body is not valid UTF-8.

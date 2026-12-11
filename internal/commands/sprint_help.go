@@ -629,7 +629,7 @@ Valid comment types (for -y, --type on the comment-* subcommands):
   individual tasks. In this family -y, --type has no other meaning.
 
 Optional:
-  -b, --body <text>               Comment text, max 4096 characters. When this
+  -b, --body <text>               Comment text, max 16384 characters. When this
                                   flag is absent the body is read from standard
                                   input under a bounded read (a heredoc, a pipe
                                   or a file redirect); supplying neither the flag
@@ -733,7 +733,7 @@ Valid comment types (for -y, --type on the comment-* subcommands):
 
 Optional:
   -y, --type <TYPE>               New comment type; one of the values above
-  -b, --body <text>               New comment text, max 4096 characters. When
+  -b, --body <text>               New comment text, max 16384 characters. When
                                   --body is absent AND --type is absent, the
                                   new body is read from standard input,
                                   so 'comment-edit <comment-id> < revised.txt'

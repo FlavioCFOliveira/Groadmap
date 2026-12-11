@@ -322,7 +322,7 @@ func TestCommentClassificationSurvivesTheDatabaseSentinel(t *testing.T) {
 				})
 			},
 			wantSentinel: utils.ErrFieldTooLarge,
-			wantMessage:  "body exceeds maximum length of 4096 characters",
+			wantMessage:  "body exceeds maximum length of 16384 characters",
 		},
 		{
 			name: "an UPDATE that matches no row stays not-found (exit 4)",

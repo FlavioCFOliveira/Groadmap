@@ -144,8 +144,8 @@ func freshIndexSet(t *testing.T) []string {
 	if err := fresh.CreateSchema(); err != nil {
 		t.Fatalf("creating the fresh schema: %v", err)
 	}
-	if version, err := fresh.GetSchemaVersion(); err != nil || version != "1.17.0" {
-		t.Fatalf("a fresh database reports schema_version %q (%v), want 1.17.0", version, err)
+	if version, err := fresh.GetSchemaVersion(); err != nil || version != SchemaVersion {
+		t.Fatalf("a fresh database reports schema_version %q (%v), want %s", version, err, SchemaVersion)
 	}
 	return fullIndexSetOf(t, fresh)
 }
@@ -251,9 +251,9 @@ func TestMigrateV1_16_0_toV1_17_0_OnNextOpen(t *testing.T) {
 	}
 	defer database.Close() //nolint:errcheck // test cleanup
 
-	// Criterion 1.
-	if version, err := database.GetSchemaVersion(); err != nil || version != "1.17.0" {
-		t.Fatalf("schema_version after open = %q (%v), want 1.17.0", version, err)
+	// Criterion 1: the open passes through 1.17.0 and on to the current version.
+	if version, err := database.GetSchemaVersion(); err != nil || version != SchemaVersion {
+		t.Fatalf("schema_version after open = %q (%v), want %s", version, err, SchemaVersion)
 	}
 
 	// Criterion 2: the same indexes, columns, order and direction as a fresh database.
@@ -270,7 +270,7 @@ func TestMigrateV1_16_0_toV1_17_0_OnNextOpen(t *testing.T) {
 	// Criterion 4: every row unchanged, apart from the version the migration records;
 	// a read in created_at order returns the same rows in the same order.
 	rowsAfter := tableContents(t, database)
-	if strings.Replace(rowsBefore, "1.16.0", "1.17.0", 1) != rowsAfter {
+	if strings.Replace(rowsBefore, "1.16.0", SchemaVersion, 1) != rowsAfter {
 		t.Errorf("the migration changed rows other than schema_version.\nbefore:\n%s\nafter:\n%s", rowsBefore, rowsAfter)
 	}
 	if after := queryStrings(t, database, `SELECT id || ':' || created_at FROM sprints ORDER BY created_at, id`); !slices.Equal(after, sprintOrderBefore) {
@@ -311,8 +311,8 @@ func TestMigrateV1_16_0_toV1_17_0_FromEarlierVersions(t *testing.T) {
 
 	check := func(t *testing.T, database *DB) {
 		t.Helper()
-		if version, err := database.GetSchemaVersion(); err != nil || version != "1.17.0" {
-			t.Fatalf("schema_version after the migrations = %q (%v), want 1.17.0", version, err)
+		if version, err := database.GetSchemaVersion(); err != nil || version != SchemaVersion {
+			t.Fatalf("schema_version after the migrations = %q (%v), want %s", version, err, SchemaVersion)
 		}
 		if got := fullIndexSetOf(t, database); !slices.Equal(got, want) {
 			t.Errorf("the migrated database carries\n  %s\na fresh database carries\n  %s",
@@ -386,11 +386,16 @@ func TestMigrateV1_16_0_toV1_17_0_FailureRollsBack(t *testing.T) {
 	}
 }
 
-// TestMigrateV1_16_0_toV1_17_0_IsRegistered pins the registration: the newest
-// migration targets 1.17.0 and is this one.
+// TestMigrateV1_16_0_toV1_17_0_IsRegistered pins the registration: the
+// migration that targets 1.17.0 is this one.
 func TestMigrateV1_16_0_toV1_17_0_IsRegistered(t *testing.T) {
-	last := migrations[len(migrations)-1]
-	if last.Version != "1.17.0" || fmt.Sprintf("%p", last.Apply) != fmt.Sprintf("%p", migrateV1_16_0_toV1_17_0) {
-		t.Errorf("the newest migration is %s (%s), want 1.17.0 applied by migrateV1_16_0_toV1_17_0", last.Version, last.Name)
+	for _, m := range migrations {
+		if m.Version == "1.17.0" {
+			if fmt.Sprintf("%p", m.Apply) != fmt.Sprintf("%p", migrateV1_16_0_toV1_17_0) || m.RebuildsTables {
+				t.Errorf("the migration to 1.17.0 is %q, want migrateV1_16_0_toV1_17_0, which rebuilds no table", m.Name)
+			}
+			return
+		}
 	}
+	t.Error("no migration targets 1.17.0")
 }

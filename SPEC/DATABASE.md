@@ -35,6 +35,7 @@
 - [Opening a Roadmap Database File](#opening-a-roadmap-database-file)
 - [Migration Idempotency (ALTER TABLE ADD COLUMN)](#migration-idempotency-alter-table-add-column)
 - [Migration Idempotency (ALTER TABLE DROP COLUMN)](#migration-idempotency-alter-table-drop-column)
+- [Table Rebuild Procedure](#table-rebuild-procedure)
 - [Introducing a Uniqueness Constraint over Existing Rows](#introducing-a-uniqueness-constraint-over-existing-rows)
 - [Audit Result Limit](#audit-result-limit)
 - [See Also](#see-also)
@@ -171,16 +172,16 @@ CREATE TABLE IF NOT EXISTS tasks (
     title TEXT NOT NULL CHECK(length(title) <= 255),                    -- Task title/summary, max 255 chars
     status TEXT NOT NULL DEFAULT 'BACKLOG' CHECK(status IN ('BACKLOG', 'SPRINT', 'DOING', 'TESTING', 'COMPLETED')),
     type TEXT NOT NULL DEFAULT 'TASK' CHECK(type IN ('USER_STORY', 'TASK', 'BUG', 'SUB_TASK', 'EPIC', 'REFACTOR', 'CHORE', 'SPIKE', 'DESIGN_UX', 'IMPROVEMENT')),
-    functional_requirements TEXT NOT NULL CHECK(length(functional_requirements) <= 4096),    -- Why: functional requirements, max 4096 chars
-    technical_requirements TEXT NOT NULL CHECK(length(technical_requirements) <= 4096),   -- How: technical description, max 4096 chars
-    acceptance_criteria TEXT NOT NULL CHECK(length(acceptance_criteria) <= 4096),      -- How to verify: completion criteria, max 4096 chars
+    functional_requirements TEXT NOT NULL CHECK(length(functional_requirements) <= 16384),    -- Why: functional requirements, max 16384 chars
+    technical_requirements TEXT NOT NULL CHECK(length(technical_requirements) <= 16384),   -- How: technical description, max 16384 chars
+    acceptance_criteria TEXT NOT NULL CHECK(length(acceptance_criteria) <= 16384),      -- How to verify: completion criteria, max 16384 chars
     created_at TEXT NOT NULL,               -- ISO 8601 UTC, set on task creation
 
     -- Group 2: Nullable tracking fields - lifecycle timestamps
     started_at TEXT,                        -- ISO 8601 UTC, set when task moves to DOING
     tested_at TEXT,                         -- ISO 8601 UTC, set when task moves to TESTING
     closed_at TEXT,                         -- ISO 8601 UTC, set when task moves to COMPLETED
-    completion_summary TEXT CHECK(completion_summary IS NULL OR length(completion_summary) <= 4096),  -- Optional summary of work done, set only on TESTING → COMPLETED
+    completion_summary TEXT CHECK(completion_summary IS NULL OR length(completion_summary) <= 16384),  -- Optional summary of work done, set only on TESTING → COMPLETED
     -- Git commit hashes bracketing the work. Stored lowercase; the CHECK rejects any other case
     -- because GLOB is case-sensitive in SQLite, so it backs the application's lowercase normalisation.
     commit_open TEXT CHECK(commit_open IS NULL OR (length(commit_open) BETWEEN 7 AND 64 AND commit_open NOT GLOB '*[^0-9a-f]*')),    -- Commit the task was started from, set on every transition into DOING
@@ -940,7 +941,7 @@ CREATE TABLE IF NOT EXISTS task_comments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id INTEGER NOT NULL,               -- Owning task
     type TEXT NOT NULL CHECK(type IN ('FINDING', 'HYPOTHESIS', 'TEST', 'DECISION', 'PROGRESS', 'UPDATE', 'NOTE')),
-    body TEXT NOT NULL CHECK(length(body) <= 4096),  -- Comment text, max 4096 chars
+    body TEXT NOT NULL CHECK(length(body) <= 16384),  -- Comment text, max 16384 chars
     created_at TEXT NOT NULL,               -- ISO 8601 UTC, set when the comment is created
     updated_at TEXT,                        -- ISO 8601 UTC, NULL until the comment is edited
     FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
@@ -954,7 +955,7 @@ CREATE INDEX IF NOT EXISTS idx_task_comments_task_created ON task_comments(task_
 **Fields:**
 - `task_id`: The owning task. Deleting the task deletes its comments (`ON DELETE CASCADE`).
 - `type`: The comment classification. The `CHECK` enumerates exactly the seven values a task comment accepts; the Go-level enum is defined in `MODELS.md § Comment Type`.
-- `body`: The comment text, maximum 4096 characters, subject to the Free-Text Control-Character Constraint defined in `MODELS.md § Task`.
+- `body`: The comment text, maximum 16384 characters, subject to the Free-Text Control-Character Constraint defined in `MODELS.md § Task`.
 - `created_at`: Creation timestamp, never modified afterwards.
 - `updated_at`: Last edit timestamp. `NULL` while the comment has never been edited; set on every edit, so a reader can tell that the stored text is no longer the text originally written.
 
@@ -971,7 +972,7 @@ CREATE TABLE IF NOT EXISTS sprint_comments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sprint_id INTEGER NOT NULL,             -- Owning sprint
     type TEXT NOT NULL CHECK(type IN ('FINDING', 'DECISION', 'PROGRESS', 'UPDATE')),
-    body TEXT NOT NULL CHECK(length(body) <= 4096),  -- Comment text, max 4096 chars
+    body TEXT NOT NULL CHECK(length(body) <= 16384),  -- Comment text, max 16384 chars
     created_at TEXT NOT NULL,               -- ISO 8601 UTC, set when the comment is created
     updated_at TEXT,                        -- ISO 8601 UTC, NULL until the comment is edited
     FOREIGN KEY (sprint_id) REFERENCES sprints(id) ON DELETE CASCADE
@@ -2408,14 +2409,14 @@ the same transaction as the change itself.
 | title | TEXT | NOT NULL, CHECK length <= 255 chars, task title/summary | Content |
 | status | TEXT | NOT NULL, DEFAULT 'BACKLOG', CHECK enum values | Content |
 | type | TEXT | NOT NULL, DEFAULT 'TASK', CHECK enum values | Content |
-| functional_requirements | TEXT | NOT NULL, CHECK length <= 4096 chars, answers "Why?" | Content |
-| technical_requirements | TEXT | NOT NULL, CHECK length <= 4096 chars, answers "How?" | Content |
-| acceptance_criteria | TEXT | NOT NULL, CHECK length <= 4096 chars, answers "How to verify?" | Content |
+| functional_requirements | TEXT | NOT NULL, CHECK length <= 16384 chars, answers "Why?" | Content |
+| technical_requirements | TEXT | NOT NULL, CHECK length <= 16384 chars, answers "How?" | Content |
+| acceptance_criteria | TEXT | NOT NULL, CHECK length <= 16384 chars, answers "How to verify?" | Content |
 | created_at | TEXT | NOT NULL, ISO 8601 format | Content |
 | started_at | TEXT | NULLABLE, ISO 8601 format | Tracking |
 | tested_at | TEXT | NULLABLE, ISO 8601 format | Tracking |
 | closed_at | TEXT | NULLABLE, ISO 8601 format | Tracking |
-| completion_summary | TEXT | NULLABLE, CHECK length <= 4096 chars | Tracking |
+| completion_summary | TEXT | NULLABLE, CHECK length <= 16384 chars | Tracking |
 | commit_open | TEXT | NULLABLE, CHECK 7-64 lowercase hexadecimal characters | Tracking |
 | commit_close | TEXT | NULLABLE, CHECK 7-64 lowercase hexadecimal characters | Tracking |
 | parent_task_id | INTEGER | NULLABLE, REFERENCES tasks(id) | Tracking |
@@ -2558,7 +2559,7 @@ the one place in this file that states it.
 | id | INTEGER | PK, AUTOINCREMENT; unique within `task_comments` only |
 | task_id | INTEGER | NOT NULL, FK → tasks.id, ON DELETE CASCADE |
 | type | TEXT | NOT NULL, CHECK enum values: FINDING, HYPOTHESIS, TEST, DECISION, PROGRESS, UPDATE, NOTE |
-| body | TEXT | NOT NULL, CHECK length <= 4096 chars, non-empty (application) |
+| body | TEXT | NOT NULL, CHECK length <= 16384 chars, non-empty (application) |
 | created_at | TEXT | NOT NULL, ISO 8601 format |
 | updated_at | TEXT | NULLABLE, ISO 8601 format; NULL until the comment is first edited |
 
@@ -2571,7 +2572,7 @@ the one place in this file that states it.
 | id | INTEGER | PK, AUTOINCREMENT; unique within `sprint_comments` only |
 | sprint_id | INTEGER | NOT NULL, FK → sprints.id, ON DELETE CASCADE |
 | type | TEXT | NOT NULL, CHECK enum values: FINDING, DECISION, PROGRESS, UPDATE |
-| body | TEXT | NOT NULL, CHECK length <= 4096 chars, non-empty (application) |
+| body | TEXT | NOT NULL, CHECK length <= 16384 chars, non-empty (application) |
 | created_at | TEXT | NOT NULL, ISO 8601 format |
 | updated_at | TEXT | NULLABLE, ISO 8601 format; NULL until the comment is first edited |
 
@@ -2754,16 +2755,16 @@ The following length constraints are enforced at the database level using CHECK 
 | Field | Maximum Length | Constraint |
 |-------|----------------|------------|
 | `tasks.title` | 255 characters | `CHECK(length(title) <= 255)` |
-| `tasks.functional_requirements` | 4096 characters | `CHECK(length(functional_requirements) <= 4096)` |
-| `tasks.technical_requirements` | 4096 characters | `CHECK(length(technical_requirements) <= 4096)` |
-| `tasks.acceptance_criteria` | 4096 characters | `CHECK(length(acceptance_criteria) <= 4096)` |
-| `tasks.completion_summary` | 4096 characters | `CHECK(completion_summary IS NULL OR length(completion_summary) <= 4096)` |
+| `tasks.functional_requirements` | 16384 characters | `CHECK(length(functional_requirements) <= 16384)` |
+| `tasks.technical_requirements` | 16384 characters | `CHECK(length(technical_requirements) <= 16384)` |
+| `tasks.acceptance_criteria` | 16384 characters | `CHECK(length(acceptance_criteria) <= 16384)` |
+| `tasks.completion_summary` | 16384 characters | `CHECK(completion_summary IS NULL OR length(completion_summary) <= 16384)` |
 | `tasks.commit_open` | 64 characters (minimum 7) | `CHECK(commit_open IS NULL OR (length(commit_open) BETWEEN 7 AND 64 AND commit_open NOT GLOB '*[^0-9a-f]*'))` |
 | `tasks.commit_close` | 64 characters (minimum 7) | `CHECK(commit_close IS NULL OR (length(commit_close) BETWEEN 7 AND 64 AND commit_close NOT GLOB '*[^0-9a-f]*'))` |
 | `audit.commit_hash` | 64 characters (minimum 7) | `CHECK(commit_hash IS NULL OR (length(commit_hash) BETWEEN 7 AND 64 AND commit_hash NOT GLOB '*[^0-9a-f]*'))` |
 | `sprints.title` | 255 characters | `CHECK(length(title) <= 255)` |
-| `task_comments.body` | 4096 characters | `CHECK(length(body) <= 4096)` |
-| `sprint_comments.body` | 4096 characters | `CHECK(length(body) <= 4096)` |
+| `task_comments.body` | 16384 characters | `CHECK(length(body) <= 16384)` |
+| `sprint_comments.body` | 16384 characters | `CHECK(length(body) <= 16384)` |
 
 **Application-Level Validation Only:**
 
@@ -2960,17 +2961,11 @@ on. It is not re-validated against the rows already stored, and it does not need
 be: every existing row receives NULL in the new column, and every constraint this
 specification attaches to an added column accepts NULL.
 
-**No migration in this specification rebuilds a table.** Widening or adding a
-constraint on a column that already exists is not something `ALTER TABLE` can do in
-SQLite; it requires creating a replacement table, copying every row into it, dropping
-the original, and renaming. No migration specified here needs that, because every
-constraint change this schema has made so far has been attached to a column being
-added at the same time. `ALTER TABLE ... ADD COLUMN` and the guarded
-`ALTER TABLE ... DROP COLUMN` below are therefore the only two schema-altering
-statements the migration set uses, and both are single statements with a
-column-existence guard. A future change that must alter an existing column's
-constraint would need the rebuild procedure, and it would have to be specified here
-before it is written.
+**Changing the constraint of an existing column is a table rebuild.** `ALTER TABLE`
+cannot widen, narrow, or add a constraint on a column that already exists. A
+constraint attached to a column added at the same time travels with the
+`ADD COLUMN`, as above. Any other constraint change rebuilds the table, as
+`Table Rebuild Procedure` below specifies.
 
 ---
 
@@ -3029,6 +3024,144 @@ it.
 
 ---
 
+## Table Rebuild Procedure
+
+SQLite has no statement that changes the constraint of an existing column:
+`ALTER TABLE` renames a table, renames a column, adds a column, or drops a column,
+and does nothing else (<https://www.sqlite.org/lang_altertable.html>). A migration
+that changes an existing column's `CHECK` constraint therefore rebuilds the table:
+it creates a replacement table with the new definition, copies every row into it,
+drops the original, and renames the replacement. This section specifies how. It
+follows the twelve-step procedure of the SQLite documentation, section "Making
+Other Kinds Of Table Schema Changes", and it binds every migration that rebuilds a
+table. The one such migration is `VERSION.md § Migration 1.17.0 → 1.18.0`.
+
+### Why Foreign-Key Enforcement Is Switched Off
+
+With enforcement on, `DROP TABLE` first performs an implicit `DELETE FROM` on the
+table, and that delete fires every `ON DELETE CASCADE` that references it. Dropping
+`tasks` with enforcement on would delete every row of `sprint_tasks`,
+`task_dependencies` and `task_comments`: the rows the migration exists to preserve.
+Enforcement must therefore be off while the original table is dropped.
+
+`PRAGMA foreign_keys` cannot change enforcement inside a transaction: "foreign key
+constraint enforcement may only be enabled or disabled when there is no pending
+BEGIN or SAVEPOINT" (<https://www.sqlite.org/pragma.html#pragma_foreign_keys>).
+Inside a transaction the PRAGMA does nothing and reports no error. The switch
+therefore happens before the transaction begins and is undone after it ends. The
+setting is connection-scoped, so the migration holds one dedicated connection for
+its whole duration, and the switch, the transaction, and the restoration all happen
+on that connection. This is the one exception to the rule that every connection
+enforces foreign keys; `IMPLEMENTATION.md § Where Each PRAGMA Is Applied` states its
+bounds.
+
+### The Rebuild Sequence
+
+A migration that rebuilds a table MUST perform these steps, in this order:
+
+1. **Take one dedicated connection** from the pool and hold it until step 12 ends.
+   Every step below runs on it, and no statement of the migration runs on another
+   connection.
+2. **Switch enforcement off** with `PRAGMA foreign_keys = OFF`, outside any
+   transaction, and read `PRAGMA foreign_keys` back. When the read does not return
+   `0`, the migration stops, changes nothing, and fails: a switch that silently did
+   nothing would let step 7 destroy data.
+3. **Begin the transaction.** It is the migration's one transaction
+   (`VERSION.md § Migration Chain Guarantee`), begun in the lock mode of
+   `IMPLEMENTATION.md § Transaction Lock Mode`.
+4. **Create the replacement table** `<table>_new`. Its definition — column names,
+   column order, types, `NOT NULL`, `DEFAULT`, `CHECK`,
+   `PRIMARY KEY AUTOINCREMENT`, and foreign keys — is the table's definition in
+   `DDL - Table Creation` at the migration's target version. A foreign key that
+   references the table being rebuilt names the table's final name, as in
+   `REFERENCES tasks(id)`, never `<table>_new`: the rename in step 8 leaves such a
+   clause as written, so it resolves to the rebuilt table.
+5. **Copy every row** with
+   `INSERT INTO <table>_new (<columns>) SELECT <columns> FROM <table>`, naming every
+   column on both sides, `id` included. Each row keeps its id, and the copy does not
+   depend on the physical column order of a migrated table, which can differ from a
+   fresh one (`VERSION.md § Migration 1.11.0 to 1.12.0`). The new `CHECK`
+   constraints are evaluated on every copied row, and a row that violates one fails
+   the migration. A value rewrite, when a migration needs one, happens inside this
+   `SELECT`, never as an `UPDATE` of the original table, whose constraints would
+   reject the new value.
+6. **Carry the `AUTOINCREMENT` counter over.** Copying explicit ids leaves
+   `sqlite_sequence` holding, for `<table>_new`, the largest id copied. That value
+   is lower than the original's counter whenever the rows with the highest ids were
+   deleted, and a rebuilt table that kept it would hand those ids out again. The
+   original's counter is therefore copied exactly, before the original is dropped:
+
+   ```sql
+   DELETE FROM sqlite_sequence WHERE name = '<table>_new';
+   INSERT INTO sqlite_sequence (name, seq)
+   SELECT '<table>_new', seq FROM sqlite_sequence WHERE name = '<table>';
+   ```
+
+   A table that has no `sqlite_sequence` row before the migration, because it never
+   received a row, has none after it.
+7. **Drop the original** with `DROP TABLE <table>`. Its indexes and its
+   `sqlite_sequence` row are removed with it.
+8. **Rename the replacement** with `ALTER TABLE <table>_new RENAME TO <table>`.
+   SQLite renames the table's `sqlite_sequence` row with it.
+9. **Recreate the indexes** of the table: exactly the `CREATE INDEX` statements of
+   its block in `DDL - Table Creation` at the target version. The schema has no
+   triggers (`Business Rules Are Enforced by Application Code`) and no views, so
+   there are none to recreate.
+10. **Check referential integrity** with `PRAGMA foreign_key_check`, over the whole
+    database. When it returns any row, the transaction is rolled back and the
+    migration fails. The check runs before `COMMIT` because, with enforcement off,
+    nothing else verified the references, and only before `COMMIT` can a violation
+    still be undone. No SQLite driver diagnostic exists for this failure, so `rmp`
+    composes the `<detail>` of the failure line (`The failure surface` below) from
+    the rows the PRAGMA returned, read in full before the rollback:
+
+    `foreign key check found <n> violation(s); first: table <child-table> rowid <rowid> references <parent-table>`
+
+    `<n>` is the number of rows the PRAGMA returned, in decimal. `<child-table>`,
+    `<rowid>`, and `<parent-table>` are the `table`, `rowid`, and `parent` columns
+    of the first row it returned, in the order it returned them. The text
+    `violation(s)` is literal and does not vary with `<n>`. The detail is
+    deterministic: the same database yields the same line on every run.
+11. **Commit**, with the update of `_metadata.schema_version` in the same
+    transaction.
+12. **Restore enforcement** with `PRAGMA foreign_keys = ON`, and read
+    `PRAGMA foreign_keys` back. This step runs on every path that issued step 2:
+    after a commit, after a rollback, and after a failure at any step, step 2's
+    read-back included, and always before the connection is released. When the
+    restoration fails or the read does not return `1`, the connection is closed and
+    discarded, never returned to the pool, so no connection with enforcement off
+    ever runs another statement.
+
+Steps 4 to 9 are repeated for each table the migration rebuilds, all inside the one
+transaction; steps 10 to 12 run once.
+
+### What the Rebuild Preserves
+
+- Every row, with every value it held and its id.
+- The table's `AUTOINCREMENT` counter, exactly.
+- The column names, order, types, defaults, and constraints of the target
+  definition. A migrated table ends with the column order of a fresh one.
+- The index set a fresh database has for the table.
+- Every foreign key: those the table declares, and those of the tables that
+  reference it. The referencing tables are not touched, and their clauses name the
+  table by the name it keeps.
+
+### When the Rebuild Fails
+
+A failure at any step from 3 to 11 rolls the transaction back. The original table,
+its rows, its indexes, and its counter are as they were, `_metadata.schema_version`
+keeps its previous value, and step 12 still runs. The failure is reported through
+the ordinary migration path, with the exit code, stdout, and stderr line that
+`The failure surface` below states.
+
+Re-applying the procedure to a table that already has the target definition is a
+no-op in effect: it produces the same rows, ids, counter, definition, and indexes.
+No statement of the procedure needs an `IF EXISTS` or `IF NOT EXISTS` guard,
+because the one transaction leaves no partial state, such as a leftover
+`<table>_new`, behind.
+
+---
+
 ## Introducing a Uniqueness Constraint over Existing Rows
 
 A migration that adds a `UNIQUE` index to a table that already holds rows differs
@@ -3041,7 +3174,7 @@ constraint as well as to the one over `(sprint_id, position)`.
 **No table rebuild is required.** Every uniqueness constraint in this schema is a
 `CREATE UNIQUE INDEX` statement, never a table-level `UNIQUE` clause, so adding one
 never triggers the rebuild procedure described in
-`Migration Idempotency (ALTER TABLE ADD COLUMN)` above. `idx_one_open_sprint`,
+`Table Rebuild Procedure` above. `idx_one_open_sprint`,
 `idx_sprints_order` and `idx_sprint_tasks_order` are all declared this way.
 
 ### The required sequence

@@ -25,7 +25,7 @@ composed, the process boundary, and the exit code):
     accepts, every value it refuses, and the refusal naming that family's own
     valid set. Including the two cross-enum confusions, since -y, --type
     carries an unrelated TaskType elsewhere in the task family.
-  - Body validation at its boundaries: empty, whitespace only, exactly 4096
+  - Body validation at its boundaries: empty, whitespace only, exactly 16384
     characters, one character over, 70000 bytes arriving on standard input,
     and the forbidden control characters — among them VT and FF, which
     strings.TrimSpace also strips, so they are only caught when the rule is
@@ -965,35 +965,35 @@ class TestTaskAndSprintComments:
         print("✓ an empty or whitespace-only body is a missing parameter")
 
     def test_body_at_the_character_limit_is_accepted_and_one_over_is_refused(self):
-        """4096 CHARACTERS, not bytes: a multi-byte body proves the unit.
+        """16384 CHARACTERS, not bytes: a multi-byte body proves the unit.
 
-        A CJK body of 4096 characters is 12288 bytes. It must be accepted, and
-        4097 characters must be refused, which is only true if this layer and
+        A CJK body of 16384 characters is 49152 bytes. It must be accepted, and
+        16385 characters must be refused, which is only true if this layer and
         SQLite's length() agree that the unit is characters
         (SPEC/MODELS.md MaxCommentBody).
         """
-        at_limit = "決" * 4096
+        at_limit = "決" * 16384
         self.run([
             "task", "comment-add", "-r", ROADMAP, str(self.task),
             "--type", "FINDING", "--body", at_limit,
         ])
         stored = self.task_comments()[0]["body"]
-        assert len(stored) == 4096, len(stored)
+        assert len(stored) == 16384, len(stored)
         assert stored == at_limit
-        assert len(at_limit.encode("utf-8")) == 12288, "the fixture must be multi-byte"
+        assert len(at_limit.encode("utf-8")) == 49152, "the fixture must be multi-byte"
 
         self.assert_failure(
             ["task", "comment-add", "-r", ROADMAP, str(self.task),
-             "--type", "FINDING", "--body", "決" * 4097],
-            EXIT_VALIDATION, "body exceeds maximum length of 4096 characters",
+             "--type", "FINDING", "--body", "決" * 16385],
+            EXIT_VALIDATION, "body exceeds maximum length of 16384 characters",
         )
         assert len(self.task_comments()) == 1, "the oversized body must not be stored"
-        print("✓ the 4096-character limit is counted in characters, not bytes")
+        print("✓ the 16384-character limit is counted in characters, not bytes")
 
     def test_oversized_stdin_body_is_refused_and_never_truncated(self):
         """A 70000-byte body on standard input is refused, never truncated.
 
-        The refusal is the point: a reader that silently kept the first 4096
+        The refusal is the point: a reader that silently kept the first 16384
         characters would store a comment the author never wrote. The read itself
         is bounded (see the test below), so the verdict comes from a retained
         prefix that is already over the cap rather than from draining the stream.
@@ -1004,7 +1004,7 @@ class TestTaskAndSprintComments:
         assert len(oversized) > 70000, len(oversized)
         self.assert_failure(
             ["task", "comment-add", "-r", ROADMAP, str(self.task), "--type", "TEST"],
-            EXIT_VALIDATION, "body exceeds maximum length of 4096 characters",
+            EXIT_VALIDATION, "body exceeds maximum length of 16384 characters",
             stdin_text=oversized,
         )
         assert self.task_comments() == []
@@ -1019,7 +1019,7 @@ class TestTaskAndSprintComments:
         produced 1.27 GB, all for a body that was always going to be refused —
         so any pipeline feeding rmp from an untrusted source could drive the
         machine into swap through a command whose largest acceptable input is
-        about 16 KiB.
+        64 KiB (16384 four-byte characters).
 
         The writer here keeps sending until the pipe breaks and reports how much
         it managed to send. The bound asserted is deliberately generous (a pipe
@@ -1066,7 +1066,7 @@ class TestTaskAndSprintComments:
         assert proc.returncode == EXIT_VALIDATION, (
             f"an oversized body must be refused with exit {EXIT_VALIDATION}; "
             f"got {proc.returncode}, stderr={stderr!r}")
-        assert b"body exceeds maximum length of 4096 characters" in stderr, stderr
+        assert b"body exceeds maximum length of 16384 characters" in stderr, stderr
         assert sent < 8 * 1024 * 1024, (
             f"the reader consumed at least {sent} bytes of the {offered} offered: "
             f"the standard-input body read is no longer bounded")
@@ -1162,7 +1162,7 @@ class TestTaskAndSprintComments:
     ]
 
     UTF8_REFUSAL = "Error: validation error: body: the value is not valid UTF-8"
-    LENGTH_REFUSAL = "Error: field exceeds maximum size: body exceeds maximum length of 4096 characters"
+    LENGTH_REFUSAL = "Error: field exceeds maximum size: body exceeds maximum length of 16384 characters"
 
     def run_bytes(self, args, stdin_bytes=None):
         """Run rmp with argv entries and/or stdin that need not be valid UTF-8.
@@ -1303,7 +1303,7 @@ class TestTaskAndSprintComments:
         (SPEC/MODELS.md, "Order").
         """
         for label, bad in self.MALFORMED_UTF8:
-            oversized = b"abc" + bad + b"x" * 4096
+            oversized = b"abc" + bad + b"x" * 16384
             self.assert_bytes_failure(
                 ["task", "comment-add", "-r", ROADMAP, str(self.task), "--type", "FINDING"],
                 self.LENGTH_REFUSAL, f"stdin, oversized and malformed / {label}",
@@ -2108,8 +2108,8 @@ class TestTaskAndSprintComments:
         )
         self.assert_failure(
             ["task", "comment-add", "-r", ROADMAP, str(self.task),
-             "--type", "NOTE", "--body", "決" * 4097],
-            EXIT_VALIDATION, "body exceeds maximum length of 4096 characters",
+             "--type", "NOTE", "--body", "決" * 16385],
+            EXIT_VALIDATION, "body exceeds maximum length of 16384 characters",
         )
         self.assert_failure(
             ["task", "comment-edit", "-r", ROADMAP, "99999", "--type", "NOTE"],
@@ -2394,7 +2394,7 @@ class TestTaskAndSprintComments:
                 assert body.get("stdin_fallback") is True, (
                     f"{family} {name} --body does not publish stdin_fallback: {body}"
                 )
-                assert body.get("max_length") == 4096, body
+                assert body.get("max_length") == 16384, body
         print("✓ --ai-help publishes the --body standard-input fallback")
 
     def test_errors_go_to_stderr_and_never_to_stdout(self):

@@ -224,8 +224,8 @@ func TestMigrateV1_15_0_toV1_16_0_RepairsBothHalvesOnNextOpen(t *testing.T) {
 	defer database.Close() //nolint:errcheck // test cleanup
 
 	// Criterion 8: the migration set runs through 1.16.0 and on to the current version.
-	if version, err := database.GetSchemaVersion(); err != nil || version != "1.17.0" {
-		t.Fatalf("schema_version after open = %q (%v), want 1.17.0", version, err)
+	if version, err := database.GetSchemaVersion(); err != nil || version != "1.18.0" {
+		t.Fatalf("schema_version after open = %q (%v), want 1.18.0", version, err)
 	}
 
 	// Criterion 1: neither half is broken any more.

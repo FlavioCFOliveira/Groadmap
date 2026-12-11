@@ -192,7 +192,7 @@ var sprintCommentStmts = commentStatements{
 // InsertTaskTx); updated_at starts NULL and is written only by a later edit. The
 // body is stored in its canonical form: NormalizeCommentBody trims it, which is
 // the form SPEC/COMMANDS.md validates and SPEC/DATABASE.md stores, so the value
-// measured against the 4096-character cap and the value written are the same one.
+// measured against the 16384-character cap and the value written are the same one.
 //
 // The rules the database enforces (the type CHECK, the body cap, the parent
 // foreign key) are reported here as the project's error sentinels; see writeError.
@@ -349,7 +349,7 @@ func (st *commentStatements) requireAffectedRow(result sql.Result, id int) error
 //     layer checks the parent first, so reaching this means the parent was deleted
 //     in the window between that check and the write.
 //   - 275 CHECK: either the type is outside the set this entity accepts or the
-//     body exceeds 4096 characters. Which one it was is decided by re-running the
+//     body exceeds 16384 characters. Which one it was is decided by re-running the
 //     domain rules over the values the statement carried, so the message is the one
 //     SPEC/COMMANDS.md pins and no rule is restated here.
 //   - 1299 NOT NULL: a required column arrived NULL. Unreachable through this

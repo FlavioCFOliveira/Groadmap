@@ -241,10 +241,10 @@ func GetValidTransitions(status TaskStatus) []TaskStatus {
 // Task field size limits
 const (
 	MaxTaskTitle                  = 255
-	MaxTaskFunctionalRequirements = 4096
-	MaxTaskTechnicalRequirements  = 4096
-	MaxTaskAcceptanceCriteria     = 4096
-	MaxTaskCompletionSummary      = 4096
+	MaxTaskFunctionalRequirements = 16384
+	MaxTaskTechnicalRequirements  = 16384
+	MaxTaskAcceptanceCriteria     = 16384
+	MaxTaskCompletionSummary      = 16384
 )
 
 // Commit hash length bounds, in characters (SPEC/MODELS.md § Task, Commit Hash

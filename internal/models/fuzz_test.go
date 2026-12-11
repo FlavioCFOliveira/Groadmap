@@ -44,7 +44,7 @@ func fuzzExpectedBodyVerdict(raw string) bodyVerdict {
 	switch {
 	case utf8.RuneCountInString(trimmed) > MaxCommentBody:
 		return bodyVerdict{supplied: true,
-			errMsg: "field exceeds maximum size: body exceeds maximum length of 4096 characters"}
+			errMsg: "field exceeds maximum size: body exceeds maximum length of 16384 characters"}
 	case !utf8.ValidString(raw):
 		return bodyVerdict{supplied: true, errMsg: "validation error: body: the value is not valid UTF-8"}
 	case strings.ContainsFunc(raw, fuzzForbiddenCodePoint):
@@ -65,9 +65,9 @@ func fuzzExpectedBodyVerdict(raw string) bodyVerdict {
 // Fields)):
 //
 //  1. The flag path reaches the verdict fuzzExpectedBodyVerdict states: over the
-//     4096-character cap, not valid UTF-8, a forbidden control character, absent,
+//     16384-character cap, not valid UTF-8, a forbidden control character, absent,
 //     or accepted — in that order, with the published message.
-//  2. An accepted body is stored as its trimmed form: valid UTF-8, 1 to 4096
+//  2. An accepted body is stored as its trimmed form: valid UTF-8, 1 to 16384
 //     characters, and free of forbidden code points.
 //  3. Every refusal of a supplied body carries an exit-code-6 class, and an empty
 //     body the domain is handed directly is ErrValidation too.
@@ -114,7 +114,7 @@ func FuzzCommentBody(f *testing.F) {
 	})
 }
 
-// truncateForReport shortens a body for a failure message; a 4097-character body
+// truncateForReport shortens a body for a failure message; a 16385-character body
 // quoted in full buries the verdict it was quoted to explain.
 func truncateForReport(s string) string {
 	const keep = 120

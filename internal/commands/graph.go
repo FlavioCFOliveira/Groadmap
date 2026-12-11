@@ -95,7 +95,7 @@ type graphOKResult struct {
 // "query exceeds maximum length of 1048576 bytes", whichever of the two sources
 // carried it.
 //
-// BYTES, not characters, and the difference from the comment body's 4096-CHARACTER
+// BYTES, not characters, and the difference from the comment body's 16384-CHARACTER
 // cap is deliberate. A comment body is stored text whose length the author reads
 // back, so it is counted in the units it was written in. A query is an
 // instruction that is executed and discarded, never stored, and the harm this

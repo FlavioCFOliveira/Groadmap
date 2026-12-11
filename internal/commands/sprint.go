@@ -115,7 +115,7 @@ Options (comment-add / comment-list / comment-edit):
                                            above). REQUIRED on comment-add, optional
                                            filter on comment-list, optional new value
                                            on comment-edit.
-  -b, --body <text>                        Comment text (max 4096 chars). On comment-add
+  -b, --body <text>                        Comment text (max 16384 chars). On comment-add
                                            and comment-edit the body may instead arrive
                                            on standard input, under a bounded read, when
                                            absent — on comment-edit only if --type is

@@ -275,9 +275,9 @@ class TestSecurityAudit:
         code, _, _ = self._run(["task", "create", "-r", rm, "-t", "A" * 256,
                                 "-fr", "x", "-tr", "x", "-ac", "x"])
         assert code == 6, "oversize title not rejected"
-        # 4097-char functional requirement (limit 4096).
+        # 16385-char functional requirement (limit 16384).
         code, _, _ = self._run(["task", "create", "-r", rm, "-t", "ok",
-                                "-fr", "B" * 4097, "-tr", "x", "-ac", "x"])
+                                "-fr", "B" * 16385, "-tr", "x", "-ac", "x"])
         assert code == 6, "oversize functional-requirements not rejected"
 
     def test_defense_priority_severity_range_enforced(self):
